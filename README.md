@@ -12,7 +12,7 @@ npx skills add paulobezerra/sdd-lite -g
 
 ## Quick start
 
-1. `$sdd-lite init`: creates `.specs/project-context.md` and `.specs/implementation.md`. Interviews you on an empty project; analyzes the code on an existing one.
+1. `$sdd-lite init`: creates `.specs/project-context.md` and `.specs/implementation.md`. Interviews you on an empty project; analyzes the code on an existing one. Saves independent choices for a project backlog and feature PR drafts; initializes the backlog when enabled.
 2. New capability: `$sdd-lite feature` → `spec` → `plan` → `code` → `review`.
 3. Pinpoint defect: `$sdd-lite bug` → `code` → `review`.
 
@@ -22,22 +22,28 @@ Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> .
 
 | Command | What it does | Writes |
 |---|---|---|
-| `init` | Creates/refreshes the project context and implementation conventions (interview, analysis or refresh mode) | `.specs/project-context.md`, `.specs/implementation.md` |
+| `init` | Creates/refreshes the project context and implementation conventions (interview, analysis or refresh mode) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
 | `feature` | Defines the product need; creates `feature/NNN-name` | `.specs/features/NNN-name/feature.md` |
 | `spec` | Grounds recommendations in Feature constraints; presents complete cards and a viability matrix for multiple viable options, or evidence for the single viable option | `…/spec.md` |
 | `plan` | Splits the spec into vertical tasks (`TNNN-XX`) | `…/plan.md` |
 | `bug` | Triage, root cause and a regression-test task (`BNNN-XX`); creates `fix/NNN-name`; does not fix | `.specs/bugs/NNN-name/bug.md` |
 | `code` | Implements one task by default; an explicit request may cover multiple IDs or the whole Plan. Records `PENDING` or `SUCCESS`, evidence, and handoff | appends to `execution.md` in the feature/bug folder |
-| `review` | Independently audits the delivery against approved criteria, code, diff, and checks; re-audits corrections in the same file | `review.md` in the feature/bug folder |
+| `review` | Independently audits the delivery against approved criteria, code, diff, and checks; re-audits corrections in the same file | `review.md` in the feature/bug folder, plus `pr.md` for enabled feature drafts |
+
+Init resolves each optional preference from a saved enabled/disabled value first, then documented active use in either existing project document, then a separate yes/no question. It saves each answer immediately. An existing in-project target must be referenced as actively used; samples, stale links and unreferenced files leave the question open. A saved decline wins over detected use. Init reuses a documented backlog path or creates `.specs/backlog.md` in the configured artifact language, preserving existing files and manual entries on refresh or decline. Init records the PR preference without creating a PR draft. Missing preferences leave legacy commands usable; only Init asks these questions.
+
+With a backlog enabled, `$sdd-lite feature 012` starts a feature from the unique item with ID 012 at the configured backlog path. A missing or ambiguous item, or a number shared by an existing feature and a different backlog item, is reported before creating a branch; use the full ID to choose. Free-text features skip numbers reserved by backlog items. You can also describe a need directly with `$sdd-lite feature add a calendar export`.
 
 ## Flows
 
 ```
-Feature:  feature → spec → plan → code → review     (feature, spec, plan, execution, review)
+Feature:  feature → spec → plan → code → review     (feature, spec, plan, execution, review, optional PR draft)
 Bug:      bug → code → review                       (bug, execution, review)
 ```
 
 `bug` only accepts pinpoint defects (clear expected behavior, local cause, no contract change, migration or design choice) and redirects everything else to the feature flow. `code` and `review` serve both flows; the ID prefix (`T…` / `B…`) selects the folder.
+
+With feature PR drafts enabled, Review writes a copyable title and description to `pr.md` beside `review.md`, including when findings remain open. Every audit, including the first, refreshes an existing draft (such as a hand-written one) with current check results and preserves compatible contributor edits. Opening or publishing a PR is a separate action.
 
 ## Rules in short
 
@@ -54,7 +60,8 @@ Bug:      bug → code → review                       (bug, execution, review)
 .specs/
 ├─ project-context.md      what the project is (stack, structure, commands, limits)
 ├─ implementation.md       how code is written here (observed / decided / assumption)
-├─ features/NNN-name/      feature.md, spec.md, plan.md, execution.md, review.md
+├─ backlog.md              optional; Init creates when enabled (or reuses a custom path)
+├─ features/NNN-name/      feature.md, spec.md, plan.md, execution.md, review.md, optional pr.md
 └─ bugs/NNN-name/          bug.md, execution.md, review.md
 ```
 
@@ -69,7 +76,7 @@ skills/sdd-lite/
 docs/index.html   project home (GitHub Pages)
 ```
 
-Nothing project-specific lives in the skill; it all goes in your project's `.specs/`.
+Project-specific artifacts live in the consuming repository. An existing backlog can keep its documented location outside `.specs/`.
 
 ## License
 
