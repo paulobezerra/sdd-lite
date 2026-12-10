@@ -8,7 +8,7 @@ metadata:
 
 # SDD Lite
 
-Invocation: `$sdd-lite <command> [ID or free text]` (Codex) · `/sdd-lite <command> [ID or free text]` (Claude Code and others). If the agent has no native syntax, the user may say "run sdd-lite <command>".
+Invocation: `$sdd-lite <command> [ID or free text]` (Codex) · `/sdd-lite <command> [ID or free text]` (Claude Code and others). `code` takes parameters: `code <scope> agent=<name> [reviewer=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, or one `R-NN`/`P-NN`. If the agent has no native syntax, the user may say "run sdd-lite <command>".
 
 ## Dispatch
 
@@ -18,27 +18,29 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 |---|---|---|---|
 | `init` | [commands/init.md](commands/init.md) | Create or refresh the project context and implementation conventions (empty or existing project) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
 | `feature` | [commands/feature.md](commands/feature.md) | Define the product need | `.specs/features/NNN-name/feature.md` |
-| `spec` | [commands/spec.md](commands/spec.md) | Choose and write the technical contract | `.../spec.md` |
-| `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks | `.../plan.md` |
+| `spec` | [commands/spec.md](commands/spec.md) | Choose and write the technical contract; a Spec readiness gate blocks approval with open decisions or undefined credentials; a POC only as a last resort | `.../spec.md`, optional `pocs/POC-NN-slug.md` |
+| `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks with write paths and execution waves | `.../plan.md` |
 | `bug` | [commands/bug.md](commands/bug.md) | One-step flow for a pinpoint bug (replaces feature → spec → plan) | `.specs/bugs/NNN-name/bug.md` |
-| `code` | [commands/code.md](commands/code.md) | Implement one task or Review correction (feature **or** bug) | appends execution status and evidence to `execution.md` in that workflow folder |
-| `review` | [commands/review.md](commands/review.md) | Audit the delivered work (feature **or** bug) | `review.md` in the feature/bug folder, plus `pr.md` for an enabled feature PR draft |
+| `code` | [commands/code.md](commands/code.md) | Orchestrate worker subagents (`agent=<name>`) that implement a task, `all` tasks in execution waves, or Review corrections (feature **or** bug); asks for scope and agent when missing; local per-task commits | appends execution status, evidence, and decisions to `execution.md` in that workflow folder |
+| `review` | [commands/review.md](commands/review.md) | Audit the delivered work (feature **or** bug), including a decision audit (`P-NN`) | `review.md` in the feature/bug folder, plus `pr.md` for an enabled feature PR draft |
 
 No command, an unknown command, or `help`: list this table and ask which one to run. Do not guess. By default, execute only the requested command. If the user explicitly requests several commands, Code IDs, or the whole Plan, execute the requested scope in dependency order and preserve each stage gate; completing a step alone never authorizes the next one.
 
 ## Flows
 
-- **Feature:** `feature → spec → plan → code → review` (artifacts: feature, spec, plan, execution, review, and an optional PR draft during Review).
+- **Feature:** `feature → spec → plan → code → review` (artifacts: feature, spec, plan, execution, review, an optional PR draft during Review, and optional `pocs/` records from Spec).
 - **Bug:** `bug → code → review` (artifacts: bug, execution, review). The bug command triages first; if the problem is not a pinpoint bug it redirects to the feature flow.
+- `code` runs through an orchestrator and worker subagents; `all` follows the Plan's execution waves, and each task ends in a local commit that is never pushed. Without `agent=<name>` it asks first, and it refuses or needs `agent=none` when the agent cannot start subagents.
 - `code` and `review` serve both flows: the ID tells them which (`T…` = feature task, `B…` = bug task) and they work inside that item's folder.
 
 ## Shared rules (read when needed, not on every call)
 
 - [guidelines/workflow.md](guidelines/workflow.md) — approval gates, immutability between steps, context guidance, stage write boundaries, branches, and change policy. **Every command applies it.**
 - [guidelines/specification.md](guidelines/specification.md) — used by `spec`.
+- [guidelines/poc.md](guidelines/poc.md) — used by `spec` only when analysis cannot settle a doubt.
 - [guidelines/quality.md](guidelines/quality.md) — used by `code`, `bug`, `review`.
 - [guidelines/review.md](guidelines/review.md) — used by `review`.
-- [templates/](templates/) — one per artifact.
+- [templates/](templates/) — one per artifact (including `poc.md` for a feature's optional `pocs/` records).
 
 ## Project-specific knowledge
 

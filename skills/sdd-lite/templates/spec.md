@@ -16,6 +16,8 @@
 
 **Verified baseline:** <observed behavior and repository/code evidence>
 
+**Analysis and POC need (only when a POC is proposed):** <what was analysed, which data is missing, and why analysis cannot obtain it>
+
 **Feature decision drivers:** <desired outcomes, scope boundaries, hard constraints, priorities, and explicit preferences; identify which are hard constraints and cite relevant Feature requirement IDs>
 
 ### Option cards
@@ -59,7 +61,15 @@
 
 ## Open product questions
 
-<List product decisions or Feature deviations the user still needs to assess. For each, cite the prior contract, real options, impact, and current proposal. If none remain, write “None” so the check is visible before approval. An earlier technical choice does not approve the Spec.>
+<List product decisions or Feature deviations the user still needs to assess. For each, cite the prior contract, real options, impact, and current proposal. The Spec cannot be approved until this section is “None”. An earlier technical choice does not approve the Spec.>
+
+## Credentials, permissions, and access
+
+<One item per credential, permission, or access the work needs: **what it is**; **purpose**; **scope or permission level**; **who provides it**; **how Code receives it** (an environment variable name or an existing secret store); **verified** (yes/no, and how). Never write secret values. If nothing is needed, write “None”. The Spec cannot be approved while an item is incomplete.>
+
+## Proofs of concept
+
+<Only when analysis cannot settle a doubt (see the SDD Lite POC policy, `guidelines/poc.md`). One item per POC: **question**; **status** (proposed, authorized, declined, concluded); **the user's decision**; **link** to `pocs/POC-NN-slug.md`. The Spec cannot be approved while a POC lacks its record, the user's go/no-go, or, when run, the user's decision on its result. If none, write “None”.>
 
 ## Requirements
 
