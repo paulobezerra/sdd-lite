@@ -1,15 +1,21 @@
 # SDD Lite workflow
 
-Paths here are relative to this skill; project artifacts live under `.specs/` in the user's repository.
+Paths here are relative to this skill; project artifacts live under `.specs/` in the user's repository, except an enabled backlog may retain a documented active path elsewhere inside that repository.
 
 There are two flows. Each execution performs only the requested step.
 
-- **Feature:** **Feature → Spec → Plan → Code → Review**, followed by **Code → Review** for corrections. A feature folder has `feature.md`, `spec.md`, `plan.md`, `execution.md`, and `review.md`. Code records progress and evidence in `execution.md`; Review records findings and re-audits in the same `review.md`.
+- **Feature:** **Feature → Spec → Plan → Code → Review**, followed by **Code → Review** for corrections. A feature folder has `feature.md`, `spec.md`, `plan.md`, `execution.md`, and `review.md`. When feature PR drafts are enabled, Review also owns `pr.md` in that folder. Code records progress and evidence in `execution.md`; Review records findings and re-audits in the same `review.md`.
 - **Bug:** **Bug → Code → Review**, for a pinpoint defect that needs no product decision, contract change, migration, or design alternatives. A bug folder has `bug.md` (problem, reproduction, root cause, fix, and task contract), `execution.md`, and `review.md`. The `bug` command triages first and redirects to the feature flow when the problem is not pinpoint. It exists to save tokens and steps, so do not add spec or plan files to a bug.
 
-`code` and `review` serve both flows. The ID prefix (`T…` = feature task, `B…` = bug task) or the folder tells them which; Code writes only `execution.md` among SDD artifacts, and Review writes findings in `review.md` inside the item's folder.
+`code` and `review` serve both flows. The ID prefix (`T…` = feature task, `B…` = bug task) or the folder tells them which; Code writes only `execution.md` among SDD artifacts, and Review writes findings in `review.md` inside the item's folder. After saving a feature audit, Review uses its findings and check results to create or refresh the enabled [PR draft](../templates/pr.md), including on re-audit.
 
 `init` creates two project-level artifacts that hold everything project-specific: `.specs/project-context.md` (purpose, stack, structure, commands, authorization limits, artifact language), which every command reads first, and `.specs/implementation.md` (verified implementation conventions: boundaries, contracts, security, data, testing), which Spec, Code, Bug and Review also read. Conventions marked `assumption` are not enforced. Re-run `init` to refresh them; change a rule there, never inside a feature artifact. This skill contains no project-specific rules.
+
+## Optional project preferences
+
+Init owns two independent preferences in project context: project backlog and feature PR drafts. In interview, analysis and refresh modes, resolve each from its saved enabled/disabled value first. For an unknown value, inspect both existing project documents before refreshing them: an explicit reference in either document to an existing in-project artifact actively used for that purpose enables the preference. A saved decline prevails over that evidence. A missing target, illustrative sample or unreferenced file alone is insufficient. Ask a separate yes/no question only for each unresolved preference and persist each resolved decision immediately, so a retry asks only for outstanding answers.
+
+For an enabled backlog, retain its documented active path in project context and reuse it; otherwise initialize `.specs/backlog.md` from [the backlog template](../templates/backlog.md) in the configured artifact language if needed. Preserve existing backlog files and manual entries on refresh and when declining. Init records the PR preference without creating a feature PR draft. Other commands never conduct this interview. Missing preferences in older projects leave existing command behavior available until Init runs.
 
 The executable procedures live in [commands](../commands/). [Guidelines](.) define shared rules and [templates](../templates/) define artifacts. Change workflow behavior here and in the relevant command; project-specific adapters must not duplicate rules.
 
@@ -37,7 +43,7 @@ By default, perform only the command or Code task the user requested. An explici
 
 ## Stage write boundaries
 
-Feature, Spec, Plan, Bug, and Review may write only their stage-owned artifact(s) within `.specs/features/` or `.specs/bugs/`. Init may write only `.specs/project-context.md` and `.specs/implementation.md`. Code may change implementation files in its approved task scope and may update only its workflow folder's `execution.md` among SDD artifacts. A clarification during Bug updates only `bug.md`; it does not switch stages. Preserve each stage's approval and dependency rules.
+Feature, Spec, Plan, Bug, and Review may write only their stage-owned artifact(s) within `.specs/features/` or `.specs/bugs/`. Only feature Review may write the optional `pr.md` alongside its audit when the project preference is enabled. Init may write `.specs/project-context.md` and `.specs/implementation.md`, and initialize the enabled project backlog at its effective in-project path (default `.specs/backlog.md`) if needed. Preserve existing backlog content; Init may not create a feature PR draft. Code may change implementation files in its approved task scope and may update only its workflow folder's `execution.md` among SDD artifacts. A clarification during Bug updates only `bug.md`; it does not switch stages. Preserve each stage's approval and dependency rules.
 
 ## Approval gate for stage transitions
 

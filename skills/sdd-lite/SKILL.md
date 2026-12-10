@@ -16,19 +16,19 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 
 | Command | File | Purpose | Artifact (in the user's project) |
 |---|---|---|---|
-| `init` | [commands/init.md](commands/init.md) | Create or refresh the project context and implementation conventions (empty or existing project) | `.specs/project-context.md`, `.specs/implementation.md` |
+| `init` | [commands/init.md](commands/init.md) | Create or refresh the project context and implementation conventions (empty or existing project) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
 | `feature` | [commands/feature.md](commands/feature.md) | Define the product need | `.specs/features/NNN-name/feature.md` |
 | `spec` | [commands/spec.md](commands/spec.md) | Choose and write the technical contract | `.../spec.md` |
 | `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks | `.../plan.md` |
 | `bug` | [commands/bug.md](commands/bug.md) | One-step flow for a pinpoint bug (replaces feature → spec → plan) | `.specs/bugs/NNN-name/bug.md` |
 | `code` | [commands/code.md](commands/code.md) | Implement one task or Review correction (feature **or** bug) | appends execution status and evidence to `execution.md` in that workflow folder |
-| `review` | [commands/review.md](commands/review.md) | Audit the delivered work (feature **or** bug) | `review.md` in the feature/bug folder |
+| `review` | [commands/review.md](commands/review.md) | Audit the delivered work (feature **or** bug) | `review.md` in the feature/bug folder, plus `pr.md` for an enabled feature PR draft |
 
 No command, an unknown command, or `help`: list this table and ask which one to run. Do not guess. By default, execute only the requested command. If the user explicitly requests several commands, Code IDs, or the whole Plan, execute the requested scope in dependency order and preserve each stage gate; completing a step alone never authorizes the next one.
 
 ## Flows
 
-- **Feature:** `feature → spec → plan → code → review` (artifacts: feature, spec, plan, execution, review).
+- **Feature:** `feature → spec → plan → code → review` (artifacts: feature, spec, plan, execution, review, and an optional PR draft during Review).
 - **Bug:** `bug → code → review` (artifacts: bug, execution, review). The bug command triages first; if the problem is not a pinpoint bug it redirects to the feature flow.
 - `code` and `review` serve both flows: the ID tells them which (`T…` = feature task, `B…` = bug task) and they work inside that item's folder.
 
@@ -42,4 +42,6 @@ No command, an unknown command, or `help`: list this table and ask which one to 
 
 ## Project-specific knowledge
 
-This skill is project-agnostic. Everything about a given project lives in two files created by `init`: `.specs/project-context.md` (stack, structure, commands, limits) and `.specs/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `code`, `bug` and `review` also read the second; if it is missing, tell the user to run `$sdd-lite init` (or proceed with a warning if they insist).
+This skill is project-agnostic. Project knowledge lives in two files created by `init`: `.specs/project-context.md` (stack, structure, commands, limits) and `.specs/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `code`, `bug` and `review` also read the second; if it is missing, tell the user to run `$sdd-lite init` (or proceed with a warning if they insist).
+
+Init also saves independent backlog and feature PR draft preferences in project context. It initializes an enabled backlog from [templates/backlog.md](templates/backlog.md), or reuses its documented active in-project path. Existing files and manual entries survive refresh or decline. Init creates no PR draft; other commands do not ask preference questions, and missing preferences preserve legacy behavior. See the shared workflow and Init procedure for resolution rules.

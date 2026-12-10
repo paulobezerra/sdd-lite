@@ -28,6 +28,14 @@
 - Lint/format/static analysis: `<cmd>`
 - Full quality gate: `<cmd>`
 
+## Optional SDD artifacts
+
+- **Project backlog:** <enabled | disabled | unresolved>
+- **Backlog path:** <project-relative path when enabled; preserve a previously recorded path when disabled>
+- **Feature PR drafts:** <enabled | disabled | unresolved>
+
+<Init resolves each preference independently and saves each answer immediately. Translate labels and values into the artifact language while keeping their meaning explicit. Omit an unknown backlog path rather than inventing one. A missing preference or unresolved value is not a decline. Feature Review owns enabled PR drafts; Init never creates one.>
+
 ## Conventions
 
 Implementation rules (boundaries, contracts, security, data, testing) live in [implementation.md](implementation.md); do not duplicate them here.
