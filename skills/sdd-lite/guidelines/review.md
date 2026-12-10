@@ -14,6 +14,14 @@ Review checks the delivered behavior against the validated Feature, Spec, and Pl
 
 Use one `review.md` per feature or bug, inside its folder. Give each finding a stable ID and record evidence, impact, the smallest sufficient correction, acceptance, and a verification method. Re-audit corrections in the same file, preserving IDs and historical decisions while updating status and current evidence. Do not change Feature, Spec, Plan, or Bug during Review.
 
+## Decision audit
+
+Review audits what Code decided, not only what it delivered. Evaluate every `D-NN`, every Upstream deficiency, and every skipped or capped task review in `execution.md` against the Spec and Plan (acceptance and scope), the `observed` and `decided` conventions in `.specs/implementation.md`, and the business criteria in the Feature and Spec. Entries without decision fields are legacy history and need no audit. Each divergence becomes a `P-NN` point in `review.md` with the source entry, the criterion, the impact, and its classification.
+
+- **Blocking:** conflicts with acceptance criteria, an `observed` or `decided` convention, or business criteria. Also blocking: any business or technology decision found in `execution.md` (those belong to the Feature, Spec, or Bug), and delivery code copied, adapted, or merged from a `poc/…` branch (check the history and diff against existing POC branches).
+- **Non-blocking:** disagrees only with an `assumption` or with non-binding guidance.
+- **Status:** Review is not `complete` while a blocking point is open. Close a point through `code` (`P-NN`) or, when the cause is upstream, through the upstream stage; then re-audit it in the same file, preserving IDs. Review never edits `execution.md` or other artifacts to resolve a point.
+
 ## Optional feature PR draft
 
 Feature Review owns `pr.md` beside its `review.md` when the independently saved feature PR draft preference is enabled in project context. Save the audit first, then create or refresh the draft even if findings remain. Disabled, missing or unresolved preferences and bug audits leave existing drafts untouched, without preference questions or a dependency on the backlog. Code continues to own only `execution.md` among SDD artifacts.

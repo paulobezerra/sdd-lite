@@ -20,6 +20,12 @@
 
 <the smallest change that fixes the cause; files touched; what must NOT change (contracts, data)>
 
+Credentials, permissions, and access the fix needs belong in this Fix section: name each and where it is approved or supplied (never secret values), or write `None`.
+
+## Open decisions
+
+<`None`, or each unresolved question or decision that blocks the fix. `bug.md` cannot be approved while this is not `None`.>
+
 ## Tasks
 
 - **BNNN-01 — <outcome>.** **Acceptance:** given <state>, when <action>, then <observable result>. **Test:** <regression test expected to fail before the fix>. **Gate:** <focused checks from project-context>.

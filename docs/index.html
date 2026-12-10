@@ -90,7 +90,7 @@ footer{padding:38px 0 60px;border-top:1px solid var(--line);color:var(--mut);tex
     <div class="card">
       <span class="tag">Feature</span><h3>New capability or behavior change</h3>
       <div class="flow"><span class="step">feature</span><span class="arrow">→</span><span class="step">spec</span><span class="arrow">→</span><span class="step">plan</span><span class="arrow">→</span><span class="step">code</span><span class="arrow">→</span><span class="step">review</span></div>
-      <p>Five core artifacts: <code>feature</code>, <code>spec</code>, <code>plan</code>, <code>execution</code>, <code>review</code>. Feature Review can also prepare a local PR draft when enabled. You validate Feature, Spec and Plan explicitly before the next step. Spec grounds recommendations in Feature constraints and presents complete option cards and a viability matrix when multiple options fit.</p>
+      <p>Five core artifacts: <code>feature</code>, <code>spec</code>, <code>plan</code>, <code>execution</code>, <code>review</code>, plus optional POC records from Spec. Feature Review can also prepare a local PR draft when enabled. You validate Feature, Spec and Plan explicitly before the next step. Spec grounds recommendations in Feature constraints and presents complete option cards and a viability matrix when multiple options fit.</p>
     </div>
     <div class="card">
       <span class="tag">Bug</span><h3>Pinpoint defect, local fix</h3>
@@ -108,11 +108,11 @@ footer{padding:38px 0 60px;border-top:1px solid var(--line);color:var(--mut);tex
     <tr><th>Command</th><th>What it does</th><th>Writes</th></tr>
     <tr><td><code>init</code></td><td>Creates or refreshes the project context and conventions. Interview mode for a new project, analysis mode for an existing one, refresh mode when files already exist. Separates observed facts from assumptions, saves both optional preferences independently, initializes an enabled backlog and never records secrets.</td><td><code>.specs/project-context.md</code><br><code>.specs/implementation.md</code><br>Enabled backlog (default <code>.specs/backlog.md</code>)</td></tr>
     <tr><td><code>feature</code></td><td>Defines <em>why</em>, <em>for whom</em> and the expected outcome, with no architecture. With a backlog enabled, <code>$sdd-lite feature 012</code> reads the unique matching entry before creating the <code>feature/NNN-name</code> branch. If that number also belongs to a different existing feature, it asks which one you mean first; a full ID resolves the overlap. You can also supply the need as free text; new numbers skip those reserved by backlog items.</td><td><code>features/NNN-name/feature.md</code></td></tr>
-    <tr><td><code>spec</code></td><td>Grounds its recommendation in Feature outcomes and constraints. For multiple viable approaches it presents complete option cards and a viability matrix; for one viable approach it gives evidence for excluding alternatives.</td><td><code>…/spec.md</code></td></tr>
-    <tr><td><code>plan</code></td><td>Splits the spec into vertical, testable tasks (<code>TNNN-XX</code>) with acceptance, first-failing test and gate.</td><td><code>…/plan.md</code></td></tr>
-    <tr><td><code>bug</code></td><td>Triage, root-cause diagnosis with evidence, smallest fix and a regression-test task (<code>BNNN-XX</code>). Creates <code>fix/NNN-name</code>. Does not fix.</td><td><code>bugs/NNN-name/bug.md</code></td></tr>
-    <tr><td><code>code</code></td><td>Implements <strong>one</strong> task, continues in-scope work, and records <code>PENDING</code> or <code>SUCCESS</code>, evidence, and any handoff. It does not edit stage-owned contracts.</td><td>appends to <code>execution.md</code> in the item folder</td></tr>
-    <tr><td><code>review</code></td><td>Independently checks execution claims against approved criteria, code, diff, and applicable checks; re-audits corrections in the same file.</td><td><code>review.md</code> in the item folder<br><code>pr.md</code> for enabled feature drafts</td></tr>
+    <tr><td><code>spec</code></td><td>Grounds its recommendation in Feature outcomes and constraints. For multiple viable approaches it presents complete option cards and a viability matrix; for one viable approach it gives evidence for excluding alternatives. A readiness gate blocks approval while decisions are open or credentials are undefined. A proof of concept is a last resort that you authorize and decide.</td><td><code>…/spec.md</code><br>optional <code>…/pocs/POC-NN-slug.md</code></td></tr>
+    <tr><td><code>plan</code></td><td>Splits the spec into vertical, testable tasks (<code>TNNN-XX</code>) with acceptance, first-failing test, gate, write paths and execution waves.</td><td><code>…/plan.md</code></td></tr>
+    <tr><td><code>bug</code></td><td>Triage, root-cause diagnosis with evidence, smallest fix and a regression-test task (<code>BNNN-XX</code>). Creates <code>fix/NNN-name</code>. Does not fix. Cannot be approved with open decisions or unnamed credentials.</td><td><code>bugs/NNN-name/bug.md</code></td></tr>
+    <tr><td><code>code</code></td><td>A tech-lead orchestrator runs worker subagents: <code>code &lt;scope&gt; agent=&lt;name&gt; [reviewer=&lt;name&gt;] [commit=no]</code>, with scope a task ID, <code>all &lt;target&gt;</code>, <code>corrections &lt;target&gt;</code>, or one <code>R-NN</code>/<code>P-NN</code>. It asks for missing scope or agent, refuses when subagents are unavailable unless you choose <code>agent=none</code>, runs the Plan's execution waves in order, and commits each task locally (never pushed). Records <code>PENDING</code> or <code>SUCCESS</code>, evidence, decisions, and handoff. It does not edit stage-owned contracts.</td><td>appends to <code>execution.md</code> in the item folder</td></tr>
+    <tr><td><code>review</code></td><td>Independently checks execution claims against approved criteria, code, diff, and applicable checks; includes a decision audit of Code's decisions and POC reuse (<code>P-NN</code>); re-audits corrections in the same file.</td><td><code>review.md</code> in the item folder<br><code>pr.md</code> for enabled feature drafts</td></tr>
   </table></div>
 </div></section>
 
@@ -132,7 +132,8 @@ footer{padding:38px 0 60px;border-top:1px solid var(--line);color:var(--mut);tex
 │     ├─ plan.md        <span class="c"># task contracts</span>
 │     ├─ execution.md   <span class="c"># Code status, evidence, handoff</span>
 │     ├─ review.md
-│     └─ pr.md          <span class="c"># optional feature PR title and description</span>
+│     ├─ pr.md          <span class="c"># optional feature PR title and description</span>
+│     └─ pocs/          <span class="c"># optional POC records from Spec</span>
 └─ bugs/
    └─ 001-name/
       ├─ bug.md         <span class="c"># diagnosis + tasks</span>
@@ -150,10 +151,10 @@ footer{padding:38px 0 60px;border-top:1px solid var(--line);color:var(--mut);tex
   <div class="grid g3">
     <div class="card"><h3>Explicit approval</h3><p>Feature → Spec → Plan → Code (or Bug → Code) require explicit approval. The artifact header <code>Status: approved</code> is the only approval record; a technical choice or silence is not approval.</p></div>
     <div class="card"><h3>Immutable inputs</h3><p>Each stage preserves approved contracts. Code records status, changed paths, checks, and handoff in <code>execution.md</code>; Review independently verifies those claims and records findings in <code>review.md</code>.</p></div>
-    <div class="card"><h3>Context guidance</h3><p>A new chat or cleared context is recommended for each command, but never required. Multiple commands or the whole Plan may be requested in one chat. Artifact approvals and dependencies still apply.</p></div>
-    <div class="card"><h3>Evidence, not claims</h3><p>Only checks actually run count. Code proves one task by default, or each explicitly requested task with its own evidence; the first review runs the full suite and gates. An unrun test is never reported as passed.</p></div>
+    <div class="card"><h3>Context guidance</h3><p>A new chat or cleared context is recommended for each command, but never required. Multiple commands may be requested in one chat. Artifact approvals and dependencies still apply.</p></div>
+    <div class="card"><h3>Evidence, not claims</h3><p>Only checks actually run count. Code proves each task with its own evidence and a task review that re-runs its gate; the first review runs the full suite and gates. An unrun test is never reported as passed.</p></div>
     <div class="card"><h3>Workflow decisions</h3><p>Approval and dependency gates remain explicit. If you ask to change an approved workflow decision, the agent explains the impact and records it in the artifact for that stage.</p></div>
-    <div class="card"><h3>Safe by default</h3><p>No commit, push, deploy or destructive operation without your request. No secrets in artifacts. No subagents or loops without authorization.</p></div>
+    <div class="card"><h3>Safe by default</h3><p>No push, deploy or destructive operation without your request. The only commits are Code's local task commits (never pushed; <code>commit=no</code> disables them). No secrets in artifacts. Subagents start only with the <code>agent</code> parameter.</p></div>
   </div>
 </div></section>
 
