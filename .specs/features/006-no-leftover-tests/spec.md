@@ -1,6 +1,6 @@
 # SPEC — No leftover implementation-only tests
 
-**ID:** 006-no-leftover-tests · **Status:** proposed · **Date:** 2026-12-12
+**ID:** 006-no-leftover-tests · **Status:** approved · **Date:** 2026-12-12
 
 ## Baseline and decision
 

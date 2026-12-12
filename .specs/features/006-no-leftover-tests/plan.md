@@ -1,6 +1,6 @@
 # PLAN — No leftover implementation-only tests
 
-**Feature:** [feature.md](feature.md) · **Spec:** [spec.md](spec.md) · **Date:** 2026-12-12 · **Status:** proposed
+**Feature:** [feature.md](feature.md) · **Spec:** [spec.md](spec.md) · **Date:** 2026-12-12 · **Status:** approved
 
 ## Delivery strategy
 
