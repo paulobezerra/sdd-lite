@@ -72,3 +72,21 @@
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T010-06 — Add dual-project delivery simulation and security test suite (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S010-06, T010-06
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 4d0ce27
+- **Changed paths:** `.autopilot/test_delivery.py`
+- **Checks and results:**
+  - `python3 -m py_compile .autopilot/test_delivery.py` -> exit `0`.
+  - `python3 .autopilot/test_delivery.py -v` -> `Ran 6 tests in 52.820s — OK` (`test_credential_isolation`, `test_delivery_script_tamper_detection` [exit 0 and 1], `test_end_of_run_batch` [batch, partial delivery, ancestry ordering], `test_failure_rollback_and_stop`, `test_per_feature_http_squash`, `test_per_feature_non_hosted`).
+  - `python3 .autopilot/check.py` -> `OK: 17 files, 10 commands`.
+- **Decisions:** None
+- **Task review:** orchestrator (self-review with `agent=none`), passed; commit `4d0ce27` touches only `.autopilot/test_delivery.py`, `py_compile`, `test_delivery.py`, and `check.py` re-verified.
+- **Upstream deficiency:** None
+- **Limits:** Container isolation is simulated via `SDD_DELIVER_CMD`, stripped `PROD_DEPLOY_SECRET`, and `GIT_CONFIG_*` `private.git` redirection because Docker is not installed inside the autopilot container.
+- **Remaining work / next step:** None
