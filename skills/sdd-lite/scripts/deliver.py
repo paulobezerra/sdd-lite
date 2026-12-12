@@ -475,7 +475,7 @@ def plan(item, folder, rules, totals):
     (RUN / f"{number}.owner").write_text(json.dumps({"branch": git("branch", "--show-current"), "head": git("rev-parse", "HEAD")}))
 
 
-def deliver(item, totals):
+def deliver(item, totals, defer_integrate=False):
     number, folder = item[:3], pathlib.Path(".specs/features", item)
     rules = (f"You run unattended; nobody can answer questions. Backlog item {number} is ready: the user already approved its decisions and delegated stage approval to a separate approver. "
              "Decide the remaining technical details yourself, choosing the simplest solution, and record them. Deliver only what the item asks. "
@@ -572,8 +572,14 @@ def deliver(item, totals):
         if attempt == 2:
             raise Stop("corrections limit reached")
         failure = f"The quality gate run by the script failed and must be fixed: {failure}" if failure else ""
-    private_update(git("rev-parse", "HEAD"))
-    (RUN / f"{number}.delivered").write_text(git("rev-parse", "HEAD"))
+    if defer_integrate:
+        head = git("rev-parse", "HEAD")
+        branch = git("branch", "--show-current")
+        (RUN / f"{number}.ready-to-deliver").write_text(json.dumps({"item": item, "branch": branch, "head": head}))
+        log(f"{item}: READY_FOR_DELIVERY ({branch} {head[:7]})")
+    else:
+        private_update(git("rev-parse", "HEAD"))
+        (RUN / f"{number}.delivered").write_text(git("rev-parse", "HEAD"))
 
 
 def checkpoint(item, dry_run=False):
@@ -686,13 +692,126 @@ def prepare(items):
     return [failure] if failure else []
 
 
+def private_has_base():
+    return PRIVATE.exists() and subprocess.run(
+        ["git", "--git-dir", str(PRIVATE), "rev-parse", "--verify", f"refs/heads/{BASE}"],
+        capture_output=True,
+    ).returncode == 0
+
+
+def is_private_ancestor(older, newer=None):
+    ref = newer or f"refs/heads/{BASE}"
+    return subprocess.run(
+        ["git", "--git-dir", str(PRIVATE), "merge-base", "--is-ancestor", older, ref],
+        capture_output=True,
+    ).returncode == 0
+
+
 def delivered(item):
     marker = RUN / f"{item[:3]}.delivered"
-    return marker.exists() and is_ancestor(marker.read_text().strip(), f"origin/{BASE}")
+    if not marker.exists():
+        return False
+    sha = marker.read_text().strip()
+    if not sha:
+        return False
+    if private_has_base():
+        return is_private_ancestor(sha)
+    return is_ancestor(sha, f"origin/{BASE}")
+
+
+def cmd_is_delivered(args):
+    if len(args) != 1:
+        print("usage: deliver.py --is-delivered ITEM", file=sys.stderr)
+        return 1
+    item = args[0].partition(":")[0]
+    return 0 if delivered(item) else 1
+
+
+def cmd_ready_info(args):
+    if len(args) != 1:
+        print("usage: deliver.py --ready-info ITEM", file=sys.stderr)
+        return 1
+    item = args[0].partition(":")[0]
+    number = item[:3]
+    ready_file = RUN / f"{number}.ready-to-deliver"
+    if not ready_file.exists():
+        print(f"{item}: missing {ready_file}", file=sys.stderr)
+        return 1
+    try:
+        data = json.loads(ready_file.read_text())
+        branch = data["branch"]
+        head = data["head"]
+        if data.get("item") != item or not isinstance(branch, str) or not branch.startswith(f"feature/{number}-") or not isinstance(head, str):
+            raise ValueError("invalid ready-to-deliver metadata")
+        git("rev-parse", "--verify", f"{head}^{{commit}}")
+    except (OSError, ValueError, KeyError, TypeError, Stop) as error:
+        print(f"{item}: invalid ready-to-deliver state: {error}", file=sys.stderr)
+        return 1
+    print(f"{branch} {head}")
+    return 0
+
+
+def cmd_mark_delivered(args):
+    if len(args) != 2:
+        print("usage: deliver.py --mark-delivered ITEM HEAD", file=sys.stderr)
+        return 1
+    item = args[0].partition(":")[0]
+    number, head = item[:3], args[1]
+    try:
+        old = git("--git-dir", str(PRIVATE), "rev-parse", "--verify", f"refs/heads/{BASE}")
+        head_sha = git("rev-parse", "--verify", f"{head}^{{commit}}")
+    except Stop as error:
+        print(f"{item}: {error}", file=sys.stderr)
+        return 1
+    remote = subprocess.run(["git", "rev-parse", "--verify", f"refs/remotes/origin/{BASE}"], capture_output=True, text=True)
+    remote_tip = remote.stdout.strip() if remote.returncode == 0 else ""
+    target = remote_tip if (remote_tip and remote_tip != old and is_ancestor(old, remote_tip)) else head_sha
+    private_update(target)
+    (RUN / f"{number}.delivered").write_text(target)
+    (RUN / f"{number}.ready-to-deliver").unlink(missing_ok=True)
+    log(f"{item}: MARKED_DELIVERED ({target[:7]})")
+    return 0
+
+
+def cmd_delivered_list(args):
+    import functools
+    entries = []
+    for idx, arg in enumerate(args):
+        item = arg.partition(":")[0]
+        if not delivered(item):
+            continue
+        number = item[:3]
+        sha = (RUN / f"{number}.delivered").read_text().strip()
+        branches = [b for b in git("branch", "--list", f"feature/{number}-*", "--format=%(refname:short)").splitlines() if b]
+        branch = branches[0] if branches else f"feature/{item}"
+        entries.append((idx, item, branch, sha))
+
+    def compare(a, b):
+        if a[3] != b[3] and private_has_base():
+            if is_private_ancestor(a[3], b[3]):
+                return -1
+            if is_private_ancestor(b[3], a[3]):
+                return 1
+        return -1 if a[0] < b[0] else (1 if a[0] > b[0] else 0)
+
+    entries.sort(key=functools.cmp_to_key(compare))
+    for _, item, branch, _ in entries:
+        print(f"{item} {branch}")
+    return 0
 
 
 def main():
-    arguments = [argument for argument in sys.argv[1:] if argument != "--check"]
+    argv = sys.argv[1:]
+    if argv and argv[0] == "--is-delivered":
+        return cmd_is_delivered(argv[1:])
+    if argv and argv[0] == "--ready-info":
+        return cmd_ready_info(argv[1:])
+    if argv and argv[0] == "--mark-delivered":
+        return cmd_mark_delivered(argv[1:])
+    if argv and argv[0] == "--delivered-list":
+        return cmd_delivered_list(argv[1:])
+    defer_integrate = "--defer-integrate" in argv
+    arguments = [argument for argument in argv if argument not in ("--check", "--defer-integrate")]
     items = {name: [need for need in needs.split(",") if need] for name, _, needs in (argument.partition(":") for argument in arguments)}
     if not items:
         raise Stop("no items given")
@@ -720,7 +839,7 @@ def main():
         totals = {"start": time.time()}
         log(f"{item}: start")
         try:
-            deliver(item, totals)
+            deliver(item, totals, defer_integrate=defer_integrate)
             result = "DELIVERED"
         except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
             blocked.append(item)

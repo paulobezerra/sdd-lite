@@ -1,61 +1,54 @@
 # SDD Lite · Init
 
-Create or refresh the project artifacts: `.specs/project-context.md` (what the project is: purpose, stack, structure, commands, limits; [template](../templates/project-context.md)) and `.specs/implementation.md` (how code is written here: boundaries, contracts, security, data, testing conventions; [template](../templates/implementation.md)). Read [workflow](../guidelines/workflow.md) first. These two artifacts are the single source of project-specific knowledge: every other command reads `project-context.md` before acting, and `spec`, `code`, `bug` and `review` also read `implementation.md`, so they replace the repository-rules file (`AGENTS.md`-style) that other workflows keep per project. Init also resolves independent preferences for an optional project backlog and feature PR drafts, and initializes an enabled backlog when needed. This step documents the project; it does not change source code, start a feature, or invent facts. By default, end after Init; continue into other explicitly requested commands only.
+Create or refresh `.specs/project-context.md` ([template](../templates/project-context.md)) and `.specs/implementation.md` ([template](../templates/implementation.md)), resolve independent **project backlog** and **feature PR drafts** preferences, and initialize an enabled backlog if needed. Read [workflow](../guidelines/workflow.md) first. Init documents the project; it never modifies source code, starts features, or invents facts. End after Init unless other stages were explicitly requested.
 
+## 1. Detect mode
 
-## 1. Detect the mode
-
-1. Inspect the project root: manifests, source directories, tests, CI/deploy files, README and docs, git history, and any existing agent-rules file (`AGENTS.md`, `CLAUDE.md`, etc.). Check whether `.specs/project-context.md` and `.specs/implementation.md` already exist. Read both existing documents before replacing or refreshing any content; retain their preference values and references as detection evidence.
-2. Choose the mode:
-   - **New/empty project** (no meaningful source or manifests): **interview mode**.
-   - **Existing project**: **analysis mode**.
-   - **Artifacts already exist**: **refresh mode**. Read them and verify each statement against the repository; update only what changed or is wrong, keep decisions the user wrote, and list what you changed.
-3. If the mode is ambiguous (for example a bare scaffold with a few files), ask the user which applies. A project may combine both: analyze what exists and interview for what is still to be decided.
+Inspect manifests, source/test dirs, CI/deploy files, docs, git history, agent-rules files (`AGENTS.md`, `CLAUDE.md`), and any existing `.specs/project-context.md` / `.specs/implementation.md` (read existing docs before refreshing to retain preferences and evidence):
+- **New/empty project:** **interview mode**.
+- **Existing project:** **analysis mode**.
+- **Artifacts exist:** **refresh mode** (verify statements against repo; update only what changed/is wrong; keep user decisions; list changes).
+- Ask if ambiguous; combine analysis + interview when partially scaffolded.
 
 ## 2a. Interview mode (new project)
 
-Ask **one question at a time**, with options when possible, and only what is needed to write a useful context. Cover, in this order and skipping what the user already said:
+Ask **one question at a time** (with options when possible), skipping what is already known:
+1. Purpose, users, and problem solved.
+2. Stack and versions (on "decide for me", propose with 1-line reasons and record `decided` only after confirmation).
+3. Deployment/hosting, external services, hard constraints.
+4. Intended structure, layering, dependency direction.
+5. Quality expectations (test levels, lint/format/static checks, passing gate).
+6. Security/data rules and operations requiring authorization.
+7. Implementation conventions (layering, errors/validation, auth/data, migrations, testing, anti-patterns; offer defaults and mark `decided` only after confirmation).
+8. SDD artifact language.
 
-1. Purpose: what the project is, for whom, and the problem it solves.
-2. Stack and versions, or help choosing. If the user says "decide for me", propose a stack with a one-line reason per piece and record it as decided only after they confirm.
-3. Deployment and hosting model, external services, and hard constraints (no build step, compliance, budget, compatibility).
-4. Intended structure: layering, where each kind of code lives, dependency direction.
-5. Quality expectations: test levels and style, lint/format/static analysis, definition of a passing gate.
-6. Security and data rules, and operations agents must not run without authorization.
-7. Implementation conventions: layering and dependency rules, error and validation handling, authentication and data rules, migration policy, testing expectations, and patterns to avoid. Offer defaults suited to the chosen stack and record each as `decided` only after the user confirms it.
-8. Language for SDD artifacts.
-
-Do not ask what can be inferred, and do not turn the interview into a Spec. Anything unanswered goes to **Open questions**; do not fill it with invented defaults. Commands that do not exist yet are recorded as "to be defined" rather than guessed.
+Do not turn the interview into a Spec; put unanswered items in **Open questions** and uncreated commands as `"to be defined"`.
 
 ## 2b. Analysis mode (existing project)
 
-Be economical: use search tools and manifests rather than reading the repository. Gather, with file evidence:
+Use search tools and manifests rather than full repo reads (lockfile headers only):
+1. **Purpose & stack:** README/docs, manifests, Docker/CI/deploy configs.
+2. **Structure & boundaries:** observed top-level layout, layering, cross-layer imports, enforced architecture/lint rules.
+3. **Commands:** install, run, test/focused test, lint/format/static checks, migrate, full gate from manifests/Makefile/CI/README; verify only with safe read-only commands (`--version`, `--help`, test list; never start services, install deps, or run destructive/slow commands; note unverified commands and required host/container/services).
+4. **Implementation conventions** (`implementation.md`): naming, errors, validation, tests, API/contracts, migrations, security (auth, CSRF, sessions, rate limiting), dependency policy—each marked `observed` with multi-file/lint/review evidence (single occurrences are not conventions).
+5. **Current state & risks:** 1-line feature areas, tech debt, fragile/untested areas, doc/code gaps.
+6. **Authorization limits:** destructive operations specific to this project.
 
-1. **Purpose and stack:** README/docs; manifests for language, framework and versions (read lockfile headers only, never in full); runtime and infrastructure from Docker, CI, and deploy configuration.
-2. **Structure and boundaries:** top-level layout, layering and dependency direction **as actually observed** (check imports across layers), where each kind of code lives, and any rule the code already enforces (architecture tests, lint rules).
-3. **Commands:** install, run, test (and focused test), lint/format/static analysis, migrate, and full quality gate, taken from manifest scripts, Makefile, CI and README. Verify them with safe read-only invocations (`--version`, `--help`, listing tests) when possible. Do not start services, install dependencies, or run anything destructive or slow; mark unverified commands as such and say how they must be run (host or container, services required).
-4. **Implementation conventions** (go to `implementation.md`): naming, error handling, validation, test layout and style, API and contract practices, migration policy, security mechanisms (authentication, authorization, CSRF, sessions, rate limiting) as implemented, dependency policy. Derive each rule from repeated evidence (a pattern across several files, an architecture test, a lint rule, a review comment in history) and cite it; a single occurrence is not a convention. Mark it `observed`.
-5. **Current state and risks:** the main existing features/areas in one line each, tech debt, fragile or untested areas, and gaps between docs and code.
-6. **Authorization limits:** destructive operations specific to this project (database reset, volume cleanup, deploys, production access).
-
-If the project already has an agent-rules file, reference it instead of copying its content and flag contradictions with what the code does. Never record secrets, `.env` values, tokens, or personal data. Separate **observed** facts from **assumptions**; a rule you inferred but the user has not confirmed is marked `assumption` or goes to open questions, and Review must not enforce it. Where the code contradicts the docs or itself, record the conflict in Open questions instead of choosing a side.
+Reference existing agent-rules files rather than copying them; flag doc/code contradictions in **Open questions**. Never record secrets, `.env` values, tokens, or personal data. Mark inferred rules `assumption` (not enforced by Review).
 
 ## 3. Resolve optional artifact preferences (all modes)
 
-Resolve **project backlog** and **feature PR drafts** independently, including in analysis and refresh modes. Do not infer one choice from the other. Use this precedence for each:
+Resolve **project backlog** and **feature PR drafts** independently (accepting localized labels):
+1. **Saved value wins:** `enabled` or `disabled` in project context prevails (including `disabled` alongside an existing file); missing or `unresolved` is unknown.
+2. **Evidence check (only when unknown):** Inspect pre-refresh `project-context.md` and `implementation.md`. A reference in either document to an existing in-project file actively used for that purpose enables the preference (resolve relative links from the containing file and root paths from repo root; missing targets, templates/examples, or unreferenced files do not count; retain documented active backlog paths without relocating; ask if competing active paths exist).
+3. **Ask separately:** For each still-unknown preference, ask one yes/no question at a time in the conversation language (“Use a project backlog for feature intake?” / “Generate a feature PR draft during Review?”).
 
-1. A saved `enabled` or `disabled` preference in project context wins, including a saved decline alongside a valid artifact reference. Read equivalent labels in the project's artifact language. A missing value or `unresolved` is unknown, not disabled.
-2. Only when unknown, inspect the pre-refresh project context and implementation conventions. A reference in **either** document that identifies an existing, in-project artifact as actively used for that purpose enables the preference. Resolve relative Markdown links from the containing document and project-root paths such as `.specs/backlog.md` from the project root. Verify the target is a file in the project. For PR drafts, a documented active feature PR draft is sufficient; it need not depend on a backlog. A missing target, an illustrative example/template, or an unreferenced file alone is insufficient. Retain a documented active backlog's path; do not relocate it. If evidence identifies competing active backlog paths, ask which one to retain before initializing anything.
-3. Ask a separate yes/no question for each still-unknown preference, one at a time: “Use a project backlog for feature intake?” and “Generate a feature PR draft during Review?” Ask in the conversation language. Do not combine the choices or ask again for a resolved value.
+**Immediate checkpointing:** Resolve artifact language first if unknown, then persist **each** resolved preference immediately in `.specs/project-context.md` before asking the next question (creating a minimal context for new projects, preserving the other preference, leaving unanswered ones `unresolved` rather than `disabled`).
 
-Persist **each** resolved value immediately in `.specs/project-context.md`, before asking the next question or doing further work, preserving existing content. For a new project, create a minimal context with the known project name, language and preference section, then finish it during delivery. Preserve any already-resolved value for the other preference. Leave an unknown other preference explicitly `unresolved` until resolved; do not save an unanswered question as a decline. This checkpoint lets an interrupted Init resume with only outstanding questions. If the artifact language is unknown, resolve it before writing these checkpoints. Keep preference values readable and unambiguous in that language.
-
-Save the backlog's effective project-relative path when enabled. Before creation or refresh, resolve the target (including symlinks) and verify it remains inside the project; an external target is not an active in-project backlog and must not be written. Resolve an invalid saved path with the user while preserving the saved preference and existing files. For a valid path: reuse a documented active path, otherwise use `.specs/backlog.md`. Preserve a previously recorded path on refresh; if its file is missing, recreate it at that path. For a new affirmative choice with no documented active path, preserve and reuse an existing `.specs/backlog.md` rather than replacing its entries. Preserve recorded paths and every existing artifact when a preference is disabled; disabling grants no deletion or cleanup permission.
-
-When the backlog is enabled and its effective file is absent, create it from the [backlog template](../templates/backlog.md), rendering headings, guidance and status labels in the project's artifact language. Use project-relative links appropriate to its actual location. Keep the distributed template in English. Never overwrite an existing backlog, remove manual entries, renumber IDs, or normalize its statuses during Init. PR drafts are created by feature Review; Init creates no `pr.md`, feature folder or PR draft.
+**Backlog initialization:** When enabled, verify the project-relative path (default `.specs/backlog.md` if no documented active path) resolves inside the project including symlinks (never write outside; resolve invalid paths with the user without deleting files). Preserve existing `.specs/backlog.md` or documented backlogs, manual entries, IDs, and statuses; if absent, create it from [the backlog template](../templates/backlog.md) in the artifact language with location-appropriate relative links (keep distributed template in English). Disabling never deletes files. Init creates no `pr.md` or feature folders.
 
 ## 4. Write, confirm, deliver
 
-1. Create `.specs/` if needed and write `.specs/project-context.md` and `.specs/implementation.md` from their templates, without duplicating content between them (stack, commands and structure in the former; conventions in the latter). Fill the dates with `date +%Y-%m-%d`. Keep it concise and factual, drop sections that do not apply, and preserve the preference checkpoints and effective backlog path. The only additional artifact permitted is the enabled backlog at its effective path; do not create `features/`, `bugs/`, or PR drafts.
-2. Show the user a short summary of what was recorded, the assumptions, and the open questions, and ask them to correct anything wrong; apply corrections in this same execution. Unconfirmed items stay marked as assumptions.
-3. Suggest, without doing it unless the user agrees, adding one line to the project's agent-rules file pointing to `.specs/project-context.md`, `.specs/implementation.md` and `$sdd-lite`. Deliver the links, mode used, both saved preferences, effective backlog path when applicable, assumptions, and open questions. Do not commit. Stop.
+1. Write `.specs/project-context.md` and `.specs/implementation.md` (plus enabled backlog if absent) without duplicating content between them, using `date +%Y-%m-%d`, dropping inapplicable sections, and keeping preference checkpoints/paths.
+2. Present a short summary, assumptions, and open questions; apply user corrections immediately (unconfirmed items remain `assumption`).
+3. Suggest (without editing unless agreed) adding one line to the project's agent-rules file pointing to `.specs/project-context.md`, `.specs/implementation.md`, and `$sdd-lite`. Deliver links, mode, both preferences, effective backlog path, assumptions, and open questions. Never commit.
