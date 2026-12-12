@@ -32,6 +32,17 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 - **Feature PR drafts:** enabled
 - **Autopilot delivery:** `pr` (one pull request per run; the user merges)
 
+## Agent model table
+
+Decided by the user on 2026-12-12; $ per million tokens, input/output. The role sets the row and the remaining quota sets the column. `.autopilot/autopilot.json` holds the model IDs, the reserves and the order.
+
+| Level | Use for | Codex | Claude Code | Antigravity |
+|---|---|---|---|---|
+| Top | approve in one call; last attempt | GPT-6.3 Astra ($8/$40) | Opus 5.5 ($4/$20) | Gemini 4 Carbon ($4/$20) |
+| Strong | Feature, Spec, and Plan; Review with corrections | GPT-6.2 Sol ($2/$10) | Sonnet 5.5 ($2/$10) | Gemini 4 Neon ($3/$15) |
+| Medium | Code; corrections inside Review | GPT-6.1 Terra ($1/$5) | Sonnet 5.5, low effort | Gemini 4 Hydrogen ($1.50/$7.50) |
+| Cheap | Code when the whole plan is mechanical | GPT-6 Luna ($0.10/$0.50) | Haiku 5.5 ($0.10/$0.50) | Hydrogen, low effort |
+
 ## Conventions
 
 The origin integration branch for new feature and bug branches is `origin/main` (explicitly selected by the user). Refresh it before creating task branches.

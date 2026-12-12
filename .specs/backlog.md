@@ -16,21 +16,21 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 
 ## Items
 
-### 006-no-leftover-tests · `ready`
+### 006-no-leftover-tests · `delivered`
 
 - **Need:** TDD leaves behind tests that only helped to implement. They detect no regression and make the quality gate slow, around 15 minutes in some projects.
 - **Intended outcome:** When a task ends, only tests that protect a business rule or detect a regression remain.
 - **Decisions:** TDD stays; tests that only helped to implement are deleted before the task is complete. A test stays if it breaks when behavior changes, not when code is refactored. Only passing tests created in the same feature may be deleted, so deletion never hides a failure; what was deleted is recorded in `execution.md`. Review reports leftover tests. Prefer unit tests for business rules and keep end-to-end tests for the main paths: in a measured real project, 749 unit tests took 15 seconds, so they were not the slow part.
 - **Open:** None.
 
-### 007-backlog-command · `ready`
+### 007-backlog-command · `delivered`
 
 - **Need:** Turning a business intention into a usable list of features is manual work.
 - **Intended outcome:** `backlog` takes a prompt, a `.md` file, or only an intention, and refines it into a list of features in the project's `backlog.md`, preserving what is already there.
 - **Decisions:** it covers the product need; technical decisions belong to `refine`. Items are ordered by delivery and carry need, outcome, decisions, and open points, as in this file. What the user decided is kept apart from what the agent proposes. Running the command enables the project backlog if the preference is unresolved.
 - **Open:** None.
 
-### 008-refine-command · `ready`
+### 008-refine-command · `delivered`
 
 - **Need:** Any decision, credential, or tool missing from the backlog stops unattended work. Such a stop is a failure of `refine`.
 - **Intended outcome:** `refine` settles every technical decision with the user and leaves a working isolated environment, so an item marked ready needs no further interaction.
@@ -54,7 +54,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Definition of Ready:** no open question; environment and quality gate running; CLIs proved; model table decided by the user.
 - **Open:** None.
 
-### 009-autopilot-command · `ready`
+### 009-autopilot-command · `delivered`
 
 - **Need:** Each feature waits for the user to approve every stage and to start the next one.
 - **Intended outcome:** `autopilot` goes through the ready items inside the isolated environment. For each one, an orchestrator that lives only for that feature follows the main flow, approves each stage, decides silently, and records everything.
@@ -87,8 +87,9 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 
 - **Need:** Every session reads the skill again before working. `code.md` and `workflow.md` alone are about 34 KB, so each stage costs time and tokens before it starts, in manual use as well as in `autopilot`.
 - **Intended outcome:** The skill lives up to the Lite in its name: each command loads only the text it needs, and every stage starts faster and spends fewer tokens, with the same behavior.
-- **Decisions:** it is a separate piece of work, done with care, after the link shortener run gives real numbers. Start with `code.md` and `workflow.md`. Cut repetition, rare cases, and text that does not change what the agent does. Approvals, stage gates, and protection of user work and credentials stay.
-- **Open:** how to show that no needed rule was lost; target size.
+- **Decisions:** it is a separate piece of work, done with care, before the link shortener run (decided by the user on 2026-12-12). Start with `code.md` and `workflow.md`. Analyze what can be cut, without a size target; set one only if published studies show that it works. Cut repetition, rare cases, and text that does not change what the agent does. Approvals, stage gates, and protection of user work and credentials stay.
+- **Proof that no needed rule was lost** (decided by the user on 2026-12-12): a model that did not make the cuts reviews the new text against the old one, rule by rule, and corrects what was lost by mistake.
+- **Open:** None. It stays `pending` only until Codex passes the probes in the new container.
 
 ### 010-production-delivery · `pending`
 
@@ -110,9 +111,9 @@ Facts to keep in mind:
 
 - Codex: `codex login --device-auth` must first be enabled in the ChatGPT security settings. Its own sandbox does not work inside the container, so disable it there. Its quota is in the `rate_limits` of the latest session file.
 - Antigravity: without a login, `agy -p` waited until the time limit. An action it cannot get permission for is skipped and the run still exits with success. `agy usage` shows the quota.
-- Claude Code: `claude -p "/usage"` shows the quota without using tokens. `ANTHROPIC_API_KEY` overrides the subscription. The `--bare` mode does not use the subscription and is announced as the future default of `-p`, so pin CLI versions in the image; the current Dockerfile does not yet.
+- Claude Code: `claude -p "/usage"` shows the quota without using tokens. `ANTHROPIC_API_KEY` overrides the subscription. The `--bare` mode does not use the subscription and is announced as the future default of `-p`, so the image pins the CLI versions.
 - Telling every stage never to approve its own work kept Review open forever; that instruction belongs only to Feature, Spec, and Plan.
-- The container clones the repository, so it sees only committed work.
+- The prototype container cloned the repository, so it saw only committed work; the current one mounts the project folder.
 
 Lessons from delivering 009, the first complex item:
 

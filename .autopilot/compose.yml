@@ -1,16 +1,37 @@
 name: sdd-lite-autopilot
 
+# HOST_UID, SDD_ORIGIN_URL and SDD_SKILL come from the ignored .autopilot/.env.
 services:
   agent:
-    build: .
+    build:
+      context: .
+      args:
+        HOST_UID: "${HOST_UID:?set the host UID}"
+    user: "${HOST_UID}"
+    working_dir: /workspace/project
     init: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    environment:
+      HOME: /home/agent
+      GIT_CONFIG_COUNT: "4"
+      GIT_CONFIG_KEY_0: user.name
+      GIT_CONFIG_VALUE_0: SDD Lite
+      GIT_CONFIG_KEY_1: user.email
+      GIT_CONFIG_VALUE_1: sdd-lite@example.invalid
+      GIT_CONFIG_KEY_2: branch.autoSetupMerge
+      GIT_CONFIG_VALUE_2: "false"
+      GIT_CONFIG_KEY_3: url./workspace/run/private.git.insteadOf
+      GIT_CONFIG_VALUE_3: "${SDD_ORIGIN_URL:?set the project origin URL}"
     volumes:
-      - home:/home/node          # CLI logins; "down -v" erases them
-      - workspace:/workspace     # the agents' own clone
-      - ..:/source:ro            # the user's repository, read-only
+      - ..:/workspace/project
+      - /dev/null:/workspace/project/.env.local:ro
+      - ../.git/hooks:/workspace/project/.git/hooks:ro
+      - ../.git/config:/workspace/project/.git/config:ro
+      - home:/home/agent         # CLI logins; "down -v" erases them
+      - run:/workspace/run       # logbook, private origin and resume markers
+      - ${SDD_SKILL:?set the installed sdd-lite folder}:/skill:ro
 
 volumes:
   home:
-  workspace:
+  run:
