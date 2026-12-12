@@ -41,6 +41,7 @@ services:
       - /dev/null:/workspace/project/.env.test.local:ro # example, only if it exists
       - ../.git/hooks:/workspace/project/.git/hooks:ro
       - ../.git/config:/workspace/project/.git/config:ro
+      - ../.autopilot/delivery.sh:/workspace/project/.autopilot/delivery.sh:ro # when present
       - dependencies:/workspace/project/node_modules
       - home:/home/agent
       - run:/workspace/run
@@ -53,7 +54,7 @@ volumes:
 
 Use a checkout with `.git/` (create `.git/hooks` if absent). On the host, fetch integration, verify `.env.local` exists, is ignored, and untracked (mask any other ignored secret file the same way), and confirm absence from local/fetched integration history (`git log -1 --full-history --format=%H main origin/main -- .env.local`, adjusting refs/paths); failures keep items `pending`. Adapt the dependency mount and run `docker compose -f .autopilot/compose.yml up -d --build`. Leave the checkout to the runner during delivery.
 
-Run the project's quality gate (or create a minimal gate, document in project-context, and commit on the integration branch before delivery); failures keep affected items `pending`. For credentialed commands, use a separate app service resolving only needed vars from `.env.local` via Compose (keep credentials out of builds, agent processes, and output; report only var names and result).
+Run the project's quality gate (or create a minimal gate, document in project-context, and commit on the integration branch before delivery); failures keep affected items `pending`. For credentialed commands, use a separate app service resolving only needed vars from `.env.local` via Compose (keep credentials out of builds, agent processes, and output; report only var names and result). Production credentials stay strictly on the host—never mount them into the container or expose them to agent processes. If `.autopilot/delivery.sh` is added or recreated later, run `docker compose -f .autopilot/compose.yml up -d` (retaining volumes) so the running container applies the `:ro` bind mount.
 
 ## Prove each CLI
 
@@ -63,7 +64,7 @@ Probe each CLI in a disposable clone (`git clone --no-local --single-branch -b m
 
 ## Models and readiness
 
-If `Autopilot delivery` is unset in project context, ask once and save `pr` (one PR per run, never merged by agent) or `local` (branches only); items stay `pending` until decided.
+If `## Definition of Done` is unset in `.specs/project-context.md` (and no legacy `Autopilot delivery` `local` or `pr` setting is already kept by the owner), first study how the project is delivered today (scripts, CI/CD workflows, hosting config, docs, git remotes). Never pick from a fixed list and assume no hosting provider, CI/CD tool, deployment method, or validation tool (tools such as GitHub Actions or Vercel are examples only). Settle with the owner and save under `## Definition of Done` in `.specs/project-context.md`: `Done means` (state proving a feature is finished), `Pace` (`end-of-run` for one delivery after all ready items, or `per-feature` to merge, deliver, and validate each feature before the next starts), `Steps` (ordered host-side steps from reviewed branch to Done), `Proof` (concrete command or observable check), `On failure` (rollback/cleanup/stop policy; the next feature never starts on top of an unproved one), `Access` (host-only credential/tool names and locations, never secret values—agents inside the container never see production credentials), and `Autopilot may do alone` (explicit list of authorized host actions). Verify that the means of delivery and proof exist and work before marking items `ready`; if something is missing, judge its complexity with the owner and, when needed, suggest adding it as the first backlog item (linking dependent items with `Depends on`). Keep existing `Autopilot delivery: local` / `pr` configurations working as `end-of-run` unless the owner chooses to expand them.
 
 If no `Agent model table` exists (or owner requests a change / adds a CLI), research current published prices/benchmarks and propose a capability/cost-equivalent table (do not use placeholder labels as model names):
 
@@ -76,4 +77,4 @@ If no `Agent model table` exists (or owner requests a change / adds a CLI), rese
 
 Judge cost per delivered feature including correction rounds (propose Top for Feature/Spec/Plan when little more than Strong; flag context-size pricing tiers). Save the owner-decided table and sources under `Agent model table` in project context; undecided tables leave items `pending`.
 
-Record earlier-item prerequisites under `Depends on` by ID (deliver prerequisites first; non-existent external dependencies keep items `pending`). Mark `ready` only when questions, decisions, access/authorizations, POC decisions, isolated gate, CLI probes + persistence, and model table are all settled; otherwise keep `pending` and report what remains. Never start delivery.
+Record earlier-item prerequisites under `Depends on` by ID (deliver prerequisites first; non-existent external dependencies keep items `pending`). Mark `ready` only when questions, decisions, access/authorizations, POC decisions, settled Definition of Done with working delivery means (or its prerequisite backlog item ordered first), isolated gate, CLI probes + persistence, and model table are all settled; otherwise keep `pending` and report what remains. Never start delivery.
