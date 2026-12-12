@@ -1,0 +1,293 @@
+#!/bin/sh
+set -eu
+
+# SDD Lite host-side delivery runner.
+# Usage: host-deliver.sh [--check] ITEM[:DEPENDS_ON,...] ...
+
+DELIVERY_FILE=".autopilot/delivery.sh"
+DELIVER_CMD="${SDD_DELIVER_CMD:-docker compose -f .autopilot/compose.yml exec -T agent python3 /skill/scripts/deliver.py}"
+
+hash_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    cksum "$1" | awk '{print $1 "-" $2}'
+  fi
+}
+
+hash_string() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | awk '{print substr($1, 1, 12)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$1" | shasum -a 256 | awk '{print substr($1, 1, 12)}'
+  else
+    printf '%s' "$1" | cksum | awk '{print $1 "-" $2}'
+  fi
+}
+
+if [ -n "${SDD_HOST_RUN:-}" ]; then
+  HOST_RUN="$SDD_HOST_RUN"
+else
+  REPO_HASH=$(hash_string "$(pwd -P)")
+  HOST_RUN="${TMPDIR:-/tmp}/sdd-lite-host-$REPO_HASH"
+fi
+
+mkdir -p "$HOST_RUN"
+LOG="$HOST_RUN/logbook.md"
+LOCK_DIR="$HOST_RUN/lock.d"
+
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  printf '%s\n' "another host delivery run is active ($LOCK_DIR)" >&2
+  exit 1
+fi
+
+cleanup() {
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+log() {
+  _ts=$(date '+%H:%M:%S' 2>/dev/null || printf '00:00:00')
+  _line="- $_ts $1"
+  printf '%s\n' "$_line"
+  printf '%s\n' "$_line" >> "$LOG"
+}
+
+die() {
+  log "ERROR: $1"
+  exit 1
+}
+
+CHECK_ONLY=0
+ITEMS=""
+for _arg in "$@"; do
+  if [ "$_arg" = "--check" ]; then
+    CHECK_ONLY=1
+  else
+    ITEMS="${ITEMS:+$ITEMS }$_arg"
+  fi
+done
+
+if [ -z "$ITEMS" ]; then
+  printf '%s\n' "usage: host-deliver.sh [--check] ITEM[:DEPENDS_ON,...] ..." >&2
+  exit 1
+fi
+
+# Validate .autopilot/delivery.sh and compose :ro mount before sourcing or running container.
+[ -f "$DELIVERY_FILE" ] || die "missing $DELIVERY_FILE"
+sh -n "$DELIVERY_FILE" || die "syntax error in $DELIVERY_FILE"
+
+if [ -z "${SDD_DELIVER_CMD:-}" ] && [ -f ".autopilot/compose.yml" ]; then
+  if ! grep -Eq 'delivery\.sh:[^[:space:]]*:ro\b' ".autopilot/compose.yml"; then
+    die ".autopilot/compose.yml must mount $DELIVERY_FILE with :ro"
+  fi
+fi
+
+DELIVERY_HASH=$(hash_file "$DELIVERY_FILE")
+
+# shellcheck source=/dev/null
+. "./$DELIVERY_FILE"
+
+case "${DELIVERY_PACE:-}" in
+  end-of-run|per-feature) ;;
+  *) die "DELIVERY_PACE must be 'end-of-run' or 'per-feature' in $DELIVERY_FILE" ;;
+esac
+
+[ -n "${INTEGRATION_BRANCH:-}" ] || die "INTEGRATION_BRANCH must be non-empty in $DELIVERY_FILE"
+
+if [ "$DELIVERY_PACE" = "per-feature" ]; then
+  command -v deliver_item >/dev/null 2>&1 || die "$DELIVERY_FILE must define deliver_item for per-feature pace"
+  command -v verify_item >/dev/null 2>&1 || die "$DELIVERY_FILE must define verify_item for per-feature pace"
+else
+  command -v deliver_run >/dev/null 2>&1 || die "$DELIVERY_FILE must define deliver_run for end-of-run pace"
+fi
+
+verify_delivery_hash() {
+  _now_hash=$(hash_file "$DELIVERY_FILE")
+  if [ "$_now_hash" != "$DELIVERY_HASH" ]; then
+    die "$DELIVERY_FILE changed during container execution; aborting"
+  fi
+}
+
+run_deliver() {
+  _rc=0
+  eval "$DELIVER_CMD \"\$@\"" || _rc=$?
+  verify_delivery_hash
+  return "$_rc"
+}
+
+has_origin() {
+  git remote get-url origin >/dev/null 2>&1
+}
+
+fetch_origin() {
+  if has_origin; then
+    git fetch -q origin "$INTEGRATION_BRANCH"
+  fi
+}
+
+call_on_failure() {
+  if command -v on_failure >/dev/null 2>&1; then
+    on_failure "$1" "$2" "$3" "$4" || true
+  fi
+}
+
+is_in_list() {
+  case " $2 " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+run_preflight() {
+  if command -v check_delivery >/dev/null 2>&1; then
+    check_delivery || die "check_delivery failed"
+  fi
+  fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
+  if [ "$DELIVERY_PACE" = "per-feature" ] \
+    && git rev-parse --verify "refs/remotes/origin/$INTEGRATION_BRANCH" >/dev/null 2>&1 \
+    && git rev-parse --verify "refs/heads/$INTEGRATION_BRANCH" >/dev/null 2>&1; then
+    if ! git merge-base --is-ancestor "refs/heads/$INTEGRATION_BRANCH" "refs/remotes/origin/$INTEGRATION_BRANCH"; then
+      die "local $INTEGRATION_BRANCH is not an ancestor of origin/$INTEGRATION_BRANCH; push setup commits before per-feature delivery"
+    fi
+  fi
+  _chk_rc=0
+  # shellcheck disable=SC2086
+  run_deliver --check $ITEMS || _chk_rc=$?
+  if [ "$_chk_rc" -ne 0 ]; then
+    die "container --check failed (exit $_chk_rc)"
+  fi
+  log "HOST_CHECK OK"
+}
+
+run_preflight
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+  exit 0
+fi
+
+if [ "$DELIVERY_PACE" = "end-of-run" ]; then
+  _batch_rc=0
+  # shellcheck disable=SC2086
+  run_deliver $ITEMS || _batch_rc=$?
+  fetch_origin || true
+
+  _delivered_lines=$(
+    # shellcheck disable=SC2086
+    run_deliver --delivered-list $ITEMS
+  )
+  verify_delivery_hash
+
+  _delivered_items=""
+  _last_branch=""
+  if [ -n "$_delivered_lines" ]; then
+    _old_ifs=$IFS
+    IFS='
+'
+    for _line in $_delivered_lines; do
+      [ -n "$_line" ] || continue
+      _d_item=${_line%% *}
+      _d_branch=${_line#* }
+      _delivered_items="${_delivered_items:+$_delivered_items }$_d_item"
+      _last_branch="$_d_branch"
+    done
+    IFS=$_old_ifs
+  fi
+
+  if [ -n "$_delivered_items" ]; then
+    if ! deliver_run "$_delivered_items" "$_last_branch"; then
+      call_on_failure "run" "$_last_branch" "deliver" "deliver_run failed"
+      die "DELIVERY_FAILED (deliver_run)"
+    fi
+    if command -v verify_run >/dev/null 2>&1; then
+      if ! verify_run "$_delivered_items" "$_last_branch"; then
+        call_on_failure "run" "$_last_branch" "verify" "verify_run failed"
+        die "DELIVERY_FAILED (verify_run)"
+      fi
+    fi
+  fi
+
+  log "HOST_FINISHED (container exit $_batch_rc)"
+  exit "$_batch_rc"
+fi
+
+# per-feature pace
+BLOCKED=""
+for _spec in $ITEMS; do
+  case "$_spec" in
+    *:*)
+      _item=${_spec%%:*}
+      _deps=${_spec#*:}
+      ;;
+    *)
+      _item=$_spec
+      _deps=""
+      ;;
+  esac
+
+  if run_deliver --is-delivered "$_item"; then
+    log "$_item: already delivered"
+    continue
+  fi
+
+  _dep_failed=0
+  if [ -n "$_deps" ]; then
+    _old_ifs=$IFS
+    IFS=','
+    for _dep in $_deps; do
+      [ -n "$_dep" ] || continue
+      if is_in_list "$_dep" "$BLOCKED"; then
+        log "$_item: skipped, depends on blocked $_dep"
+        _dep_failed=1
+        break
+      fi
+      if ! run_deliver --is-delivered "$_dep"; then
+        log "$_item: skipped, missing dependency $_dep"
+        _dep_failed=1
+        break
+      fi
+    done
+    IFS=$_old_ifs
+  fi
+  if [ "$_dep_failed" -eq 1 ]; then
+    BLOCKED="${BLOCKED:+$BLOCKED }$_item"
+    continue
+  fi
+
+  fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
+
+  _item_rc=0
+  run_deliver --defer-integrate "$_item" || _item_rc=$?
+  if [ "$_item_rc" -ne 0 ]; then
+    BLOCKED="${BLOCKED:+$BLOCKED }$_item"
+    log "$_item: BLOCKED (container exit $_item_rc)"
+    continue
+  fi
+
+  _ready_info=$(run_deliver --ready-info "$_item")
+  verify_delivery_hash
+  _branch=${_ready_info%% *}
+  _head=${_ready_info#* }
+
+  if ! deliver_item "$_item" "$_branch" "$_head"; then
+    call_on_failure "$_item" "$_branch" "deliver" "deliver_item failed"
+    die "DELIVERY_FAILED $_item (deliver_item)"
+  fi
+
+  if ! verify_item "$_item" "$_branch" "$_head"; then
+    call_on_failure "$_item" "$_branch" "verify" "verify_item failed"
+    die "DELIVERY_FAILED $_item (verify_item)"
+  fi
+
+  fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
+  run_deliver --mark-delivered "$_item" "$_head"
+  log "DELIVERED_AND_VERIFIED $_item ($_branch)"
+done
+
+log "HOST_FINISHED blocked: ${BLOCKED:-none}"
+if [ -n "$BLOCKED" ]; then
+  exit 1
+fi
+exit 0
