@@ -28,7 +28,7 @@
 - **Requirements / task / finding:** S009-01 through S009-05; T009-01
 - **Status:** SUCCESS
 - **Agent:** none (Claude Opus 5.5, main session with the user)
-- **Commit:** this commit
+- **Commit:** 2800d42
 - **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/commands/refine.md`, `skills/sdd-lite/commands/code.md`, `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`, `.autopilot/autopilot.json`
 - **Checks and results:** `python3 .autopilot/check.py` and the Python syntax check passed. The script ran in a disposable repository with a fake Codex CLI and four items: it reopened a silent session, repeated a revised draft, escalated an unfinished Code, blocked one item on a failing gate, skipped only its dependent, delivered an independent one, resumed the blocked item over advanced integration, recognized delivered items, refused a dirty tree, included local commits in the base and left the local integration branch unmoved.
 - **Decisions:** D-06 — Rewrite the script from the prototype instead of extending attempt 1. Basis: task review rejected attempt 1, and the backlog asks for a simple loop. Activity is read from the container's network counters, which measured 3 to 5 KB per second while a model works; only one agent runs at a time. Settings live in one committed file.
