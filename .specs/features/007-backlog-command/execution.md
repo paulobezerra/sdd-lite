@@ -44,3 +44,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Live Docker, login, and sample-project validation is scheduled after items 006–009.
 - **Remaining work / next step:** None.
+
+## R-03 — Keep technical questions for refine (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** S007-02; T007-01; R-03
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 65a3756
+- **Changed paths:** `skills/sdd-lite/commands/backlog.md`, `skills/sdd-lite/templates/backlog.md`
+- **Checks and results:** Walked through a calendar export prompt with an open product question about who can export and an open technical question about delivery via the existing mail service. Before the edit, the instructions explicitly put only the product question in Open. The updated procedure and template record both in Open and leave the technical question for `refine`. `python3 .autopilot/check.py` passed (15 files, 8 commands). `git diff --check` passed.
+- **Decisions:** None
+- **Task review:** Orchestrator verified the correction and reran the gate (15 files, 8 commands). The mixed-question walkthrough keeps both questions in Open.
+- **Upstream deficiency:** None
+- **Limits:** Live Docker, login, and sample-project validation is scheduled after items 006–009.
+- **Remaining work / next step:** None.
