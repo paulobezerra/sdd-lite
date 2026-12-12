@@ -45,8 +45,9 @@ def redact(text):
     return text
 
 
-def excerpt(text):
-    return redact(" ".join(str(text).split()))[:400]
+def excerpt(text, tail=False):
+    clean = redact(" ".join(str(text).split()))
+    return clean[-400:] if tail else clean[:400]
 
 
 def log(text):
@@ -410,10 +411,13 @@ def verify_tasks(folder, approval):
 
 def gate(cwd=None):
     try:
-        run = subprocess.run(GATE, shell=True, capture_output=True, text=True, timeout=CALL_LIMIT, cwd=cwd)
+        run = subprocess.run(GATE, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=CALL_LIMIT, cwd=cwd)
     except subprocess.TimeoutExpired:
         return "the quality gate timed out"
-    return "quality gate failed" if run.returncode else ""
+    if not run.returncode:
+        return ""
+    detail = excerpt(run.stdout or "", tail=True)
+    return f"quality gate failed: {detail}" if detail else "quality gate failed"
 
 
 def commit(message, paths):
