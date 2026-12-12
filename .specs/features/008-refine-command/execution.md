@@ -21,3 +21,18 @@
 - **Agents:** worker; orchestrator task review
 - **Tasks:** T008-01 — SUCCESS — 15f513b — attempt 1
 - **Pending:** None
+
+## R-01, R-02, R-03 — Refine instructions (correction round 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** S008-03, S008-04; T008-01; R-01, R-02, R-03
+- **Status:** SUCCESS
+- **Agent:** worker (gpt-6.1-terra)
+- **Commit:** The batch commit containing this entry and the instruction changes.
+- **Changed paths:** `skills/sdd-lite/commands/refine.md`
+- **Checks and results:** The orchestrator's combined check passed. `python3 .autopilot/check.py` covered 16 files and 9 commands. `git diff --check origin/main` passed. With Git 2.39.5, a detached checkout matched the exported commit, a history check detected an ignored fixture removed from the tip, and a clone-local identity produced a new commit with the expected file and message.
+- **Decisions:** D-03 — Import the bundled ref through the clone fetch configuration. Basis: R-01. Reason: the default clone fetch selects branch heads. D-04 — Check the fetched ref for the credential file path before export. Basis: R-02. Reason: a full bundle includes history. D-05 — Use the prototype's clone-local identity and compare HEAD before and after the probe. Basis: R-03. Reason: a fresh clone has no configured identity and an older commit cannot prove the probe ran.
+- **Task review:** Orchestrator checked the batch against all three findings and ran the combined check. One worker, one check and one local commit for the round.
+- **Upstream deficiency:** None
+- **Limits:** Live Docker, subscription logins and sample project runs are deferred until items 006–009 are delivered.
+- **Remaining work / next step:** None.
