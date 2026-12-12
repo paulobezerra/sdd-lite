@@ -1,6 +1,6 @@
 # SPEC — Autopilot command
 
-**ID:** 009-autopilot-command · **Status:** proposed · **Date:** 2026-12-12
+**ID:** 009-autopilot-command · **Status:** approved · **Date:** 2026-12-12
 
 ## Baseline and technical decision
 
