@@ -81,3 +81,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Verified with mocked `quota()` values in a disposable script rather than live CLI quota probes.
 - **Remaining work / next step:** None.
+
+## T009-04 — Let Antigravity do every role and keep the reasons in the logbook (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S009-02 through S009-04; T009-04
+- **Status:** SUCCESS
+- **Agent:** none (Gemini 4 Hydrogen)
+- **Commit:** 335ef57
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/commands/code.md`
+- **Checks and results:** `python3 .autopilot/check.py` passed (`OK: 17 files, 10 commands`) and `ast.parse` on `skills/sdd-lite/scripts/deliver.py` passed (`AST OK`). Disposable acceptance test outside the repository passed (`ALL ACCEPTANCE CHECKS PASSED`): verified `WORKER["agy"] == "none"`, `choose("strong", {"worker": True, ...})` falling back to `agy` when it is the only CLI with quota, approver `revise` reason logged in `logbook.md`, failed agent call and failed `git` command error text truncated to 400 characters with environment API key values replaced by `[hidden]`, and `BLOCKED` / `FINISHED with an error` reasons recorded in `logbook.md` without leaking the secret.
+- **Decisions:** None
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Verified with mocked `quota()`, `run_agent()`, and `call()` in a disposable script rather than live Antigravity CLI sessions.
+- **Remaining work / next step:** None.
