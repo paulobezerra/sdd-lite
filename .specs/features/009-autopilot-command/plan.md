@@ -36,6 +36,10 @@ Ship the parameterized delivery loop and the short command that launches it in o
   - **Requirements:** S009-02. **Dependencies:** T009-04. **Write paths:** `skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/scripts/deliver.py`.
   - **Scope:** `plan.md` requires small tasks: one behavior each, finished and tested by a medium model in one session, with the files and functions to change, inputs, outputs, error cases and the proving test already decided. The approver asks for revision when a task joins behaviors that can be delivered apart or leaves a decision to Code, and never because the Spec is detailed.
   - **Acceptance:** Both texts state the rule once.
+- **T009-06 — Say why the quality gate failed.**
+  - **Requirements:** S009-04. **Dependencies:** T009-05. **Write paths:** `skills/sdd-lite/scripts/deliver.py`.
+  - **Scope:** `gate` returns the last 400 characters of the command's output, on one line and with API key values hidden, after `quality gate failed: `. The logbook and the next correction prompt already use that text.
+  - **Acceptance:** A failing gate that prints `boom` shows `quality gate failed: boom` in the logbook; a passing gate returns an empty text.
 
 ## Execution waves
 
@@ -44,6 +48,7 @@ Ship the parameterized delivery loop and the short command that launches it in o
 - **Wave 3:** T009-03.
 - **Wave 4:** T009-04.
 - **Wave 5:** T009-05.
+- **Wave 6:** T009-06.
 
 ## Final verification
 
