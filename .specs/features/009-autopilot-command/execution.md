@@ -111,3 +111,19 @@
 - **Upstream deficiency:** None
 - **Limits:** Verified prompt text and rule uniqueness statically; live approver and planning sessions were not executed.
 - **Remaining work / next step:** None.
+
+
+## T009-06 — Say why the quality gate failed (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S009-04; T009-06
+- **Status:** SUCCESS
+- **Agent:** none (Gemini 4 Hydrogen)
+- **Commit:** 43cdb9f
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`
+- **Checks and results:** `python3 .autopilot/check.py` passed (`OK: 17 files, 10 commands`) and `ast.parse` on `skills/sdd-lite/scripts/deliver.py` passed. Disposable acceptance check outside the repository (`/tmp/check_t009_06.py`, removed after running) passed (`ALL T009-06 ACCEPTANCE CHECKS PASSED`): verified a passing gate returns `""`, a failing gate printing `boom` returns `"quality gate failed: boom"` and logs it in `logbook.md`, multiline stdout+stderr output over 400 characters is collapsed to one line with the last 400 characters returned and environment API key values replaced by `[hidden]`, and an empty-output failing gate returns `"quality gate failed"`.
+- **Decisions:** None
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Verified with disposable shell commands rather than a full end-to-end delivery run.
+- **Remaining work / next step:** None.
