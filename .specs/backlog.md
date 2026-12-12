@@ -113,3 +113,10 @@ Facts to keep in mind:
 - Claude Code: `claude -p "/usage"` shows the quota without using tokens. `ANTHROPIC_API_KEY` overrides the subscription. The `--bare` mode does not use the subscription and is announced as the future default of `-p`, so pin CLI versions in the image; the current Dockerfile does not yet.
 - Telling every stage never to approve its own work kept Review open forever; that instruction belongs only to Feature, Spec, and Plan.
 - The container clones the repository, so it sees only committed work.
+
+Lessons from delivering 009, the first complex item:
+
+- Its whole Spec became one task. Code by the medium model took 15 minutes and was rejected. A detailed Spec is right; the Plan must split it into small tasks with everything decided, and the approver must check that. One session wrote Feature, Spec, and Plan; whether that hurt the Plan is not proven, so watch it in the link shortener run.
+- Antigravity can stay silent for more than 30 seconds while the model thinks. A limit measured on Codex stopped it three times.
+- A Review that started with 17% of the quota ran out in the middle. Another CLI continues from the files, but loses the context.
+- A test with a fake CLI passed and the independent Review still found five groups of defects in the same script.
