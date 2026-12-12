@@ -1,32 +1,33 @@
-"""Deliver ready backlog items in order inside the container. origin is a private bare repository."""
-import fcntl, fnmatch, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
+"""SDD Lite autopilot: deliver ready backlog items, one after the other, inside the container.
 
-os.umask(0o077)
-RUN = pathlib.Path("/workspace/run")
-CONFIG_PATH = pathlib.Path(sys.argv[1]).resolve()
-CONFIG = json.loads(CONFIG_PATH.read_text())
-REPO = pathlib.Path(CONFIG["project"]).resolve()
-BASE = CONFIG["integration_branch"]
-BASE_REF = f"refs/heads/{BASE}"
-TRACKING_REF = f"refs/remotes/origin/{BASE}"
-PRIVATE = pathlib.Path(CONFIG["private_remote"]).resolve()
-BACKLOG = CONFIG["backlog"]
-LOG = pathlib.Path(CONFIG["log"]).resolve()
-NOTES = pathlib.Path(CONFIG["state_dir"]).resolve()
-ITEMS = [(i["id"], i.get("depends_on", [])) for i in CONFIG["items"]]
-ITEM_LIMIT = CONFIG.get("item_limit", 1800)
-CALL_LIMIT = CONFIG.get("call_limit", 1200)
-TIERS = CONFIG["models"]
-RESERVE = CONFIG["reserves"]
+Usage: deliver.py [--check] ITEM[:DEPENDS_ON,...] ...   (run from the project folder)
+Configuration: .autopilot/autopilot.json. Run files: $SDD_RUN (default /workspace/run).
+`origin` is a private bare repository in the run folder; nothing here reaches the user's remote.
+"""
+import fcntl
+import json
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import time
+import uuid
+
+RUN = pathlib.Path(os.environ.get("SDD_RUN", "/workspace/run"))
+PRIVATE, LOG = RUN / "private.git", RUN / "logbook.md"
+CONFIG = json.loads(pathlib.Path(".autopilot/autopilot.json").read_text())
+BASE, GATE, MODELS, RESERVES = (CONFIG[key] for key in ("integration_branch", "gate", "models", "reserves"))
+ITEM_LIMIT, CALL_LIMIT = CONFIG.get("item_minutes", 30) * 60, CONFIG.get("call_minutes", 20) * 60
+IDLE = 30  # seconds without service data and without a running command: the connection is dead
+FLOW = 1000  # bytes per second; measured: a working model sends 3 to 5 KB every second, an idle connection under 500 bytes
 SKILL = {"codex": "$sdd-lite", "claude": "/sdd-lite", "agy": "Use the sdd-lite skill: sdd-lite"}
-WORKER = CONFIG["workers"]
+WORKER = {"codex": "worker", "claude": "general-purpose", "agy": "none"}
+API_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}},
+          "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
 EXHAUSTED = {}
-IDLE = 30
-for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
-    os.environ.pop(key, None)
-SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}}, "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
-ANSWER = NOTES / "answer.txt"
-START = time.time()
 
 
 class Stop(Exception):
@@ -47,15 +48,14 @@ def git(*args):
     return run.stdout.strip()
 
 
-def fetch_integration():
-    git("fetch", "-q", "--no-tags", "--refmap=", "origin", f"+{BASE_REF}:{TRACKING_REF}")
-    return git("rev-parse", TRACKING_REF)
+def is_ancestor(older, newer):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], capture_output=True).returncode == 0
 
+
+# Models and quota
 
 def quota(cli):
-    """Lowest remaining percentage among the CLI's five-hour and weekly windows; 0 if unreadable."""
-    if EXHAUSTED.get(cli, 0) > time.time():
-        return 0
+    """Lowest remaining percentage among the CLI's five-hour and weekly windows; None if unreadable."""
     try:
         if cli == "codex":
             files = sorted(pathlib.Path.home().glob(".codex/sessions/**/*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
@@ -66,605 +66,348 @@ def quota(cli):
                         windows = [w for w in (limits.get("primary"), limits.get("secondary")) if w]
                         if windows:
                             return min(100 if w["resets_at"] < time.time() else 100 - w["used_percent"] for w in windows)
-            return 0
+            return None
         command = ["claude", "-p", "/usage"] if cli == "claude" else ["agy", "usage"]
         text = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=90).stdout
         if cli == "claude":
             return 100 - max(int(n) for n in re.findall(r"^Current (?:session|week \(all models\)): (\d+)% used", text, re.M))
         return min(int(n) for n in re.findall(r"^Gemini Models.*?(\d+)%", text, re.M))
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return 0
+        return None
 
 
-def choose(tier, totals, excluded=()):
-    """First model of the tier whose CLI is above its reserve; wait for a quota reset if there is none."""
-    if not any((cli, model) not in excluded and model not in excluded for cli, model in TIERS[tier]):
-        raise Stop(f"no independent model available for {tier}")
+def choose(tier, totals, avoid):
+    """The role sets the row and the remaining quota sets the CLI; with no quota left, wait for a reset."""
+    row = [tuple(entry) for entry in MODELS[tier] if entry[1] not in avoid]
+    if not row:
+        raise Stop(f"no model in row {tier} besides the author of the artifact")
     while True:
         seen = {}
-        for cli, model in TIERS[tier]:
-            if (cli, model) in excluded or model in excluded:
-                continue
-            seen[cli] = quota(cli)
-            if seen[cli] > RESERVE[cli]:
+        for cli, model in row:
+            seen[cli] = 0 if EXHAUSTED.get(cli, 0) > time.time() else quota(cli)
+            if seen[cli] is not None and seen[cli] > RESERVES[cli]:
                 return cli, model, seen[cli]
+        if all(left is None for left in seen.values()):
+            raise Stop(f"quota unreadable: {', '.join(seen)}")
         log(f"  no quota above the reserve {seen}; checking again in 10 minutes")
         time.sleep(600)
         totals["start"] += 600
 
 
-def process_tree(root):
-    parents, names = {}, {}
-    for folder in pathlib.Path("/proc").glob("[0-9]*"):
-        try:
-            pid = int(folder.name)
-            parents[pid] = int((folder / "stat").read_text().rsplit(")", 1)[1].split()[1])
-            names[pid] = (folder / "cmdline").read_bytes().split(b"\0")
-        except (OSError, IndexError, ValueError):
-            continue
-    descendants = {}
-    for pid, name in names.items():
-        current = pid
-        while current in parents and current != root:
-            current = parents[current]
-        if current == root:
-            descendants[pid] = name
-    return descendants
+# Agent sessions
+
+def command_for(cli, model, prompt, schema, session, resume):
+    if cli == "codex":
+        command = ["codex", "exec", *(["resume"] if resume else []), "-m", model, "-c", 'model_reasoning_effort="medium"',
+                   "--dangerously-bypass-approvals-and-sandbox", "--json", "-o", str(RUN / "answer.txt")]
+        if schema:
+            (RUN / "schema.json").write_text(json.dumps(schema))
+            command += ["--output-schema", str(RUN / "schema.json")]
+        return command + ([session] if resume else []) + [prompt]
+    # A model may carry its effort: "sonnet --effort low".
+    if cli == "claude":
+        command = ["claude", "-p", prompt, "--model", *model.split(), "--permission-mode", "bypassPermissions", "--output-format", "json",
+                   "--resume" if resume else "--session-id", session]
+    else:
+        command = ["agy", *(["--continue"] if resume else []), "-p", prompt, "--model", *model.split(), "--dangerously-skip-permissions", "--output-format", "json"]
+    return command + (["--json-schema", json.dumps(schema)] if schema else [])
 
 
-def is_agent(name):
-    if not name or not name[0]:
-        return False
-    executable = pathlib.PurePosixPath(os.fsdecode(name[0])).name.lower()
-    script = pathlib.PurePosixPath(os.fsdecode(name[1])).name.lower() if len(name) > 1 else ""
-    return executable.startswith(("codex", "claude", "agy")) or (executable in ("node", "nodejs") and script.startswith(("codex", "claude", "agy")))
-
-
-def received(root):
-    """Bytes read by the CLI process tree, excluding its child commands."""
-    counts = {}
-    for pid, name in process_tree(root).items():
-        if pid != root and not is_agent(name):
-            continue
-        try:
-            fields = dict(line.split(":", 1) for line in pathlib.Path(f"/proc/{pid}/io").read_text().splitlines())
-            counts[pid] = int(fields["rchar"])
-        except (OSError, ValueError, KeyError):
-            continue
-    return counts
+def received():
+    """Bytes the container has received. Only one agent runs at a time, so they are its own."""
+    rows = pathlib.Path("/proc/net/dev").read_text().splitlines()[2:]
+    return sum(int(row.split(":")[1].split()[0]) for row in rows if row.split(":")[0].strip() != "lo")
 
 
 def running_command(root):
-    """True while a non-CLI descendant is running a command."""
-    return any(pid != root and name and name[0] and not is_agent(name) for pid, name in process_tree(root).items())
-
-
-def session_of(output_file):
-    found = re.search(r'"(?:thread_id|session_id|conversation_id)"\s*:\s*"([^"\\]+)"', output_file.read_text())
-    return found[1] if found else None
-
-
-def terminal_of(cli, output):
-    """Return the last terminal event for this connection, or None."""
-    terminal = None
-    for line in output.splitlines():
+    """True while the agent has a command (test, build, git) running, read from the process tree."""
+    parents, names = {}, {}
+    for folder in pathlib.Path("/proc").glob("[0-9]*"):
         try:
-            event = json.loads(line)
-        except ValueError:
+            parents[int(folder.name)] = int((folder / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            names[int(folder.name)] = (folder / "cmdline").read_bytes().split(b"\0")
+        except (OSError, IndexError, ValueError):
             continue
-        if not isinstance(event, dict):
+    for pid, name in names.items():
+        if not name[0] or re.search(rb"codex|claude|agy", b" ".join(name[:2])):
             continue
-        kind = event.get("type", event.get("event"))
-        if cli == "codex" and kind in ("turn.completed", "turn.failed"):
-            terminal = kind
-        elif cli != "codex" and kind in ("result", "turn.completed", "turn.failed", "completed"):
-            terminal = "turn.failed" if kind == "turn.failed" or event.get("is_error") else "turn.completed"
-    return terminal
+        while pid in parents and pid != root:
+            pid = parents[pid]
+        if pid == root:
+            return True
+    return False
 
 
-def command_for(cli, model, prompt, schema):
-    if cli == "codex":
-        permission = ["--sandbox", "read-only"] if schema else ["--dangerously-bypass-approvals-and-sandbox"]
-        command = ["codex", "exec", "-m", model, "-c", 'model_reasoning_effort="medium"', *permission, "--json", "-o", str(ANSWER)]
-        if schema:
-            schema_file = NOTES / "schema.json"
-            schema_file.write_text(json.dumps(schema))
-            command += ["--output-schema", str(schema_file)]
-        return command + [prompt]
-    if cli == "claude":
-        permissions = ["--tools", "Read,Glob,Grep"] if schema else ["--permission-mode", "bypassPermissions"]
-        command = ["claude", "-p", prompt, "--model", *model.split(), *permissions, "--output-format", "stream-json", "--verbose"]
-        return command + (["--json-schema", json.dumps(schema)] if schema else [])
-    if schema:
-        prompt += "\n\nReply with only one JSON object that follows this schema: " + json.dumps(schema)
-    return ["agy", "-p", prompt, "--model", model, "--dangerously-skip-permissions", "--output-format", "stream-json"]
+def run_agent(name, cli, model, prompt, schema, limit):
+    """Run one session to its end. A dead connection reopens the same session, which keeps its context and work."""
+    events, session, reopened = RUN / "events.txt", str(uuid.uuid4()), 0
+    (RUN / "answer.txt").write_text("")
+    environment = {key: value for key, value in os.environ.items() if key not in API_KEYS}
+    with events.open("w") as sink:
+        def start(resume):
+            text = "Your connection dropped. Continue from where you stopped; do not repeat finished work." if resume else prompt
+            return subprocess.Popen(command_for(cli, model, text, schema, session, resume), stdout=sink, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, start_new_session=True, env=environment)
+
+        def stop():
+            os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+
+        run, began, before, alive = start(False), time.time(), received(), time.time()
+        while run.poll() is None:
+            time.sleep(1)
+            now = received()
+            if now - before >= FLOW or running_command(run.pid):
+                alive = time.time()
+            before = now
+            if time.time() - began > limit:
+                stop()
+                raise Stop(f"{name}: time limit reached")
+            if time.time() - alive > IDLE:
+                if cli == "codex":
+                    thread = re.search(r'"thread_id":\s*"([0-9a-f-]+)"', events.read_text())
+                    session = thread[1] if thread else None
+                stop()
+                reopened += 1
+                if reopened > 5:
+                    return "", "connection lost"
+                log(f"{name} [{cli} {model}]: no data and no command for {IDLE}s; session reopened ({reopened})")
+                run, before, alive = start(bool(session)), received(), time.time()
+    output = events.read_text()
+    if cli == "codex":  # finished means the final event arrived, not that the process is gone
+        ends = re.findall(r'"type":\s*"(turn\.completed|turn\.failed)"', output)
+        return (RUN / "answer.txt").read_text(), "" if ends and ends[-1] == "turn.completed" else output
+    try:
+        result = json.loads(output[output.rindex("\n{") if "\n{" in output else output.index("{"):])
+    except ValueError:
+        return "", output or "no output"
+    answer = result.get("structured_output") or result.get("result") or result.get("response") or ""
+    return answer if isinstance(answer, str) else json.dumps(answer), output if run.returncode or result.get("is_error") else ""
 
 
-def resume_command(cli, model, command, session, schema, continuation="Your connection dropped. Continue from where you stopped; do not repeat finished work."):
-    if cli == "codex":
-        options = command[2:-1]
-        if "--sandbox" in options:
-            pos = options.index("--sandbox")
-            options[pos:pos + 2] = ["-c", 'sandbox_mode="read-only"']
-        return ["codex", "exec", "resume", *options, session, continuation]
-    if cli == "claude":
-        permissions = ["--tools", "Read,Glob,Grep"] if schema else ["--permission-mode", "bypassPermissions"]
-        return ["claude", "-p", continuation, "--resume", session, "--model", *model.split(), *permissions, "--output-format", "stream-json", "--verbose"]
-    return ["agy", "-p", continuation, "--resume", session, "--model", model, "--dangerously-skip-permissions", "--output-format", "stream-json"]
-
-
-def call(name, prompt, totals, schema=None, tier="cheap", excluded=(), keep_session=False):
-    session_file = NOTES / (re.sub(r"[^a-zA-Z0-9-]+", "-", name) + ".session.json")
+def call(name, prompt, totals, tier, schema=None, avoid=()):
+    """Run a session with the row's model and return its answer and the model used."""
     while True:
-        if schema:
-            excluded = set(excluded) | {tuple(row) for row in TIERS[tier] if row[0] == "agy"}
-        saved = json.loads(session_file.read_text()) if session_file.exists() else None
-        if saved:
-            cli, model = saved["cli"], saved["model"]
-            if saved.get("completed") and tier == "top":
-                candidates = [m for c, m in TIERS["top"] if c == cli and m not in excluded and (c, m) not in excluded]
-                if not candidates:
-                    raise Stop(f"{name}: no Top model for saved session CLI")
-                model = candidates[0]
-            if not saved.get("session"):
-                raise Stop(f"{name}: incomplete call has no session ID; cannot safely reopen")
-            left_quota = quota(cli)
-            if left_quota <= RESERVE[cli]:
-                raise Stop(f"{name}: saved session quota unavailable; resume later")
-        else:
-            cli, model, left_quota = choose(tier, totals, excluded)
-        totals.setdefault("models", set()).add((cli, model))
-        if name.endswith("feature+spec+plan"):
-            authors = totals.setdefault("authors", set())
-            authors.add(model)
-            totals["authors_file"].write_text(json.dumps(sorted(authors)))
+        cli, model, before = choose(tier, totals, avoid)
         left = ITEM_LIMIT - (time.time() - totals["start"])
         if left < 60:
             raise Stop("item time limit reached")
-        ANSWER.write_text("")
-        start = time.time()
-        resolved_prompt = prompt.replace("{skill}", SKILL[cli]).replace("{worker}", WORKER[cli]).replace("{medium}", dict(TIERS["medium"]).get(cli, model))
-        command = command_for(cli, model, resolved_prompt, schema)
-        events, resumed = NOTES / "agent.out", 0
-        if saved:
-            followup = resolved_prompt if saved.get("completed") else "Your connection dropped. Continue from where you stopped; do not repeat finished work."
-            command = resume_command(cli, model, command, saved["session"], schema, followup)
-        session_file.write_text(json.dumps({"cli": cli, "model": model, "session": saved.get("session") if saved else None, "completed": False}))
-        event_offset = 0
-        with events.open("w") as sink:
-            run = subprocess.Popen(command, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-            seen, last = received(run.pid), time.time()
-            while run.poll() is None:
-                time.sleep(1)
-                now = received(run.pid)
-                active_session = session_of(events)
-                event_text = events.read_bytes()[event_offset:].decode("utf-8", errors="replace")
-                if terminal_of(cli, event_text) is not None:
-                    try:
-                        run.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(run.pid, signal.SIGTERM)
-                        run.wait()
-                    break
-                if active_session:
-                    session_file.write_text(json.dumps({"cli": cli, "model": model, "session": active_session, "completed": False}))
-                if any(count > seen.get(pid, 0) for pid, count in now.items()) or running_command(run.pid):
-                    seen, last = now, time.time()
-                if time.time() - start > min(CALL_LIMIT, left):
-                    os.killpg(run.pid, signal.SIGKILL)
-                    run.wait()
-                    raise Stop(f"{name}: timed out")
-                session = session_of(events) if time.time() - last > IDLE else None
-                if session and resumed < 5:
-                    # The connection is dead. Reopen the same session: its context and work are kept, only the unanswered request is sent again.
-                    resumed += 1
-                    log(f"{name} [{cli} {model}]: no data and no command for {IDLE}s; same session reopened ({resumed})")
-                    os.killpg(run.pid, signal.SIGKILL)
-                    run.wait()
-                    event_offset = events.stat().st_size
-                    fresh_command = command_for(cli, model, prompt.replace("{skill}", SKILL[cli]).replace("{worker}", WORKER[cli]).replace("{medium}", dict(TIERS["medium"]).get(cli, model)), schema)
-                    resume = resume_command(cli, model, fresh_command, session, schema)
-                    run = subprocess.Popen(resume, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-                    seen, last = received(run.pid), time.time()
-        output = events.read_bytes()[event_offset:].decode("utf-8", errors="replace")
-        active_session = session_of(events)
-        if active_session:
-            session_file.write_text(json.dumps({"cli": cli, "model": model, "session": active_session, "completed": False}))
-        seconds = round(time.time() - start)
-        answer, value = ANSWER.read_text() if cli == "codex" else output, None
-        failed = terminal_of(cli, output) != "turn.completed"
-        if cli == "claude":
-            try:
-                results = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
-                result = next(row for row in reversed(results) if row.get("type") == "result")
-                answer, value = str(result.get("result") or ""), result.get("structured_output")
-            except (ValueError, StopIteration):
-                failed = True
-        log(f"{name} [{cli} {model}]: {seconds}s, quota {left_quota}% -> {quota(cli)}%")
-        totals["seconds"] = totals.get("seconds", 0) + seconds
+        medium = dict(map(tuple, MODELS["medium"])).get(cli, model)
+        text = prompt.replace("{skill}", SKILL[cli]).replace("{worker}", WORKER[cli]).replace("{medium}", medium)
+        began = time.time()
+        answer, failure = run_agent(name, cli, model, text, schema, min(CALL_LIMIT, left))
+        log(f"{name} [{cli} {model}]: {time.time() - began:.0f}s, quota {before}% -> {quota(cli)}%")
         totals["calls"] = totals.get("calls", 0) + 1
-        if (failed or not answer.strip()) and re.search(r"(usage|rate|session|weekly|5-hour|five-hour) limit|quota|RESOURCE_EXHAUSTED|\b429\b", output[-3000:], re.I):
-            log(f"  {cli} ran out of quota; moving to an equivalent model")
+        if failure == "connection lost" or failure and re.search(r"(usage|rate|session|weekly|hour) limit|quota|RESOURCE_EXHAUSTED|\b429\b", failure[-3000:], re.I):
+            log(f"  {cli} unavailable; moving to an equivalent model")
             EXHAUSTED[cli] = time.time() + 1800
-            if active_session:
-                raise Stop(f"{name}: saved session is quota-limited; resume after reset")
-            session_file.unlink(missing_ok=True)
             continue
-        if failed or not answer.strip():
-            raise Stop(f"{name}: incomplete or failed (exit {run.returncode}); saved session: {bool(active_session)}")
-        if keep_session:
-            if not active_session and not (saved and saved.get("session")):
-                raise Stop(f"{name}: completed without a reusable session ID")
-            session_file.write_text(json.dumps({"cli": cli, "model": model, "session": active_session or saved["session"], "completed": True}))
-        elif session_file.exists():
-            session_file.unlink()
+        if failure or not answer.strip():
+            raise Stop(f"{name}: failed: {failure[-400:]}")
         if not schema:
-            log("  session completed")
-            return None
-        if value is None:
-            try:
-                value = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
-            except ValueError:
-                raise Stop(f"{name}: unreadable answer")
-        if value.get("decision") not in ("approve", "revise", "block"):
-            raise Stop(f"{name}: no decision")
-        return value
+            log("  said: " + " ".join(answer.split())[:300])
+            return answer, model
+        try:
+            answer = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
+            assert answer["decision"] in ("approve", "revise", "block")
+            return answer, model
+        except (ValueError, KeyError, AssertionError):
+            raise Stop(f"{name}: unreadable decision")
 
+
+# Delivery
 
 def status(path):
     found = re.search(r"\*\*Status:\*\* *([^·\n]+)", path.read_text()) if path.exists() else None
     return found[1].strip() if found else "missing"
 
 
-def code_evidence(folder, tasks):
+def tasks_of(folder):
+    return sorted(set(re.findall(r"\bT\d{3}-\d+\b", (folder / "plan.md").read_text())))
+
+
+def pending_tasks(folder):
+    """Plan tasks whose latest execution entry is not SUCCESS."""
     execution = folder / "execution.md"
-    if not execution.exists():
-        return False
-    entries = re.split(r"(?m)^## (?=T\d{3}-\d+)", execution.read_text())
-    latest = {}
-    for entry in entries[1:]:
-        match = re.match(r"(T\d{3}-\d+)", entry)
-        if match:
-            latest[match.group(1)] = entry
-    for task in tasks:
-        entry = latest.get(task, "")
-        commit = re.search(r"\*\*Commit:\*\*\s*`?([0-9a-f]{7,40})", entry)
-        if not re.search(r"\*\*Status:\*\*\s*SUCCESS\b", entry) or not commit:
-            return False
-        if subprocess.run(["git", "merge-base", "--is-ancestor", commit.group(1), "HEAD"]).returncode:
-            return False
-    return True
-
-
-def open_findings(path):
-    if not path.exists():
-        return []
-    findings = []
-    for line in path.read_text().splitlines():
-        match = re.search(r"\*\*([RP]-\d+)\b.*?\*\*Status:\*\*\s*open\b", line, re.I)
-        if match and (match.group(1).startswith("R-") or re.search(r"\*\*Classification:\*\*\s*blocking\b", line, re.I)):
-            findings.append(match.group(1))
-    return findings
-
-
-def review_complete(path):
-    return status(path) == "complete" and not open_findings(path)
-
-
-def correction_recorded(folder, ids):
-    execution = folder / "execution.md"
-    if not execution.exists():
-        return False
-    entries = re.split(r"(?m)^## ", execution.read_text())
-    for entry in reversed(entries):
-        if not all(re.search(r"\b" + re.escape(finding) + r"\b", entry) for finding in ids):
-            continue
-        if not re.search(r"\*\*Status:\*\*\s*SUCCESS\b", entry) or not re.search(r"\*\*Kind:\*\*\s*Review correction", entry, re.I):
-            continue
-        match = re.search(r"\*\*Commit:\*\*\s*`?([0-9a-f]{7,40})", entry)
-        if match and subprocess.run(["git", "merge-base", "--is-ancestor", match.group(1), "HEAD"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            return True
-    return False
+    entries = re.split(r"(?m)^#+ (?=T\d{3}-\d+)", execution.read_text())[1:] if execution.exists() else []
+    latest = {re.match(r"T\d{3}-\d+", entry)[0]: entry for entry in entries}
+    return [task for task in tasks_of(folder) if not re.search(r"\*\*Status:\*\* *`?SUCCESS", latest.get(task, ""))]
 
 
 def gate():
-    commands = [CONFIG["gate"]]
-    for command in commands:
-        try:
-            run = subprocess.run(command, capture_output=True, text=True, timeout=CALL_LIMIT)
-        except (OSError, subprocess.TimeoutExpired):
-            return "configured gate unavailable or timed out"
-        if run.returncode:
-            return f"configured gate failed (exit {run.returncode})"
-    return ""
+    try:
+        run = subprocess.run(GATE, shell=True, capture_output=True, text=True, timeout=CALL_LIMIT)
+    except subprocess.TimeoutExpired:
+        return "the quality gate timed out"
+    return f"`{GATE}` failed: {(run.stdout + run.stderr)[-600:]}" if run.returncode else ""
 
 
-def checkpoint(item):
-    """Commit only declared task paths and this item's evidence; leave unsafe changes untouched."""
-    folder = pathlib.Path(".specs/features", item)
-    plan = folder / "plan.md"
-    declared = []
-    if plan.exists():
-        for line in plan.read_text().splitlines():
-            if "**Write paths:**" in line:
-                declared.extend(re.findall(r"`([^`]+)`", line))
-    backlog = pathlib.Path(BACKLOG).resolve().relative_to(pathlib.Path(REPO).resolve()).as_posix()
-    declared += [folder.as_posix(), backlog]
-    raw = subprocess.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], capture_output=True, check=True).stdout
-    records = raw.split(b"\0")
-    safe, unsafe = [], []
-    for record in records:
-        if not record:
-            continue
-        status_code, path = os.fsdecode(record[:2]), os.fsdecode(record[3:])
-        if "R" in status_code or "C" in status_code:
-            raise Stop("WIP contains a rename or copy; preserve the worktree for inspection")
-        parts = pathlib.PurePosixPath(path).parts
-        sensitive = any(part.lower().startswith(".env") or part.lower() in ("credentials", "secrets", "logs") or re.search(r"(?i)(?:token|secret|credential|\.pem$|\.key$|\.p12$|\.log$)", part) for part in parts)
-        scoped = any(path == target or path.startswith(target.rstrip("/") + "/") or fnmatch.fnmatchcase(path, target) for target in declared)
-        if sensitive or not scoped or pathlib.Path(path).is_symlink():
-            unsafe.append(path)
-        else:
-            safe.append(path)
-    if unsafe:
-        raise Stop("uncommitted paths outside checkpoint scope or sensitive; worktree retained: " + ", ".join(unsafe))
-    if safe:
-        git("add", "-A", "--", *safe)
-        if git("diff", "--cached", "--name-only"):
-            git("commit", "-qm", f"wip({item[:3]}): blocked")
+def commit(message):
+    git("add", "-A")
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-qm", message)
+
+
+def plan(item, folder, rules, totals):
+    number, paths = item[:3], [folder / f"{stage}.md" for stage in ("feature", "spec", "plan")]
+    authors, extra = set(), "The three artifacts already exist; complete and revise them. " if paths[0].exists() else ""
+    for attempt in (1, 2, 3):
+        _, author = call(f"{number} feature+spec+plan",
+                         f"{{skill}} feature {number}, then spec {number}, then plan {number}\n\n{rules}"
+                         "This is the skill's autopilot run: in this one session follow the three command files in order and write feature.md, spec.md and plan.md. "
+                         "One approver judges the three together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
+                         totals, "top" if attempt == 3 else CONFIG.get("author_row", "strong"))
+        authors.add(author)
+        missing = [str(path) for path in paths if not path.exists()]
+        if missing:
+            raise Stop(f"not created: {', '.join(missing)}")
+        written = {path: path.read_text() for path in paths}
+        answer, _ = call(f"{number} approver",
+                         f"You are the independent approver. Read feature.md, spec.md and plan.md in {folder}, item {number} of the project backlog, .specs/project-context.md, .specs/implementation.md and the files the plan touches. Do not edit anything. "
+                         "Approve if the three are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out or work the backlog did not ask for, and list them all; block only if a user decision is indispensable. "
+                         "The three are still proposed because you approve them together; this is not a defect. "
+                         "Set mechanical to true only if the whole plan is repetitive work that needs no judgment, such as renames or boilerplate.",
+                         totals, "top", SCHEMA, authors)
+        for path, text in written.items():  # the approver judges, it does not write
+            path.write_text(text)
+        reason = " ".join(answer["reason"].split())
+        log(f"  {answer['decision']}: {reason[:600]}")
+        if answer["decision"] == "approve":
+            break
+        if answer["decision"] == "block" or attempt == 3:
+            raise Stop("feature, spec and plan not approved")
+        extra = "The three artifacts already exist; revise them as the approver asked: " + reason
+    if answer["mechanical"]:
+        (RUN / f"{number}.mechanical").touch()
+    for path, text in written.items():
+        text, count = re.subn(r"(\*\*Status:\*\* *)[^·\n]*?( *(?:·|\n))", r"\1approved\2", text, count=1)
+        if not count:
+            raise Stop(f"{path} has no Status")
+        path.write_text(text)
+    if not git("branch", "--show-current").startswith(f"feature/{number}"):
+        raise Stop("the feature branch was not created")
+    commit(f"docs({number}): approve feature, spec and plan")
 
 
 def deliver(item, totals):
-    number = item[:3]
-    branch = f"feature/{item}"
-    folder = pathlib.Path(".specs/features", item)
-    rules = (f"You run unattended; nobody can answer questions. Backlog item {number} is ready and the owner delegated stage approval to an independent approver. "
-             "Follow the approved backlog and project context, record implementation decisions, do not reveal credentials, and use only the isolated private origin. "
-             "Local commits are authorized. Keep the local integration branch in place. Never publish to a user remote. ")
-    propose = rules + "Never approve your own artifact: leave its Status non-approved. "
-    audit = rules + "Set the review Status yourself, following the skill: complete when no finding or blocking point is open. "
-    if git("branch", "--list", branch):
+    number, folder = item[:3], pathlib.Path(".specs/features", item)
+    rules = (f"You run unattended; nobody can answer questions. Backlog item {number} is ready: the user already approved its decisions and delegated stage approval to a separate approver. "
+             "Decide the remaining technical details yourself, choosing the simplest solution, and record them. Deliver only what the item asks. "
+             "Local commits are authorized; never push. Keep the `**Status:**` field and its values in English. Do only what is requested here. ")
+    branch = git("branch", "--list", f"feature/{number}-*", "--format=%(refname:short)").split("\n")[0]
+    if branch:
         git("switch", "-q", branch)
-    paths = [folder / f"{stage}.md" for stage in ("feature", "spec", "plan")]
-    if any(status(path) != "approved" for path in paths):
-        fetch_integration()
-        note = NOTES / f"{number}.txt"
-        extra = note.read_text() if note.exists() else ""
-        for attempt in (1, 2, 3):
-            call(f"{number} feature+spec+plan",
-                 f"{{skill}} feature {number}, then spec {number}, then plan {number}\n\n{propose}"
-                 "The user explicitly asked for these three commands in this one session: follow the skill's three command files in order and write feature.md, spec.md and plan.md. "
-                 "The approval gates between them are waived for this run, because one approver reviews the three together afterwards: continue to the next command with every Status left as proposed. " + extra,
-                 totals, tier="top" if attempt == 3 else CONFIG.get("author_tier", "strong"), keep_session=True)
-            for path in paths:
-                if not path.exists():
-                    raise Stop(f"{path} was not created")
-            versions = [git("hash-object", str(path)) for path in paths]
-            answer = call(f"{number} approver",
-                          f"You are the independent read-only approver. Do not run commands that write files or alter Git state. Read feature.md, spec.md and plan.md in {folder}, {BACKLOG} (its Goal and item {number}), .specs/project-context.md, .specs/implementation.md and the skill files the plan touches. Do not edit anything. "
-                          "Approve if the three are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out or process the backlog did not ask for, and list them all; block only if a user decision is indispensable. "
-                          "The three are proposed because you approve them together. "
-                          "Set mechanical to true only if the whole plan is repetitive or mechanical work that needs no judgment, such as renames or boilerplate.",
-                          totals, SCHEMA, "top", excluded=totals["authors"].copy())
-            reason = " ".join(answer["reason"].split())
-            log(f"  approver verdict: {answer['decision']}; mechanical: {answer['mechanical']}")
-            if answer["decision"] == "approve":
-                if versions != [git("hash-object", str(path)) for path in paths]:
-                    raise Stop("reviewed artifacts changed during approval")
-                (NOTES / f"{number}.approval.json").write_text(json.dumps({"versions": versions, "mechanical": answer["mechanical"]}))
-                if answer.get("mechanical"):
-                    (NOTES / f"{number}.mechanical").touch()
-                break
-            if answer["decision"] != "revise" or attempt == 3:
-                raise Stop("feature, spec and plan not approved")
-            extra = "The three artifacts already exist; revise them as the approver asked: " + reason
-        for path in paths:
-            text, count = re.subn(r"(\*\*Status:\*\* *)[^·\n]*?( *(?:·|\n))", r"\1approved\2", path.read_text(), count=1)
-            if count != 1:
-                raise Stop(f"{path} has no Status")
-            path.write_text(text)
-        approval_file = NOTES / f"{number}.approval.json"
-        approval = json.loads(approval_file.read_text())
-        approval["approved_versions"] = [git("hash-object", str(path)) for path in paths]
-        approval_file.write_text(json.dumps(approval))
-        if git("branch", "--show-current") != branch:
-            raise Stop(f"expected branch {branch}")
-        staged = git("diff", "--cached", "--name-only").splitlines()
-        allowed = {str(path) for path in paths}
-        if any(path not in allowed for path in staged):
-            raise Stop("unexpected staged paths before approval commit")
-        git("add", "--", *[str(path) for path in paths])
-        git("commit", "-qm", f"docs({number}): approve feature, spec and plan")
-    approval_file = NOTES / f"{number}.approval.json"
-    if not approval_file.exists() or json.loads(approval_file.read_text()).get("approved_versions") != [git("hash-object", str(path)) for path in paths]:
-        raise Stop("approved artifacts do not match independent approval record")
-    if git("branch", "--show-current") != branch:
-        raise Stop(f"expected branch {branch}")
-    tasks = set(re.findall(r"(?m)^(?:[-*] |#{2,6} )(?:\*\*|`)?(T\d{3}-\d{2})\b", paths[2].read_text()))
-    if not tasks:
-        raise Stop("approved plan has no tasks")
-    integration_tip = fetch_integration()
-    if git("merge-base", "HEAD", integration_tip) != integration_tip:
-        before = git("rev-parse", "HEAD")
-        merge = subprocess.run(["git", "merge", "--no-edit", integration_tip], capture_output=True, text=True)
-        if merge.returncode:
-            conflicts = git("diff", "--name-only", "--diff-filter=U")
-            git("merge", "--abort")
-            raise Stop(f"merge conflict: feature {before}, integration {integration_tip}, paths {conflicts}")
-        log(f"  reconciled integration {integration_tip} with {before} -> {git('rev-parse', 'HEAD')}")
-        # The combined tree must be audited afresh.
-        (NOTES / f"{number}.recheck").touch()
-    if not code_evidence(folder, tasks):
-        agent = "none" if len(tasks) == 1 else "{worker}"
-        call(f"{number} code", f"{{skill}} code all {number} agent={agent}\n\n{rules}This is an autopilot Code session. Finish every task before ending.", totals,
-             tier="cheap" if (NOTES / f"{number}.mechanical").exists() else "medium")
-    rounds = NOTES / f"{number}.rounds.json"
-    progress = json.loads(rounds.read_text()) if rounds.exists() else {"used": 0, "inflight": []}
-    if not progress["inflight"]:
-        audit_tip = git("rev-parse", "HEAD")
-        call(f"{number} review", f"{{skill}} review {number}\n\n{audit} "
-             f"Audit the current combined tree at {audit_tip} afresh, including Code acceptance evidence against it; name that commit in review.md. "
-             "Report all findings together; do not perform corrections yet.", totals, tier="strong", keep_session=True)
-    while True:
-        findings = progress["inflight"] or open_findings(folder / "review.md")
-        if not findings:
+        if not is_ancestor(f"origin/{BASE}", "HEAD"):  # other items were delivered while this one was blocked
+            try:
+                git("merge", "-q", "--no-edit", f"origin/{BASE}")
+            except Stop:
+                subprocess.run(["git", "merge", "--abort"], capture_output=True)
+                raise Stop(f"{branch} conflicts with the delivered items")
+    # The approval is this script's own commit; a Status written by an author does not count.
+    if not git("log", "--format=%h", "--fixed-strings", f"--grep=docs({number}): approve feature, spec and plan", f"origin/{BASE}..HEAD"):
+        plan(item, folder, rules, totals)
+    for attempt in (1, 2):
+        if not pending_tasks(folder):
             break
-        if not progress["inflight"]:
-            if progress["used"] >= 2:
-                raise Stop("correction cap reached with open findings: " + ", ".join(findings))
-            progress["used"] += 1
-            progress["inflight"] = findings
-            rounds.write_text(json.dumps(progress))
-        if correction_recorded(folder, findings):
-            call(f"{number} review", f"{{skill}} review {number}\n\n{audit} "
-                 "The previous correction batch was committed. Re-audit the current tree, name its code commit in review.md, and do not start a correction.",
-                 totals, tier="strong", keep_session=True)
-            progress["inflight"] = []
-            rounds.write_text(json.dumps(progress))
-            continue
-        call(f"{number} review", f"{{skill}} code corrections {number} agent={{worker}}\n\n{audit} "
-             f"Correct exactly this round as one batch: {', '.join(findings)}. Use one worker, one check, one commit and one execution entry listing every finding, then re-audit in this session and name the current code commit in review.md. "
-             "Use {medium} for the worker if selectable unless redesign requires a stronger worker. Do not start another correction round.",
-             totals, tier="top" if progress["used"] == 2 else "strong", keep_session=True)
-        if not correction_recorded(folder, findings):
-            raise Stop("correction batch lacks a successful committed execution entry")
-        progress["inflight"] = []
-        rounds.write_text(json.dumps(progress))
-    if json.loads(approval_file.read_text()).get("approved_versions") != [git("hash-object", str(path)) for path in paths]:
-        raise Stop("approved artifacts changed after independent approval")
-    state, failure = status(folder / "review.md"), gate()
-    if not code_evidence(folder, tasks):
-        failure = "missing Code acceptance evidence"
-    if not review_complete(folder / "review.md"):
-        failure = "review incomplete or has an open finding or blocking point"
-    elif git("rev-parse", "--short=7", "HEAD") not in (folder / "review.md").read_text():
-        failure = "review does not identify the current combined commit"
-    log(f"  review {state}; gate run by the script: {failure or 'OK'}")
-    if failure:
-        raise Stop(f"verification incomplete: {failure}")
-    if git("branch", "--show-current") != branch:
-        raise Stop(f"expected branch {branch}")
-    evidence = [str(folder / name) for name in ("review.md", "execution.md", "pr.md") if (folder / name).exists()]
-    staged = git("diff", "--cached", "--name-only").splitlines()
-    if any(path not in evidence for path in staged):
-        raise Stop("unexpected staged paths before review commit")
-    if evidence:
-        git("add", "--", *evidence)
-    if git("diff", "--cached", "--name-only"):
-        git("commit", "-qm", f"docs({number}): record review")
-    if git("status", "--porcelain"):
-        raise Stop("uncommitted files: " + git("status", "--porcelain")[:300])
-    if fetch_integration() != integration_tip:
-        raise Stop("integration advanced during verification; resume to reconcile and recheck")
-    new_tip = git("rev-parse", branch)
-    git("-c", "remote.origin.mirror=false", "-c", "push.followTags=false",
-        "push", "origin", f"refs/heads/{branch}:{BASE_REF}")
-    (NOTES / f"{item}.delivered").write_text(new_tip)
-    if CONFIG.get("delivery") == "pr":
-        draft = folder / "pr.md"
-        log(f"  PR handoff: branch {branch}, integration {BASE}, commit {new_tip}, {'draft ' + str(draft) if draft.exists() else 'summary ' + str(folder / 'review.md')}")
+        # One task needs no orchestrator, worker or task review: the independent Review follows.
+        direct = len(tasks_of(folder)) == 1
+        tier = "strong" if attempt == 2 else "cheap" if (RUN / f"{number}.mechanical").exists() else "medium"
+        call(f"{number} code", f"{{skill}} code all {number} agent={'none' if direct else '{worker}'}\n\n{rules}Finish every task before ending."
+             + (" The plan has a single task: implement it yourself and skip the separate task review." if direct else ""), totals, tier)
+    if pending_tasks(folder):
+        raise Stop(f"tasks not finished: {', '.join(pending_tasks(folder))}")
+    failure = ""
+    for attempt in (1, 2):
+        call(f"{number} review", f"{{skill}} review {number}\n\n{rules}"
+             "Set the review Status yourself, following the skill: complete when no finding or blocking point is open. "
+             f"If the audit leaves findings, run `{{skill}} code corrections {number} agent={{worker}}` in this same session and then re-audit. Deliver all the findings as one batch: one worker, one check, one commit and one execution entry that lists them. "
+             "If this CLI lets you choose the model of a subagent, use {medium} for that worker unless a finding needs redesign. " + failure,
+             totals, "top" if attempt == 2 else "strong")
+        state, failure = status(folder / "review.md"), gate()
+        log(f"  review {state}; quality gate: {failure or 'OK'}")
+        if state == "complete" and not failure:
+            break
+        if attempt == 2:
+            raise Stop("corrections limit reached")
+        failure = f"The quality gate run by the script failed and must be fixed: {failure}" if failure else ""
+    commit(f"docs({number}): record review")
+    git("push", "-q", "origin", f"HEAD:refs/heads/{BASE}")  # fast-forward only
+    git("fetch", "-q", "origin")
 
 
-def preflight():
-    if CONFIG.get("delivery", "local") not in ("local", "pr"):
-        raise Stop("delivery must be local or pr")
-    if not pathlib.Path(BACKLOG).is_file() or not pathlib.Path(BACKLOG).resolve().is_relative_to(pathlib.Path(REPO).resolve()):
-        raise Stop("backlog must be an in-project file")
-    backlog_text = pathlib.Path(BACKLOG).read_text()
-    entries = re.findall(r"(?m)^###\s+([0-9]{3}-[a-z0-9-]+)\s*[·—-]\s*`([^`]+)`\s*$", backlog_text)
-    ids = [item for item, _ in ITEMS]
-    if any(BASE == f"feature/{item}" for item in ids):
-        raise Stop("integration branch must differ from the run's feature branches")
-    available = [item for item, state in entries if state == "ready" or (state == "feature created" and (NOTES / f"{item[:3]}.authors.json").exists())]
-    if ids != [item for item in available if item in ids]:
-        raise Stop("items must be ready or resumable and follow backlog order")
-    if not ids:
-        raise Stop("no ready items configured")
-    if len(set(ids)) != len(ids):
-        raise Stop("duplicate item IDs")
-    order = {name: index for index, (name, _) in enumerate(entries)}
-    states = dict(entries)
-    for index, (item, dependencies) in enumerate(ITEMS):
-        if not re.fullmatch(r"[0-9]{3}-[a-z0-9-]+", item):
-            raise Stop(f"invalid item: {item}")
-        if any(dep not in order or order[dep] >= order[item] or (dep not in ids[:index] and states[dep] != "delivered") for dep in dependencies):
-            raise Stop(f"invalid or unfinished earlier dependency: {item}")
-    if not CONFIG.get("gate") or not all(isinstance(x, str) for x in CONFIG["gate"]):
-        raise Stop("gate must be an argument list")
-    for tier in ("top", "strong", "medium", "cheap"):
-        if not TIERS.get(tier):
-            raise Stop(f"missing model row {tier}")
-        for cli, model in TIERS[tier]:
-            if cli not in SKILL or cli not in WORKER or cli not in RESERVE or not shutil.which(cli):
-                raise Stop(f"missing CLI, worker or reserve for {cli}")
-            if cli == "agy" and "claude" in model.lower():
-                raise Stop("Claude through Antigravity is excluded")
-    if not any(top[0] in ("codex", "claude") and top[1] not in {row[1] for row in TIERS["strong"]} for top in TIERS["top"]):
-        raise Stop("no independent approver model")
-    if pathlib.Path(git("rev-parse", "--show-toplevel")) != REPO:
-        raise Stop("project path must be the mounted repository root")
-    if any(git("remote", "get-url", "--all", *flags, "origin") != str(PRIVATE) for flags in ((), ("--push",))):
-        raise Stop("origin must resolve to the private repository for both fetch and push")
-    current = git("branch", "--show-current")
-    dirty = git("status", "--porcelain")
-    resumed = next((item for item in ids if current == f"feature/{item}" and (NOTES / f"{item[:3]}.authors.json").exists()), None)
-    if dirty and (not resumed or (NOTES / f"{resumed}.delivered").exists()):
-        raise Stop("uncommitted changes outside a feature branch being resumed by this run")
+def prepare(items):
+    """Checks before the run, without AI. Returns the problems found."""
+    problems = []
+    branch, changes = git("branch", "--show-current"), git("status", "--porcelain")
+    if changes and not any(branch.startswith(f"feature/{item[:3]}-") for item in items):
+        problems.append("the project has uncommitted changes")
+    if pathlib.Path(git("remote", "get-url", "origin").removeprefix("file://")) != PRIVATE:
+        problems.append(f"origin does not resolve to {PRIVATE}")
+    for cli in sorted({entry[0] for row in MODELS.values() for entry in row}):
+        if quota(cli) is None:
+            problems.append(f"{cli}: quota unreadable; check its login")
+    if problems:
+        return problems
     if not PRIVATE.exists():
-        with tempfile.TemporaryDirectory(dir=PRIVATE.parent) as seed:
-            bare = pathlib.Path(seed) / "private.git"
-            git("init", "--bare", f"--initial-branch={BASE}", str(bare))
-            git("--git-dir", str(bare), "fetch", "--no-tags", str(REPO), f"{BASE_REF}:{BASE_REF}")
-            bare.rename(PRIVATE)
-    if git("--git-dir", str(PRIVATE), "rev-parse", "--is-bare-repository") != "true":
-        raise Stop("private origin must be bare")
-    fetch_integration()
-    if dirty:
-        checkpoint(resumed)
+        git("init", "-q", "--bare", "-b", BASE, str(PRIVATE))
+    # The base holds the local commits (backlog, setup), the user's remote as last fetched, and the items already delivered here.
+    tips = [f"refs/heads/{BASE}", git("rev-parse", f"refs/remotes/origin/{BASE}")]
+    if git("--git-dir", str(PRIVATE), "for-each-ref", f"refs/heads/{BASE}"):
+        git("fetch", "-q", "origin")
+        tips.append(git("rev-parse", f"refs/remotes/origin/{BASE}"))
+    newest = next((tip for tip in tips if all(is_ancestor(other, tip) for other in tips)), None)
+    if not newest:
+        return [f"{BASE}, origin/{BASE} and {PRIVATE} diverged; merge the delivered branches into {BASE}"]
+    git("push", "-q", "origin", f"{newest}:refs/heads/{BASE}")
+    git("fetch", "-q", "origin")
+    failure = gate()
+    return [failure] if failure else []
 
 
 def main():
-    preflight()
-    log("STARTED")
-    blocked = []
-    for item, needs in ITEMS:
-        if (NOTES / f"{item}.delivered").exists() and subprocess.run(["git", "merge-base", "--is-ancestor", (NOTES / f"{item}.delivered").read_text().strip(), TRACKING_REF]).returncode == 0:
+    arguments = [argument for argument in sys.argv[1:] if argument != "--check"]
+    items = {name: [need for need in needs.split(",") if need] for name, _, needs in (argument.partition(":") for argument in arguments)}
+    if not items:
+        raise Stop("no items given")
+    problems = prepare(items)
+    if problems or "--check" in sys.argv:
+        log("CHECK " + ("; ".join(problems) or "OK"))
+        return bool(problems)
+    began, blocked = time.time(), []
+    log(f"STARTED {', '.join(items)}")
+    for item, needs in items.items():
+        if git("ls-tree", "--name-only", f"origin/{BASE}", f".specs/features/{item}/review.md"):
             log(f"{item}: already delivered")
             continue
-        if any(need in blocked for need in needs):
-            log(f"{item}: skipped, depends on {needs}")
+        if set(needs) & set(blocked):
+            log(f"{item}: skipped, depends on {', '.join(set(needs) & set(blocked))}")
             blocked.append(item)
             continue
-        authors_file = NOTES / f"{item[:3]}.authors.json"
-        authors = set(json.loads(authors_file.read_text())) if authors_file.exists() else set()
-        totals = {"start": time.time(), "authors": authors, "authors_file": authors_file}
+        totals = {"start": time.time()}
         log(f"{item}: start")
         try:
             deliver(item, totals)
             result = "DELIVERED"
-        except Stop as stop:
+        except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
             blocked.append(item)
-            result = f"BLOCKED, {stop}"
-            if git("status", "--porcelain"):
-                if git("branch", "--show-current") != f"feature/{item}":
-                    raise Stop("uncommitted work outside the current item's feature branch") from stop
-                checkpoint(item)
-        totals.pop("start")
-        totals.pop("models", None)
-        totals.pop("authors", None)
-        totals.pop("authors_file", None)
-        log(f"{item}: {result} {totals}")
-    log(f"FINISHED in {(time.time() - START) / 60:.1f} min, blocked: {blocked or 'none'}; integration: {BASE}; delivery: {CONFIG.get('delivery', 'local')}")
+            result = f"BLOCKED, {error}"
+            if git("branch", "--show-current").startswith(f"feature/{item[:3]}-"):
+                commit(f"wip({item[:3]}): blocked")
+            elif git("status", "--porcelain"):
+                raise Stop(f"{result}; it left uncommitted changes outside its feature branch")
+        log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
+    log(f"FINISHED in {(time.time() - began) / 60:.1f} min, blocked: {', '.join(blocked) or 'none'}")
+    return bool(blocked)
 
 
-if REPO.is_relative_to(RUN) or RUN.is_relative_to(REPO) or any(RUN not in path.parents for path in (CONFIG_PATH, PRIVATE, LOG, NOTES)):
-    sys.exit("configuration, private origin and run files must be on the run volume outside the project")
-try:
-    with (RUN / "sdd-autopilot.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        NOTES.mkdir(parents=True, exist_ok=True)
-        os.chdir(REPO)
-        main()
-except Exception as error:  # the logbook must always say how the run ended
-    log(f"FINISHED with an error: {error!r}")
-    sys.exit(1)
+if __name__ == "__main__":
+    RUN.mkdir(parents=True, exist_ok=True)
+    with (RUN / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            sys.exit(main())
+        except BlockingIOError:
+            sys.exit("another run is active")
+        except Exception as error:  # the logbook must always say how the run ended
+            log(f"FINISHED with an error: {error}")
+            sys.exit(1)

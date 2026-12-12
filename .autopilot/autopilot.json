@@ -1,0 +1,11 @@
+{
+  "integration_branch": "main",
+  "gate": "python3 .autopilot/check.py",
+  "models": {
+    "top": [["codex", "gpt-6.3-astra"], ["agy", "gemini-4-carbon-medium"], ["claude", "opus"]],
+    "strong": [["codex", "gpt-6.2-sol"], ["agy", "gemini-4-neon-medium"], ["claude", "sonnet"]],
+    "medium": [["codex", "gpt-6.1-terra"], ["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"]],
+    "cheap": [["codex", "gpt-6-luna"], ["claude", "haiku"], ["agy", "gemini-4-hydrogen-low"]]
+  },
+  "reserves": {"codex": 10, "agy": 15, "claude": 35}
+}

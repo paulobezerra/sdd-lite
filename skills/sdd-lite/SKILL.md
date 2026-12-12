@@ -19,7 +19,7 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 | `init` | [commands/init.md](commands/init.md) | Create or refresh the project context and implementation conventions (empty or existing project) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
 | `backlog` | [commands/backlog.md](commands/backlog.md) | Turn a prompt, Markdown file, or short intention into ordered feature entries | configured project backlog; unresolved backlog preference in `.specs/project-context.md` |
 | `refine` | [commands/refine.md](commands/refine.md) | Settle backlog items and prepare an isolated environment for unattended delivery | configured backlog, Init artifacts, `.autopilot/`, optional backlog `pocs/` |
-| `autopilot` | [commands/autopilot.md](commands/autopilot.md) | Deliver ready items in an isolated detached run | private integration bundle and logbook |
+| `autopilot` | [commands/autopilot.md](commands/autopilot.md) | Deliver ready items in an isolated detached run | Local feature branches and logbook |
 | `feature` | [commands/feature.md](commands/feature.md) | Define the product need | `.specs/features/NNN-name/feature.md` |
 | `spec` | [commands/spec.md](commands/spec.md) | Choose and write the technical contract; a Spec readiness gate blocks approval with open decisions or undefined credentials; a POC only as a last resort | `.../spec.md`, optional `pocs/POC-NN-slug.md` |
 | `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks with write paths and execution waves | `.../plan.md` |

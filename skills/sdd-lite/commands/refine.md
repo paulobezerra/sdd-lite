@@ -10,7 +10,7 @@ Check the Docker daemon with `docker info` and Compose with `docker compose vers
 
 ## Prepare isolation and the gate
 
-Adapt this recipe to the project in `.autopilot/`. Build there with pinned CLIs and Antigravity installer outside the persisted home. Use a non-root user with the host UID, owning the home, dependency and run volume directories. Exclude the Docker socket. On the host set `HOST_UID` from `id -u` and `SDD_ORIGIN_URL` from `git config --get remote.origin.url`.
+Adapt this recipe to the project in `.autopilot/`. Build there with pinned CLIs and Antigravity installer outside the persisted home. Use a non-root user with the host UID, owning the home, dependency and run volume directories. Exclude the Docker socket. On the host save in an ignored `.autopilot/.env`, which Compose reads by itself: `HOST_UID` from `id -u`, `SDD_ORIGIN_URL` from `git config --get remote.origin.url` and `SDD_SKILL`, the absolute path of this installed skill.
 
 ```yaml
 services:
@@ -44,6 +44,7 @@ services:
       - dependencies:/workspace/project/node_modules
       - home:/home/agent
       - run:/workspace/run
+      - ${SDD_SKILL:?set the installed sdd-lite folder}:/skill:ro
 volumes:
   dependencies:
   home:
@@ -52,13 +53,13 @@ volumes:
 
 Use a checkout with a `.git` directory and create `.git/hooks` if absent. On the host fetch integration and verify `.env.local` exists, is ignored and untracked. Mask each other existing ignored secret file the same way. Confirm these paths are absent from local and fetched integration history with `git log -1 --full-history --format=%H main origin/main -- .env.local` (adjust refs and paths). A failed check keeps items pending. Adapt the dependency mount and run `docker compose -f .autopilot/compose.yml up -d --build`. The owner leaves the checkout to the runner during delivery.
 
-Run the quality gate from the mounted project. If it has no useful gate, create the smallest check there, document it in project context and commit the gate before delivery. A failed gate leaves affected items pending. For credentialed commands, use a separate application service and resolve only their required variables from the host's `.env.local` through Compose. Keep credentials out of builds, agent processes and output. Verify access with the application command and report only variable names and the result.
+Run the quality gate from the mounted project. If it has no useful gate, create the smallest check there, document it in project context and commit the gate on the integration branch before delivery. A failed gate leaves affected items pending. For credentialed commands, use a separate application service and resolve only their required variables from the host's `.env.local` through Compose. Keep credentials out of builds, agent processes and output. Verify access with the application command and report only variable names and the result.
 
 ## Prove each CLI
 
-Log into each configured CLI with the owner's subscription in the agent container. For Codex enable device authentication in ChatGPT security settings, then use `codex login --device-auth`; verify `codex login status` shows ChatGPT. For Claude verify `claude auth status` reports `claude.ai`; do not use `--bare`. Remove API key variables (including `OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, and `GOOGLE_API_KEY`) from every CLI process. Verify subscription access, not API billing.
+In the agent home, link `/skill` as `.claude/skills/sdd-lite` and `.agents/skills/sdd-lite`, so every CLI uses the owner's installed version. Log into each configured CLI with the owner's subscription in the agent container. For Codex enable device authentication in ChatGPT security settings, then use `codex login --device-auth`; verify `codex login status` shows ChatGPT. For Claude verify `claude auth status` reports `claude.ai`; do not use `--bare`. Remove API key variables (including `OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, and `GOOGLE_API_KEY`) from every CLI process. Verify subscription access, not API billing.
 
-Run all probes in a disposable clone on the run volume (`git clone --no-local --single-branch -b main /workspace/project /workspace/run/probe`, using the declared integration branch). For each CLI, in order, check it runs, reaches its service, uses the subscription, answers a known prompt, then edits a known file and commits it unattended on a disposable branch. Record the starting `HEAD`. Time-limit every noninteractive call, for example `timeout 300`. In the isolated container only, the proven invocation forms are `codex exec --dangerously-bypass-approvals-and-sandbox`, `claude -p --permission-mode bypassPermissions`, and `agy -p --dangerously-skip-permissions`; select the configured model. Check directly with Git that `HEAD` changed and verify the known file, commit message and committed paths. Antigravity can time out without login or exit successfully after skipping an action. Do not trust exit status alone. Finish all logins, recreate the container retaining the volumes, then confirm each CLI can still answer using its subscription. A failure leaves affected items pending.
+Run all probes in a disposable clone on the run volume (`git clone --no-local --single-branch -b main /workspace/project /workspace/run/probe`, using the declared integration branch). For each CLI, in order, check it runs, reaches its service, uses the subscription, finds the sdd-lite skill, answers a known prompt, then edits a known file and commits it unattended on a disposable branch. Record the starting `HEAD`. Time-limit every noninteractive call, for example `timeout 300`. In the isolated container only, the proven invocation forms are `codex exec --dangerously-bypass-approvals-and-sandbox`, `claude -p --permission-mode bypassPermissions`, and `agy -p --dangerously-skip-permissions`; select the configured model. Check directly with Git that `HEAD` changed and verify the known file, commit message and committed paths. Antigravity can time out without login or exit successfully after skipping an action. Do not trust exit status alone. Finish all logins, recreate the container retaining the volumes, then confirm each CLI can still answer using its subscription. A failure leaves affected items pending.
 
 ## Models and readiness
 

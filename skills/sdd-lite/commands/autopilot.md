@@ -1,32 +1,42 @@
 # SDD Lite · Autopilot
 
-Run `$sdd-lite autopilot` after `refine`. Read project context, implementation conventions, the enabled backlog and the shared workflow. Use only ready items, in backlog order, with their earlier `Depends on` IDs. Use the decisions, gate, CLI workers and model table saved by Init and refine. Default delivery to `local`, the item limit to 1800 seconds and the call limit to 1200 seconds. Report missing decisions or prerequisites before starting; do not ask during the run.
+`$sdd-lite autopilot [ID ...]` delivers the backlog items that `refine` left `ready`, without the user. A script runs inside the isolated container and calls AI only to write or to judge.
 
-## Prepare and start
+## Start
 
-Use refine's mounted project and private `origin`. Commit the gate. Start clean or resume the run's own feature branch. The runner seeds an absent private repository from the local integration branch. Reuse the run volume and configuration.
+1. Read the project context, the backlog and `.autopilot/`. Select every `ready` item in backlog order, or only the given IDs. Pass each item's `Depends on` IDs that are not delivered yet; they must be ready and come earlier in the run. Stop and point to `refine` if there is no ready item, container or decided model table.
+2. Create or refresh `.autopilot/autopilot.json` from the decisions saved by `refine`, and commit it on the integration branch:
 
-Create the JSON configuration on the run volume using the project's values. Models are ordered `[CLI, model]` pairs using `codex`, `claude`, or `agy`. The gate is an argument array run from the project root.
+   ```json
+   {
+     "integration_branch": "main",
+     "gate": "npm test",
+     "models": {
+       "top": [["codex", "<model>"], ["claude", "<model>"]],
+       "strong": [["codex", "<model>"], ["claude", "<model>"]],
+       "medium": [["codex", "<model>"], ["claude", "<model> --effort low"]],
+       "cheap": [["codex", "<model>"], ["claude", "<model>"]]
+     },
+     "reserves": {"codex": 10, "claude": 35}
+   }
+   ```
 
-```json
-{
-  "project": "/workspace/project",
-  "private_remote": "/workspace/run/private.git",
-  "integration_branch": "main",
-  "backlog": "/workspace/project/.specs/backlog.md",
-  "items": [{"id": "001-example", "depends_on": []}],
-  "gate": ["python3", "check.py"],
-  "models": {"top": [["codex", "top-model"]], "strong": [["codex", "strong-model"]], "medium": [["codex", "medium-model"]], "cheap": [["codex", "cheap-model"]]},
-  "workers": {"codex": "worker"},
-  "reserves": {"codex": 10},
-  "log": "/workspace/run/delivery.md",
-  "state_dir": "/workspace/run/delivery-state",
-  "delivery": "local", "item_limit": 1800, "call_limit": 1200
-}
-```
+   Each row lists `[CLI, model]` in order of preference; the CLIs are `codex`, `claude` and `agy`. `reserves` is the quota percentage the run leaves untouched. The top row needs a model that is not in the strong row, because an author never approves its own work. Optional: `author_row` (default `strong`), `item_minutes` (30), `call_minutes` (20).
+3. On the host, fetch the integration branch. Then check, without AI, the clean tree, the private `origin`, the logins and the quality gate:
 
-Place the installed `scripts/deliver.py` on the run volume and start it inside the container with `nohup python3 /workspace/run/deliver.py /workspace/run/run.json > /workspace/run/launcher.log 2>&1 < /dev/null &`. The runner locks the run volume. Read the logbook for results and restart the same command to resume. Keep secrets out of run files and use refine's separate application service for credentials.
+   `docker compose -f .autopilot/compose.yml exec -T agent python3 /skill/scripts/deliver.py --check 001-name 002-name:001-name`
 
-Separate sessions handle authoring, independent approval, Code and Review. For a one-task Plan, Code uses `agent=none` and skips task review because independent Review follows. Larger plans use one worker per task. The runner records approvals, checks and stop reasons. A blocked item retains its branch and checkpoint, and independent items continue. On resume the runner merges an advanced private integration tip into the retained branch and checks the combined result. A conflict preserves the branch for resolution.
+   Each argument is `ITEM[:DEPENDS_ON,...]`. Fix what it reports.
+4. Start the same command detached, with `exec -d` and without `--check`. Tell the user not to edit the project during the run and where the logbook is: `docker compose -f .autopilot/compose.yml exec -T agent tail -f /workspace/run/logbook.md`.
 
-Delivery pushes the verified feature branch to fast-forward private integration. Local integration stays in place. With `local`, feature branches are already in the project. After the run, use host `git fetch origin` to restore real remote-tracking refs. With `pr` and separate publication authorization, push the logged branches and open PRs from their drafts or summaries on the host.
+## What the script does
+
+For each item: one session writes Feature, Spec and Plan; a different model approves them; one session does Code; one does Review and its corrections. A plan with a single task is coded without an orchestrator, a worker or a task review, because the independent Review follows. The role sets the model row and the remaining quota sets the CLI. With every CLI at its reserve, it waits for a reset.
+
+The script decides from files, commits and the quality gate it runs itself, never from what an agent says. A dropped connection reopens the same session. A blocked item keeps its work on its feature branch and stops only its dependents. Running the same command again resumes the run.
+
+## Finish
+
+When the logbook says `FINISHED`, run `git fetch origin` on the host to restore the real remote references. Report each item as delivered or blocked, with the reason, the time and the quota used. The feature branches are in the user's repository, each one starting from the previous delivered one; the local integration branch is untouched.
+
+With delivery `local`, stop there. With `pr`, push the delivered branches and open one pull request per feature from the host, using its `pr.md` when there is one. Base each on the previous delivered branch, the first on the integration branch. Only an authorization recorded in the backlog or the project context allows this; otherwise ask. Set delivered items to `delivered` in the backlog only once the delivery level chosen for the project is reached.
