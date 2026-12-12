@@ -4,7 +4,7 @@ Turn a product intention into ordered feature entries. Read `.specs/project-cont
 
 ## 1. Read and validate the source
 
-Accept `$sdd-lite backlog <prompt or intention>` or `$sdd-lite backlog <path.md>`. A single argument ending in `.md` is a source file; read it without changing it. Report an empty or unreadable file, an unreadable input, or an intention with no identifiable product need before writing anything. A source file that resolves to the backlog target is also an error.
+Accept `$sdd-lite backlog <prompt or intention>` or `$sdd-lite backlog <path.md>`. A single argument ending in `.md` is a source file; read it without changing it. Report an empty or unreadable file, an unreadable input, or an intention with no identifiable product need before writing anything.
 
 From the input, draft one or more small feature items in delivery order. Each must state a user need and an observable outcome. Do not invent project needs. Separate choices the user made (`Decisions`) from suggestions (`Proposals`); keep unconfirmed choices in proposals, never decisions. Put unresolved product questions in `Open`; leave unresolved technical points for `$sdd-lite refine`. If the input does not identify a need, report what is missing and stop.
 
@@ -17,7 +17,9 @@ Read the saved backlog preference and path from `.specs/project-context.md`, inc
 - An unresolved or missing preference uses `.specs/backlog.md`, unless the context documents an active in-project backlog path. Enable the preference after the backlog write succeeds.
 - If project context is missing, use `.specs/backlog.md`; create a minimal context only after the backlog write, using English unless existing project documents establish another artifact language. Set backlog enabled and save its path. Preserve any existing PR draft preference.
 
-Resolve the target through symlinks and confirm it remains inside the project before writing. Report an invalid or unreadable target and stop. Resolve the source path the same way; if it is the target, stop. A missing backlog is created at the effective path from the distributed backlog template, translated to the project's artifact language; remove its example item before adding the real entries. Preserve every existing file and manual entry.
+Before writing, resolve the backlog, project context, and any Markdown source through symlinks. Report an invalid or unreadable write target, or one outside the project, and stop. Also stop if the backlog identifies project context or the source identifies a planned write target, including names for the same existing file.
+
+For a missing backlog, start from the distributed backlog template in the project's artifact language. Remove its example item before adding the real entries. Preserve every existing file and manual entry.
 
 ## 3. Assign IDs and add items
 
