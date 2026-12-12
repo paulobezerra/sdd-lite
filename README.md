@@ -12,7 +12,12 @@ npx skills add paulobezerra/sdd-lite -g
 
 ## Security: what runs on your machine
 
-Security scanners flag this skill because of one optional part, the `autopilot`. Know the risk before you use it.
+**The installer shows security warnings for this skill, and that is expected.** As of December 2026:
+
+- **Socket, 1 alert:** `autopilot` runs agents with permission prompts turned off and runs your project's quality gate command.
+- **Snyk, medium risk:** `refine` starts a Docker container that stays running.
+
+Both come from the optional unattended mode. Neither report found malicious code. The installer preselects "No" when a skill has warnings; choose "Yes" if you accept the risk described here.
 
 - **Manual commands** (`init`, `backlog`, `feature`, `spec`, `plan`, `bug`, `code`, `review`) are Markdown instructions. They run no script from this skill, need no Docker, and leave your agent's own permission settings as they are.
 - **`refine` and `autopilot` are opt-in and higher risk.** `refine` builds a Docker container that stays running. Inside it, `autopilot` runs coding agents **with their permission prompts turned off**, plus your project's quality gate command, so that work can continue without you.
