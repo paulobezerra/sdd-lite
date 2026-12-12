@@ -65,3 +65,7 @@ Before Review, check branch state, diff, local commit, and remote when accessibl
 - Do not add credentials, a real `.env`, tokens, sensitive logs, or dumps to the repository. Do not add dependencies without checking need, compatibility and support, and reporting the decision. Do not start subagents or autonomous loops without explicit authorization; for Code, the `agent` parameter is that authorization.
 - If a Spec or bug diagnosis conflicts with code, identify the conflict, explain it, and propose the smallest change; do not silently fix everything at once. Do not ask for details already present in the artifacts.
 - Work on a bounded task; locate with search tools before opening large files; do not read vendored or generated directories, lock files, or `.git` in full; avoid cosmetic edits outside scope and keep formatting-only diffs separate; do not repeat passed checks without a change; say when a test was not run.
+
+## Unattended delivery
+
+Only an `autopilot` run may draft Feature, Spec and Plan together with proposed statuses. A separate read-only approver, using a model that did not draft or revise them, approves the reviewed versions together before Code. The Review session owns re-audits and corrections. Each correction round batches all findings into one worker, check, commit and execution entry; at most two rounds are permitted, including on resume. Manual commands retain the gates above.
