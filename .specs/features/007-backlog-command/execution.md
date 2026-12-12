@@ -59,3 +59,25 @@
 - **Upstream deficiency:** None
 - **Limits:** Live Docker, login, and sample-project validation is scheduled after items 006–009.
 - **Remaining work / next step:** None.
+
+## R-04 — Show both backlog invocation forms (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** S007-05; T007-01; R-04
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 740266f
+- **Changed paths:** `docs/index.html`
+- **Checks and results:** Before the edit the command row described inputs but supplied neither invocation. Decoded the revised row's HTML entities and compared both invocation forms and the saved preference behavior with the README and command procedure. They agree. `python3 .autopilot/check.py` passed (15 files, 8 commands). `git diff --check` passed.
+- **Decisions:** None
+- **Task review:** Orchestrator verified the correction and reran the gate (15 files, 8 commands). Both examples and the preference behavior match the README and procedure.
+- **Upstream deficiency:** None
+- **Limits:** Live Docker, login, and sample-project validation is scheduled after items 006–009.
+- **Remaining work / next step:** None.
+
+## Run summary — corrections 007
+
+- **Scope:** One correction round for R-01 through R-04.
+- **Agents:** worker, with orchestrator task review.
+- **Tasks:** R-01 SUCCESS (`67d12e0`), R-02 SUCCESS (`36f8c1f`), R-03 SUCCESS (`65a3756`), R-04 SUCCESS (`740266f`).
+- **Pending:** None. No upstream-routed decision points.
