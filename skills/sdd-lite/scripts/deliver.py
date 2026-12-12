@@ -658,8 +658,8 @@ def prepare(items):
     if subprocess.run(["git", "rev-parse", "--verify", f"refs/remotes/origin/{BASE}"], capture_output=True).returncode == 0:
         tips.append(git("rev-parse", f"refs/remotes/origin/{BASE}"))
     if git("--git-dir", str(PRIVATE), "for-each-ref", f"refs/heads/{BASE}"):
-        git("fetch", "-q", str(PRIVATE), f"refs/heads/{BASE}:refs/remotes/origin/{BASE}")
-        tips.append(git("rev-parse", f"refs/remotes/origin/{BASE}"))
+        git("fetch", "-q", str(PRIVATE), f"refs/heads/{BASE}")
+        tips.append(git("--git-dir", str(PRIVATE), "rev-parse", f"refs/heads/{BASE}"))
     newest = next((tip for tip in tips if all(is_ancestor(other, tip) for other in tips)), None)
     if not newest:
         return [f"{BASE}, origin/{BASE} and {PRIVATE} diverged; merge the delivered branches into {BASE}"]
