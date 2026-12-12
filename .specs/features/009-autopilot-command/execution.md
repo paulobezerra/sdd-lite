@@ -66,3 +66,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Verified with fake CLI executables and `IDLE = 1` rather than live Antigravity or Claude Code sessions.
 - **Remaining work / next step:** None.
+
+## T009-03 — Start a session only when its quota fits (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S009-03; T009-03
+- **Status:** SUCCESS
+- **Agent:** none (Gemini 4 Hydrogen)
+- **Commit:** 2e57605
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `.autopilot/autopilot.json`, `skills/sdd-lite/commands/autopilot.md`
+- **Checks and results:** `python3 .autopilot/check.py` passed (`OK: 17 files, 10 commands`) and `ast.parse` on `skills/sdd-lite/scripts/deliver.py` passed (`AST OK`). Disposable acceptance test outside the repository passed (`ACCEPTANCE OK`): with `reserves["codex"] = 10` and default `session_quota["strong"] = 20`, `choose("strong", ...)` selected `codex` at 31% and fell back to the next CLI (`agy` at 40%) when `codex` was at 30% or 17%, and honored custom `session_quota` overrides.
+- **Decisions:** None
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Verified with mocked `quota()` values in a disposable script rather than live CLI quota probes.
+- **Remaining work / next step:** None.
