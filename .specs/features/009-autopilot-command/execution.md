@@ -36,3 +36,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Claude Code and Antigravity session recovery was not exercised. A run through a container created by `refine` on a real project is deferred until items 006–009 are delivered.
 - **Remaining work / next step:** None.
+
+## R-01–R-05 / P-01–P-02 — Autopilot correction batch (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** S009-01 through S009-05; T009-01; R-01, R-02, R-03, R-04, R-05, P-01, P-02
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized; resumed interrupted worker batch)
+- **Commit:** a0370e4
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/commands/spec.md`, `skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/commands/code.md`, `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/guidelines/workflow.md`
+- **Checks and results:** `python3 .autopilot/check.py` passed (17 files, 10 commands); `python3 -m py_compile skills/sdd-lite/scripts/deliver.py` passed; `git diff --check` passed. Combined disposable verification suite passed: 1-byte TCP payload detection on owned sockets via `AF_NETLINK`, unrelated-PID exclusion, unchanged-counter silence, and quiet child-command detection (R-03, P-01); API-key stripping for agent and quota subprocesses, disallowed Antigravity Claude rejection, reserve enforcement, worker-delegation CLI filter, and no secret sentinels in `logbook.md` (R-04); 4-item fake-Codex end-to-end trace covering separate push URL isolation, dirty foreign branch refusal, same-session reconnect and revision, second-attempt Code escalation to `top`, failing gate block and dependent skip, independent delivery, retained-branch merge over advanced private integration, correction batch and fresh Review citation, already-delivered recognition, local base commits, and unmoved local `main` (R-01, R-02, R-03, R-05, P-02); plus counterfeit evidence rejection (empty plan, `SUCCESSFUL?`), sensitive/out-of-scope checkpoint refusal, merge-conflict abort preservation, approver-error file restoration, and multi-author exclusion.
+- **Decisions:** D-07 — Update the private bare ref directly with ancestry and compare-and-swap, and keep branch ownership, approval and delivery markers on the run volume. Basis: R-01, R-05 and P-02; this avoids configured push destinations and ties resume to run evidence. D-08 — Read received TCP payload (`tcpi_bytes_received`) for sockets owned by the agent process tree directly via Linux `AF_NETLINK` socket diagnostics and `/proc/<pid>/fd` inodes instead of shelling out to `ss`. Basis: R-03 and P-01; `ss` (`iproute2`) is absent in the container, and `AF_NETLINK` uses only Python stdlib while excluding unrelated processes and detecting 1-byte payloads. Alternatives: requiring `iproute2` or reading container-wide `/proc/net/dev`. D-09 — Keep the manual stage gates and make joint draft approval and one correction batch explicit in the unattended procedures. Basis: R-02.
+- **Task review:** orchestrator; passed (verified changed paths match commit `a0370e4`, within scope, project gate, syntax check, and combined disposable tests passed).
+- **Upstream deficiency:** None
+- **Limits:** `AF_NETLINK` socket diagnostics depend on `/proc/<pid>/fd` socket ownership visibility and observe TCP, not other transports. Docker, live subscription, and sample-project validation remain deferred until items 006–009 are delivered.
+- **Remaining work / next step:** None. Ready for re-audit.
