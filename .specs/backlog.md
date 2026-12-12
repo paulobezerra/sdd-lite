@@ -80,7 +80,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   | Medium | Code; corrections inside Review | GPT-6.1 Terra ($1/$5) | Sonnet 5.5, low effort | Gemini 4 Hydrogen ($1.50/$7.50) |
   | Cheap | Code when the whole plan is mechanical | GPT-6 Luna ($0.10/$0.50) | Haiku 5.5 ($0.10/$0.50) | Hydrogen, low effort |
 
-- **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`.
+- **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`. With `pr`, one pull request for the whole run, never one per feature: the user has no time to review and merge twenty.
 - **Open:** None.
 
 ### 011-lighter-skill-text · `pending`
