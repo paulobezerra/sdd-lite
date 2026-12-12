@@ -18,8 +18,8 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 |---|---|---|---|
 | `init` | [commands/init.md](commands/init.md) | Create or refresh project context, conventions, and preferences | `.specs/project-context.md`, `.specs/implementation.md`, optional backlog |
 | `backlog` | [commands/backlog.md](commands/backlog.md) | Turn a prompt, Markdown file, or intention into ordered entries | configured project backlog |
-| `refine` | [commands/refine.md](commands/refine.md) | Settle backlog items and prepare isolated unattended delivery | configured backlog, Init artifacts, `.autopilot/`, backlog `pocs/` |
-| `autopilot` | [commands/autopilot.md](commands/autopilot.md) | Deliver ready items in an isolated detached run | Local feature branches and logbook |
+| `refine` | [commands/refine.md](commands/refine.md) | Settle Definition of Done, delivery means, and isolated unattended setup | configured backlog, Init artifacts, `.autopilot/`, backlog `pocs/` |
+| `autopilot` | [commands/autopilot.md](commands/autopilot.md) | Deliver ready items to the project's Definition of Done (host-only creds) | Feature branches, logbooks, `.autopilot/delivery.sh` |
 | `feature` | [commands/feature.md](commands/feature.md) | Define the product need | `.specs/features/NNN-name/feature.md` |
 | `spec` | [commands/spec.md](commands/spec.md) | Choose and write the technical contract (readiness gate; POC last resort) | `.../spec.md`, optional `pocs/POC-NN-slug.md` |
 | `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks with write paths and execution waves | `.../plan.md` |
