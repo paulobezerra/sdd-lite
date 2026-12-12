@@ -127,3 +127,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Verified with disposable shell commands rather than a full end-to-end delivery run.
 - **Remaining work / next step:** None.
+
+## R-06 — Limit logged reasons (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** S009-04; T009-04; R-06
+- **Status:** SUCCESS
+- **Agent:** none (Gemini 4 Hydrogen)
+- **Commit:** d7794bf
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`
+- **Checks and results:** `python3 .autopilot/check.py` passed (`OK: 17 files, 10 commands`), `python3 -m py_compile skills/sdd-lite/scripts/deliver.py` passed, and `git diff --check` passed. Disposable acceptance check outside the repository (`/tmp/check_r06.py`, removed after running) passed (`ALL R-06 CHECKS PASSED`): verified a 600-character approver `revise` reason in `plan()` (with an `OPENAI_API_KEY` secret) is logged in `logbook.md` at 400 characters with `[hidden]` while forwarding the full 600-character reason to the author revision prompt, and verified 600-character errors in `main()` (`BLOCKED`) and `__main__` (`FINISHED with an error`) are each logged at 400 characters.
+- **Decisions:** None
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Verified with mocked `call()`, `git()`, `deliver()`, and `main()` in a disposable script rather than a full end-to-end delivery run.
+- **Remaining work / next step:** None.
