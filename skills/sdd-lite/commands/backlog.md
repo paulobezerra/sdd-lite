@@ -10,14 +10,13 @@ From the input, draft one or more small feature items in delivery order. Each mu
 
 ## 2. Resolve backlog preference and path
 
-Read the saved backlog preference and path from `.specs/project-context.md`, including equivalent labels in the project's artifact language.
+Read the saved backlog preference and path from `.specs/project-context.md`, including equivalent labels in the project's artifact language. If the context exists but cannot be read, report it and stop.
 
 - A saved `disabled` preference stops this command before any write. Tell the user to enable the backlog through Init.
-- A saved `enabled` preference uses its saved project-relative path. If enabled but no path is recorded, use `.specs/backlog.md`.
-- An unresolved or missing preference uses `.specs/backlog.md`, unless the context documents an active in-project backlog path. Enable the preference after the backlog write succeeds.
-- If project context is missing, use `.specs/backlog.md`; create a minimal context only after the backlog write, using English unless existing project documents establish another artifact language. Set backlog enabled and save its path. Preserve any existing PR draft preference.
+- Use the saved project-relative backlog path even if its file is missing. Use `.specs/backlog.md` only when no path is recorded.
+- Plan a context write only when the preference is unresolved or missing, or when the path is missing. If context is missing, use a minimal context in the language established by existing project documents, or English by default.
 
-Before writing, resolve the backlog, project context, and any Markdown source through symlinks. Report an invalid or unreadable write target, or one outside the project, and stop. Also stop if the backlog identifies project context or the source identifies a planned write target, including names for the same existing file.
+Before writing, resolve the backlog, project context, and any Markdown source through symlinks. Report and reject any planned write target that is invalid, unreadable, outside the project, or an existing non-file. Also stop if the backlog identifies project context or the source identifies a planned write target, including names for the same existing file.
 
 For a missing backlog, start from the distributed backlog template in the project's artifact language. Remove its example item before adding the real entries. Preserve every existing file and manual entry.
 
@@ -41,4 +40,4 @@ On an existing backlog, keep all existing text, IDs, statuses, and order. Insert
 
 ## 4. Save preference and report
 
-Write the backlog first. Only after that succeeds, save `enabled` and the effective project-relative path in project context, preserving the PR draft preference and all other content. If this context write fails, report that the backlog items were saved and give their IDs so Init can recover the preference. Report any failed backlog write without claiming success. Summarize the new IDs, their order, and any proposals or open points.
+Write the backlog first. Report a failed backlog write and stop. After success, if a context write is needed, record `enabled` and the effective project-relative path, preserving the PR draft preference and all other content. If the context write fails, report the saved backlog path and item IDs so Init can reuse them. Summarize the new IDs, their order, and any proposals or open points.
