@@ -51,3 +51,18 @@
 - **Upstream deficiency:** None
 - **Limits:** `AF_NETLINK` socket diagnostics depend on `/proc/<pid>/fd` socket ownership visibility and observe TCP, not other transports. Docker, live subscription, and sample-project validation remain deferred until items 006–009 are delivered.
 - **Remaining work / next step:** None. Ready for re-audit.
+
+## T009-02 — Never stop a thinking Antigravity or Claude Code agent (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S009-03; T009-02
+- **Status:** SUCCESS
+- **Agent:** none (Gemini 4 Hydrogen)
+- **Commit:** 7b73461
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/commands/autopilot.md`
+- **Checks and results:** `python3 .autopilot/check.py` passed (`OK: 17 files, 10 commands`) and `ast.parse` on `skills/sdd-lite/scripts/deliver.py` passed (`AST OK`). Disposable acceptance test outside the repository with `IDLE = 1` passed: a silent fake `agy` finished with 1 start and returned its answer (`agy-ok`), a silent fake `claude` finished with 1 start and returned its answer (`claude-ok`), and a silent fake `codex` was reopened via `codex exec resume` with the same thread ID (`22222222-2222-2222-2222-222222222222`) and returned its answer (`codex-ok`).
+- **Decisions:** None
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Verified with fake CLI executables and `IDLE = 1` rather than live Antigravity or Claude Code sessions.
+- **Remaining work / next step:** None.
