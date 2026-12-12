@@ -441,7 +441,7 @@ def plan(item, folder, rules, totals):
         try:
             answer, _ = call(f"{number} approver",
                          f"You are the independent approver. Read feature.md, spec.md and plan.md in {folder}, item {number} of the project backlog, .specs/project-context.md, .specs/implementation.md and the files the plan touches. Do not edit anything. "
-                         "Approve if the three are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out or work the backlog did not ask for, and list them all; block only if a user decision is indispensable. "
+                         "Approve if the three are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
                          "The three are still proposed because you approve them together; this is not a defect. "
                          "Set mechanical to true only if the whole plan is repetitive work that needs no judgment, such as renames or boilerplate.",
                          totals, "top", SCHEMA, authors)

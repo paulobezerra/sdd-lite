@@ -11,7 +11,7 @@ Turn a selected `spec.md` into deliverable `TNNN-XX` tasks. Read `.specs/project
 ## 2. Divide into increments
 
 1. Order tasks by dependency and risk. Each ID must deliver usable, verifiable behavior with prerequisites, success, relevant failure, and preservation of the prior contract. Include everything needed to complete that slice: migration, backend, API, UI, tests, and documentation. Technical preparation belongs in the first task that uses it; branches, isolated scaffolding, and formatters are not functional increments.
-2. Cite requirements covered by each task and dependencies between IDs. State the test expected to fail before implementation and the applicable gate; for non-behavioral changes, specify a real check instead of a trivial test. If a task is too large for one Code session, divide it into slices that each deliver a usable result.
+2. Cite requirements covered by each task and dependencies between IDs. State the test expected to fail before implementation and the applicable gate; for non-behavioral changes, specify a real check instead of a trivial test. Keep tasks small: one behavior each, finished and tested by a medium model in one session, with the files and functions to change, inputs, outputs, error cases, and the proving test already decided; divide anything larger into slices that each deliver a usable result.
 3. For each task, fill **Write paths** with every file or directory it may change, tests included. Group tasks into ordered **Execution waves**: every task in exactly one wave, and a task after all the tasks it depends on.
 
 ## 3. Audit the Plan before delivery
