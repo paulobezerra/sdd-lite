@@ -44,3 +44,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T011-04 — Deduplicate and tighten Review and Quality instructions (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S011-04, S011-06, S011-07
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 8ac5776
+- **Changed paths:** skills/sdd-lite/commands/review.md, skills/sdd-lite/guidelines/review.md, skills/sdd-lite/guidelines/quality.md
+- **Checks and results:** `wc -c`: `commands/review.md` `4530` B (was `8388`), `guidelines/review.md` `2441` B (was `4329`), `guidelines/quality.md` `3773` B (was `6049`), total `10744` B (down from `18766` B, -42.7%); `python3 .autopilot/check.py` → `OK: 17 files, 10 commands` (exit 0); verified all audit, `P-NN`, POC non-reuse, test-retention, `pr.md` safe-write, and stage-gate rules preserved.
+- **Decisions:** D-04 — Kept the 4-step audit/PR procedure in `commands/review.md` and the concise principles/`P-NN`/PR-evidence invariants in `guidelines/review.md`, and merged overlapping prose in `guidelines/quality.md` into two sections plus the risk table. Basis: S011-04. Reason: Eliminates word-for-word duplication between `review.md` command and guideline and intra-file overlap in `quality.md`. Alternatives: Trimming each section independently (retains cross-file repetition).
+- **Task review:** orchestrator, passed (re-ran `python3 .autopilot/check.py` and verified `wc -c` and diff against `S011-04`), 0 correction rounds
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
