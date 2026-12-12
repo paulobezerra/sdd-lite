@@ -1,0 +1,23 @@
+# Code execution record — 009-autopilot-command
+
+## T009-01 — Deliver refined backlog items unattended (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S009-01 through S009-05; T009-01
+- **Status:** PENDING
+- **Agent:** worker
+- **Commit:** 1a08c1c
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/commands/code.md`, `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`, `README.md`, `docs/index.html`
+- **Checks and results:** `python3 .autopilot/check.py` passed (17 files, 10 commands); `python3 -m py_compile skills/sdd-lite/scripts/deliver.py` passed; `git diff --check` passed. Inspected the baseline and the adaptation for configuration, approval, Git reconciliation, recovery and evidence. Traced retained-branch reconciliation, status and commit evidence, persisted session and correction recovery, and both handoff paths. Inspected local CLI help for resume and stream output; inspected task and review evidence against item 008. Focused event inspection passed for a reconnect segment, a fast terminal completion, and failure events. A process inspection confirmed CLI counters exclude a child command while that command is detected as running.
+- **Decisions:** D-01 — Use JSON run configuration and update the local private Git ref directly. Basis: S009-01, S009-05 and the no-push instruction. Reason: explicit project inputs and no Git push. Alternatives: hard-coded inputs and pushing to the private remote. D-02 — Persist session IDs and the in-flight correction batch before each action. Basis: S009-02 through S009-04. Reason: resumption retains context and cannot silently restart a completed batch. Alternatives: infer progress from console output. D-03 — Require committed Code and correction evidence and a fresh Review naming the combined commit. Basis: S009-04. Reason: successful process exits alone do not establish delivery. Alternatives: trusting artifact status alone. D-04 — Read terminal events only from the current connection and exclude the CLI root from child-command detection. Basis: S009-03. Reason: an earlier event or the agent process itself cannot prove the current turn completed or is running a command. Alternatives: inspect the full accumulated output and count every descendant. D-05 — Attribute read activity to CLI processes and checkpoint only declared paths and item evidence, refusing sensitive or out-of-scope changes. Basis: S009-03 and S009-04. Reason: unrelated processes cannot reset the idle clock and WIP commits must not sweep unrelated files. Alternatives: namespace counters and add-all.
+- **Task review:** orchestrator; two correction rounds; project gate, Python syntax and commit whitespace checks passed. Not accepted: process read counters cannot distinguish service data from local reads, so idle recovery can be delayed contrary to S009-03. The required end-to-end behavioral traces have not been independently established.
+- **Upstream deficiency:** None
+- **Limits:** Live Docker, subscription login and sample project runs are deferred until items 006–009 are delivered. Linux process read counters also include the CLI’s local file reads; they do not distinguish those from socket reads.
+- **Remaining work / next step:** Implement reliable service-data activity detection and verify the specified recovery, approval, correction and retained-branch delivery traces; then rerun the task review.
+
+## Run summary — all 009
+
+- **Scope:** all 009
+- **Agents:** worker; orchestrator task review
+- **Tasks:** T009-01 — PENDING — 1a08c1c — attempt 1
+- **Pending:** T009-01 — service-data detection and behavioral verification remain incomplete.
