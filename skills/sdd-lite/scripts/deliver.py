@@ -26,7 +26,7 @@ ITEM_LIMIT, CALL_LIMIT = CONFIG.get("item_minutes", 30) * 60, CONFIG.get("call_m
 SESSION_QUOTA = {"top": 5, "strong": 20, "medium": 15, "cheap": 5, **(CONFIG.get("session_quota") or {})}
 IDLE = 30  # seconds without service data and without a running command: the connection is dead
 SKILL = {"codex": "$sdd-lite", "claude": "/sdd-lite", "agy": "Use the sdd-lite skill: sdd-lite"}
-WORKER = {"codex": "worker", "claude": "general-purpose", "agy": "worker"}
+WORKER = {"codex": "worker", "claude": "general-purpose", "agy": "none"}
 API_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
 SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}},
           "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
@@ -37,8 +37,20 @@ class Stop(Exception):
     pass
 
 
+def redact(text):
+    for key in API_KEYS:
+        value = os.environ.get(key)
+        if value:
+            text = text.replace(value, "[hidden]")
+    return text
+
+
+def excerpt(text):
+    return redact(" ".join(str(text).split()))[:400]
+
+
 def log(text):
-    line = f"- {time.strftime('%H:%M:%S')} {text}"
+    line = f"- {time.strftime('%H:%M:%S')} {redact(str(text))}"
     print(line, flush=True)
     with LOG.open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
@@ -47,7 +59,8 @@ def log(text):
 def git(*args):
     run = subprocess.run(["git", *args], capture_output=True, text=True)
     if run.returncode:
-        raise Stop("git command failed")
+        detail = excerpt(run.stderr or run.stdout or "")
+        raise Stop(f"git {args[0]} failed: {detail}" if detail else f"git {args[0]} failed")
     return run.stdout.strip()
 
 
@@ -85,7 +98,7 @@ def quota(cli):
 
 def choose(tier, totals, avoid):
     """The role sets the row and the remaining quota sets the CLI; with no quota left, wait for a reset."""
-    row = [tuple(entry) for entry in MODELS[tier] if entry[1] not in avoid and not (entry[0] == "agy" and "claude" in entry[1].lower()) and (not totals.get("worker") or entry[0] != "agy")]
+    row = [tuple(entry) for entry in MODELS[tier] if entry[1] not in avoid and not (entry[0] == "agy" and "claude" in entry[1].lower())]
     if not row:
         raise Stop(f"no model in row {tier} besides the author of the artifact")
     while True:
@@ -347,7 +360,7 @@ def call(name, prompt, totals, tier, schema=None, avoid=(), session_state=None):
             EXHAUSTED[cli] = time.time() + 1800
             continue
         if failure or not answer.strip():
-            raise Stop(f"{name}: agent call failed")
+            raise Stop(f"{name}: agent call failed: {excerpt(failure or 'empty answer')}")
         if not schema:
             return answer, model
         try:
@@ -438,7 +451,7 @@ def plan(item, folder, rules, totals):
         if git("rev-parse", "HEAD") != judged_head or git("branch", "--show-current") != judged_branch:
             raise Stop("approver changed branch or commits")
         reason = " ".join(answer["reason"].split())
-        log(f"  approver: {answer['decision']}")
+        log(f"  approver: {answer['decision']} ({reason})" if reason else f"  approver: {answer['decision']}")
         if answer["decision"] == "approve":
             break
         if answer["decision"] == "block" or attempt == 3:
@@ -707,7 +720,7 @@ def main():
             result = "DELIVERED"
         except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
             blocked.append(item)
-            result = "BLOCKED; see run evidence"
+            result = f"BLOCKED: {error}"
             if git("branch", "--show-current").startswith(f"feature/{item[:3]}-"):
                 checkpoint(item)
             elif git("status", "--porcelain"):
@@ -726,5 +739,5 @@ if __name__ == "__main__":
         except BlockingIOError:
             sys.exit("another run is active")
         except Exception as error:  # the logbook must always say how the run ended
-            log("FINISHED with an error")
+            log(f"FINISHED with an error: {error}")
             sys.exit(1)

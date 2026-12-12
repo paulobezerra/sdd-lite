@@ -86,6 +86,6 @@ Bug tasks and Review corrections use the same parameters, refusal and override, 
 
 ## Autopilot exceptions
 
-For an `autopilot` Code session with exactly one approved Plan task, run the task directly with `agent=none` and apply the usual acceptance, gate and commit rules. Skip the separate task review under section 6 and record `Task review: skipped (independent Review follows)`. For more tasks, use one worker per task.
+For an `autopilot` Code session with exactly one approved Plan task, run the task directly with `agent=none` and apply the usual acceptance, gate and commit rules. Skip the separate task review under section 6 and record `Task review: skipped (independent Review follows)`. For more tasks, use one worker per task, or run them sequentially with `agent=none` when the CLI has no worker delegation.
 
-When called by `autopilot`, treat all findings in one correction round as one task: create one slot, delegate once to one worker, run one combined check and make one commit with one execution entry listing the findings. This replaces the per-item steps in section 8. A run allows at most two correction rounds. A CLI without supported worker delegation cannot execute this batch.
+When called by `autopilot`, treat all findings in one correction round as one task: create one slot, delegate once to one worker (or run it directly with `agent=none` when the CLI has no worker delegation), run one combined check and make one commit with one execution entry listing the findings. This replaces the per-item steps in section 8. A run allows at most two correction rounds. A CLI without worker delegation does the tasks or the correction batch itself.
