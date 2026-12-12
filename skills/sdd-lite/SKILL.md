@@ -1,6 +1,6 @@
 ---
 name: sdd-lite
-description: "Lightweight spec-driven development workflow for any project. Commands: init (create/update the project context), backlog, feature, spec, plan, code, bug (short flow for a pinpoint bug), review. Use when the user invokes $sdd-lite or /sdd-lite <command>, or asks to shape an intention into backlog items, start a feature, write a spec or plan, implement a plan task, fix a bug through the SDD flow, or audit delivered work."
+description: "Lightweight spec-driven development workflow for any project. Commands: init (create/update the project context), backlog, refine, feature, spec, plan, code, bug (short flow for a pinpoint bug), review. Use when the user invokes $sdd-lite or /sdd-lite <command>, or asks to shape an intention into backlog items, prepare them for unattended delivery, start a feature, write a spec or plan, implement a plan task, fix a bug through the SDD flow, or audit delivered work."
 license: MIT
 metadata:
   version: "1.0"
@@ -18,6 +18,7 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 |---|---|---|---|
 | `init` | [commands/init.md](commands/init.md) | Create or refresh the project context and implementation conventions (empty or existing project) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
 | `backlog` | [commands/backlog.md](commands/backlog.md) | Turn a prompt, Markdown file, or short intention into ordered feature entries | configured project backlog; unresolved backlog preference in `.specs/project-context.md` |
+| `refine` | [commands/refine.md](commands/refine.md) | Settle backlog items and prepare an isolated environment for unattended delivery | configured backlog, Init artifacts, `.autopilot/`, optional backlog `pocs/` |
 | `feature` | [commands/feature.md](commands/feature.md) | Define the product need | `.specs/features/NNN-name/feature.md` |
 | `spec` | [commands/spec.md](commands/spec.md) | Choose and write the technical contract; a Spec readiness gate blocks approval with open decisions or undefined credentials; a POC only as a last resort | `.../spec.md`, optional `pocs/POC-NN-slug.md` |
 | `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks with write paths and execution waves | `.../plan.md` |
