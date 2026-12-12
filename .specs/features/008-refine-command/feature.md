@@ -20,6 +20,6 @@ The owner runs `refine` to settle each item's technical decisions and prepare an
 
 ## Success signals
 
-- An item becomes `ready` only when its decisions, credentials and permissions are settled, everything it depends on or promises has been delivered, and the environment, quality gate, configured CLIs and model table are ready.
+- An item becomes `ready` when its decisions, credentials and permissions are settled and the environment, quality gate, configured CLIs and model table are ready. It may rely on an earlier backlog item listed under `Depends on` before that item is delivered. A dependency or promise involving anything else that does not yet exist keeps the item pending.
 - Each configured CLI can answer, edit and commit unattended inside the isolated environment and retains its login across recreation.
-- The owner can edit the saved model table. Refinement revisits it when the owner requests a change or adds a CLI.
+- The owner decides on an editable model table based on cost per delivered feature across the whole workflow, including corrections. The proposal recommends Top for Feature, Spec and Plan where it costs little more than Strong and notes prices that rise with context size. Refinement revisits the table when the owner requests a change or adds a CLI.
