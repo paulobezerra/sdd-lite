@@ -41,6 +41,8 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   - `.env.local` exists, is ignored by Git, and has what the work needs; only variable names are ever shown.
 - **Decisions about the environment:**
   - Isolation is the requirement and Docker is the default way to get it. Check Docker first; without it, explain and leave items `pending`.
+  - The container works directly in the user's project folder, mounted in it, so the user sees every change in the IDE as it happens. There is no copy to transfer or synchronize. The user does not edit the project during a run.
+  - `.env.local` and other ignored secret files are covered by an empty read-only file, so agents never see them. `.git/hooks` and `.git/config` are read-only for agents. Installed dependencies such as `node_modules` live in a container volume.
   - `refine` creates the environment with the project's own runtime and tools, then runs the project's quality gate inside it. A project without a useful gate gets one before any item is ready.
   - Every configured agent CLI is proved by use, in this order: runs, reaches its service, is logged in, answers, edits and commits alone, still works after the container is recreated. Do all logins before recreating the container, because recreation closes them.
   - Logins use the user's subscription, not an API key, and live in a volume that holds the agent's whole home directory. They never enter Git or the image.
@@ -58,9 +60,9 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Intended outcome:** `autopilot` goes through the ready items inside the isolated environment. For each one, an orchestrator that lives only for that feature follows the main flow, approves each stage, decides silently, and records everything.
 - **Decisions about the loop:**
   - A script shipped with the skill controls the loop; AI is called only to write or to judge. It runs detached inside the container with the container's Python, so the host needs only Docker and Git.
-  - Each feature uses three agent sessions: Feature, Spec, and Plan together; Code; Review together with its corrections. Memory between sessions lives in the artifacts and the logbook. An independent approver, never the author, approves Feature, Spec, and Plan in one pass. Review sets its own Status.
+  - Each feature uses three agent sessions: Feature, Spec, and Plan together; Code; Review together with its corrections. When the plan has a single task, the Code session implements it directly, without an orchestrator, a worker, or a task review, because the independent Review follows; with more tasks, each one has its own worker. Memory between sessions lives in the artifacts and the logbook. An independent approver, never the author, approves Feature, Spec, and Plan in one pass. Review sets its own Status.
   - The script trusts results, not claims or exit codes: it checks files, commits, and runs the quality gate itself. Every call has a time limit.
-  - The container has its own private remote. Each delivered feature is merged there, and the next one starts from it. Nothing reaches the user's remote except the final push or pull request, made on the host.
+  - The run starts only from a clean working tree, or resumes its own feature branch. Inside the container, `origin` resolves to a private bare repository in a container volume: each delivered feature is integrated there, and the next one starts from it. The feature branches are already in the user's repository when the run ends; the user's local integration branch is not touched. Nothing reaches the user's remote except the final push or pull request, made on the host.
   - A blocked item stops with its dependents; the others continue. The run can resume from the artifacts. Corrections are limited to two rounds.
   - The check before the run is cheap and uses no AI.
 - **Decisions about agents:**
@@ -80,6 +82,13 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 
 - **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`.
 - **Open:** None.
+
+### 011-lighter-skill-text · `pending`
+
+- **Need:** Every session reads the skill again before working. `code.md` and `workflow.md` alone are about 34 KB, so each stage costs time and tokens before it starts, in manual use as well as in `autopilot`.
+- **Intended outcome:** The skill lives up to the Lite in its name: each command loads only the text it needs, and every stage starts faster and spends fewer tokens, with the same behavior.
+- **Decisions:** it is a separate piece of work, done with care, after the link shortener run gives real numbers. Start with `code.md` and `workflow.md`. Cut repetition, rare cases, and text that does not change what the agent does. Approvals, stage gates, and protection of user work and credentials stay.
+- **Open:** how to show that no needed rule was lost; target size.
 
 ### 010-production-delivery · `pending`
 
