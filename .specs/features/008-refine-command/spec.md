@@ -1,6 +1,6 @@
 # SPEC — Refine command
 
-**ID:** 008-refine-command · **Status:** proposed · **Date:** 2026-12-12
+**ID:** 008-refine-command · **Status:** approved · **Date:** 2026-12-12
 
 ## Baseline and technical decision
 
