@@ -84,6 +84,8 @@ Bug tasks and Review corrections use the same parameters, refusal and override, 
 6. **Deficiencies.** A bug task or correction missing a credential, permission, or decision ends `PENDING` with an **Upstream deficiency** naming `bug.md` (back to the `bug` command) for a bug, or the Spec/Plan for a feature correction; it does not stop the remaining items. Later items depending on it follow 7.3.1.
 7. **Summary.** After the last item, append and repeat the run summary (section 7.5) for `all <bug>` and `corrections`, adding the upstream-routed `P-NN` list. Review later verifies each correction in `review.md`; Code never edits it.
 
-## Unattended correction batches
+## Autopilot exceptions
 
-When called by `autopilot`, deliver all findings in one correction round as one batch with one worker, one check, one commit and one execution entry listing the findings. The Review session counts at most two correction rounds across resumes. This exception does not change manual correction runs.
+For an `autopilot` Code session with exactly one approved Plan task, run the task directly with `agent=none` and apply the usual acceptance, gate and commit rules. Skip the separate task review under section 6 and record `Task review: skipped (independent Review follows)`. For more tasks, use one worker per task.
+
+When called by `autopilot`, deliver all findings in one correction round as one batch with one worker, one check, one commit and one execution entry listing the findings. The Review session counts at most two correction rounds across resumes.

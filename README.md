@@ -26,7 +26,7 @@ Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> .
 |---|---|---|
 | `init` | Creates/refreshes the project context and implementation conventions (interview, analysis or refresh mode) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
 | `backlog` | Turns a prompt, short intention, or Markdown file into ordered feature items with need, outcome, user decisions, agent proposals, and open points. A valid write enables an unresolved backlog preference; a saved disabled choice stops it | Configured project backlog; unresolved preference in `.specs/project-context.md` |
-| `autopilot` | Delivers ready items in an isolated detached run after refinement | Private integration bundle and logbook |
+| `autopilot` | Delivers ready items in an isolated detached run after refinement | Local feature branches and logbook |
 | `refine` | Settles backlog decisions and access, prepares and checks an isolated environment, CLIs and model table | configured backlog, Init artifacts, `.autopilot/`, optional backlog POCs |
 | `feature` | Defines the product need; creates `feature/NNN-name` | `.specs/features/NNN-name/feature.md` |
 | `spec` | Grounds recommendations in Feature constraints; presents complete cards and a viability matrix for multiple viable options, or evidence for the single viable option. A readiness gate blocks approval while decisions are open or credentials, permissions and access are undefined. A POC is a last resort, authorized and decided by you | `…/spec.md`, optional `…/pocs/POC-NN-slug.md` |
@@ -101,4 +101,4 @@ SDD Lite is available under the [MIT License](./LICENSE).
 
 GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
 
-Run `$sdd-lite autopilot` after refinement to deliver ready items in the isolated container. It leaves a private Git bundle and logbook for host import; publication remains a separate host action. See [autopilot](skills/sdd-lite/commands/autopilot.md). Manual workflows do not require Docker.
+Run `$sdd-lite autopilot` after refinement to deliver ready items in the isolated container with the project mounted. Feature branches are available in the project and publication is a separate host action. See [autopilot](skills/sdd-lite/commands/autopilot.md). Manual workflows do not require Docker.

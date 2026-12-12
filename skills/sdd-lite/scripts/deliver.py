@@ -1,14 +1,18 @@
 """Deliver ready backlog items in order inside the container. origin is a private bare repository."""
-import fcntl, fnmatch, json, os, pathlib, re, shutil, signal, subprocess, sys, time
+import fcntl, fnmatch, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
 
-# The command supplies this file on the isolated workspace volume.
 os.umask(0o077)
-CONFIG = json.loads(pathlib.Path(sys.argv[1]).read_text())
-REPO = CONFIG["clone"]
+RUN = pathlib.Path("/workspace/run")
+CONFIG_PATH = pathlib.Path(sys.argv[1]).resolve()
+CONFIG = json.loads(CONFIG_PATH.read_text())
+REPO = pathlib.Path(CONFIG["project"]).resolve()
 BASE = CONFIG["integration_branch"]
+BASE_REF = f"refs/heads/{BASE}"
+TRACKING_REF = f"refs/remotes/origin/{BASE}"
+PRIVATE = pathlib.Path(CONFIG["private_remote"]).resolve()
 BACKLOG = CONFIG["backlog"]
-LOG = pathlib.Path(CONFIG["log"])
-NOTES = pathlib.Path(CONFIG["state_dir"])
+LOG = pathlib.Path(CONFIG["log"]).resolve()
+NOTES = pathlib.Path(CONFIG["state_dir"]).resolve()
 ITEMS = [(i["id"], i.get("depends_on", [])) for i in CONFIG["items"]]
 ITEM_LIMIT = CONFIG.get("item_limit", 1800)
 CALL_LIMIT = CONFIG.get("call_limit", 1200)
@@ -18,8 +22,6 @@ SKILL = {"codex": "$sdd-lite", "claude": "/sdd-lite", "agy": "Use the sdd-lite s
 WORKER = CONFIG["workers"]
 EXHAUSTED = {}
 IDLE = 30
-NOTES.mkdir(parents=True, exist_ok=True)
-os.chdir(REPO)
 for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
     os.environ.pop(key, None)
 SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}}, "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
@@ -43,6 +45,11 @@ def git(*args):
     if run.returncode:
         raise Stop(f"git {' '.join(args)}: {run.stderr.strip()[:300]}")
     return run.stdout.strip()
+
+
+def fetch_integration():
+    git("fetch", "-q", "--no-tags", "--refmap=", "origin", f"+{BASE_REF}:{TRACKING_REF}")
+    return git("rev-parse", TRACKING_REF)
 
 
 def quota(cli):
@@ -160,8 +167,9 @@ def command_for(cli, model, prompt, schema):
         permission = ["--sandbox", "read-only"] if schema else ["--dangerously-bypass-approvals-and-sandbox"]
         command = ["codex", "exec", "-m", model, "-c", 'model_reasoning_effort="medium"', *permission, "--json", "-o", str(ANSWER)]
         if schema:
-            pathlib.Path("/tmp/schema.json").write_text(json.dumps(schema))
-            command += ["--output-schema", "/tmp/schema.json"]
+            schema_file = NOTES / "schema.json"
+            schema_file.write_text(json.dumps(schema))
+            command += ["--output-schema", str(schema_file)]
         return command + [prompt]
     if cli == "claude":
         permissions = ["--tools", "Read,Glob,Grep"] if schema else ["--permission-mode", "bypassPermissions"]
@@ -308,11 +316,10 @@ def status(path):
     return found[1].strip() if found else "missing"
 
 
-def code_evidence(folder):
-    plan, execution = folder / "plan.md", folder / "execution.md"
-    if not plan.exists() or not execution.exists():
+def code_evidence(folder, tasks):
+    execution = folder / "execution.md"
+    if not execution.exists():
         return False
-    tasks = set(re.findall(r"\bT\d{3}-\d+\b", plan.read_text()))
     entries = re.split(r"(?m)^## (?=T\d{3}-\d+)", execution.read_text())
     latest = {}
     for entry in entries[1:]:
@@ -326,7 +333,7 @@ def code_evidence(folder):
             return False
         if subprocess.run(["git", "merge-base", "--is-ancestor", commit.group(1), "HEAD"]).returncode:
             return False
-    return bool(tasks)
+    return True
 
 
 def open_findings(path):
@@ -409,17 +416,18 @@ def checkpoint(item):
 
 def deliver(item, totals):
     number = item[:3]
+    branch = f"feature/{item}"
     folder = pathlib.Path(".specs/features", item)
     rules = (f"You run unattended; nobody can answer questions. Backlog item {number} is ready and the owner delegated stage approval to an independent approver. "
              "Follow the approved backlog and project context, record implementation decisions, do not reveal credentials, and use only the isolated private origin. "
-             "Local commits are authorized. Never publish to a user remote. ")
+             "Local commits are authorized. Keep the local integration branch in place. Never publish to a user remote. ")
     propose = rules + "Never approve your own artifact: leave its Status non-approved. "
     audit = rules + "Set the review Status yourself, following the skill: complete when no finding or blocking point is open. "
-    branches = git("branch", "--list", f"feature/{number}*", "--format=%(refname:short)").splitlines()
-    if branches:
-        git("switch", "-q", branches[0])
+    if git("branch", "--list", branch):
+        git("switch", "-q", branch)
     paths = [folder / f"{stage}.md" for stage in ("feature", "spec", "plan")]
     if any(status(path) != "approved" for path in paths):
+        fetch_integration()
         note = NOTES / f"{number}.txt"
         extra = note.read_text() if note.exists() else ""
         for attempt in (1, 2, 3):
@@ -459,9 +467,8 @@ def deliver(item, totals):
         approval = json.loads(approval_file.read_text())
         approval["approved_versions"] = [git("hash-object", str(path)) for path in paths]
         approval_file.write_text(json.dumps(approval))
-        branch = git("branch", "--show-current")
-        if not branch.startswith(f"feature/{number}"):
-            raise Stop(f"unexpected branch {branch}")
+        if git("branch", "--show-current") != branch:
+            raise Stop(f"expected branch {branch}")
         staged = git("diff", "--cached", "--name-only").splitlines()
         allowed = {str(path) for path in paths}
         if any(path not in allowed for path in staged):
@@ -471,11 +478,12 @@ def deliver(item, totals):
     approval_file = NOTES / f"{number}.approval.json"
     if not approval_file.exists() or json.loads(approval_file.read_text()).get("approved_versions") != [git("hash-object", str(path)) for path in paths]:
         raise Stop("approved artifacts do not match independent approval record")
-    branch = git("branch", "--show-current")
-    if not branch.startswith(f"feature/{number}"):
-        raise Stop(f"unexpected branch {branch}")
-    git("fetch", "-q", "origin")
-    integration_tip = git("rev-parse", f"origin/{BASE}")
+    if git("branch", "--show-current") != branch:
+        raise Stop(f"expected branch {branch}")
+    tasks = set(re.findall(r"(?m)^(?:[-*] |#{2,6} )(?:\*\*|`)?(T\d{3}-\d{2})\b", paths[2].read_text()))
+    if not tasks:
+        raise Stop("approved plan has no tasks")
+    integration_tip = fetch_integration()
     if git("merge-base", "HEAD", integration_tip) != integration_tip:
         before = git("rev-parse", "HEAD")
         merge = subprocess.run(["git", "merge", "--no-edit", integration_tip], capture_output=True, text=True)
@@ -486,8 +494,9 @@ def deliver(item, totals):
         log(f"  reconciled integration {integration_tip} with {before} -> {git('rev-parse', 'HEAD')}")
         # The combined tree must be audited afresh.
         (NOTES / f"{number}.recheck").touch()
-    if not code_evidence(folder):
-        call(f"{number} code", f"{{skill}} code all {number} agent={{worker}}\n\n{rules}Finish every task before ending.", totals,
+    if not code_evidence(folder, tasks):
+        agent = "none" if len(tasks) == 1 else "{worker}"
+        call(f"{number} code", f"{{skill}} code all {number} agent={agent}\n\n{rules}This is an autopilot Code session. Finish every task before ending.", totals,
              tier="cheap" if (NOTES / f"{number}.mechanical").exists() else "medium")
     rounds = NOTES / f"{number}.rounds.json"
     progress = json.loads(rounds.read_text()) if rounds.exists() else {"used": 0, "inflight": []}
@@ -524,7 +533,7 @@ def deliver(item, totals):
     if json.loads(approval_file.read_text()).get("approved_versions") != [git("hash-object", str(path)) for path in paths]:
         raise Stop("approved artifacts changed after independent approval")
     state, failure = status(folder / "review.md"), gate()
-    if not code_evidence(folder):
+    if not code_evidence(folder, tasks):
         failure = "missing Code acceptance evidence"
     if not review_complete(folder / "review.md"):
         failure = "review incomplete or has an open finding or blocking point"
@@ -533,6 +542,8 @@ def deliver(item, totals):
     log(f"  review {state}; gate run by the script: {failure or 'OK'}")
     if failure:
         raise Stop(f"verification incomplete: {failure}")
+    if git("branch", "--show-current") != branch:
+        raise Stop(f"expected branch {branch}")
     evidence = [str(folder / name) for name in ("review.md", "execution.md", "pr.md") if (folder / name).exists()]
     staged = git("diff", "--cached", "--name-only").splitlines()
     if any(path not in evidence for path in staged):
@@ -543,22 +554,15 @@ def deliver(item, totals):
         git("commit", "-qm", f"docs({number}): record review")
     if git("status", "--porcelain"):
         raise Stop("uncommitted files: " + git("status", "--porcelain")[:300])
-    git("fetch", "-q", "origin")
-    if git("rev-parse", f"origin/{BASE}") != integration_tip:
+    if fetch_integration() != integration_tip:
         raise Stop("integration advanced during verification; resume to reconcile and recheck")
     new_tip = git("rev-parse", branch)
-    result = subprocess.run(["git", "--git-dir", CONFIG["private_remote"], "update-ref", f"refs/heads/{BASE}", new_tip, integration_tip], capture_output=True, text=True)
-    if result.returncode:
-        raise Stop("private integration changed before update; resume to reconcile")
-    git("switch", "-q", BASE)
-    git("merge", "-q", "--ff-only", new_tip)
-    git("fetch", "-q", "origin")
-    git("bundle", "create", CONFIG["bundle"], f"refs/heads/{BASE}")
+    git("-c", "remote.origin.mirror=false", "-c", "push.followTags=false",
+        "push", "origin", f"refs/heads/{branch}:{BASE_REF}")
     (NOTES / f"{item}.delivered").write_text(new_tip)
     if CONFIG.get("delivery") == "pr":
         draft = folder / "pr.md"
         log(f"  PR handoff: branch {branch}, integration {BASE}, commit {new_tip}, {'draft ' + str(draft) if draft.exists() else 'summary ' + str(folder / 'review.md')}")
-    git("fetch", "-q")
 
 
 def preflight():
@@ -569,6 +573,8 @@ def preflight():
     backlog_text = pathlib.Path(BACKLOG).read_text()
     entries = re.findall(r"(?m)^###\s+([0-9]{3}-[a-z0-9-]+)\s*[·—-]\s*`([^`]+)`\s*$", backlog_text)
     ids = [item for item, _ in ITEMS]
+    if any(BASE == f"feature/{item}" for item in ids):
+        raise Stop("integration branch must differ from the run's feature branches")
     available = [item for item, state in entries if state == "ready" or (state == "feature created" and (NOTES / f"{item[:3]}.authors.json").exists())]
     if ids != [item for item in available if item in ids]:
         raise Stop("items must be ready or resumable and follow backlog order")
@@ -595,34 +601,34 @@ def preflight():
                 raise Stop("Claude through Antigravity is excluded")
     if not any(top[0] in ("codex", "claude") and top[1] not in {row[1] for row in TIERS["strong"]} for top in TIERS["top"]):
         raise Stop("no independent approver model")
-    if not pathlib.Path(REPO).resolve().is_relative_to(pathlib.Path("/workspace")):
-        raise Stop("clone must be inside the isolated workspace")
-    if not pathlib.Path(CONFIG["private_remote"]).resolve().is_relative_to(pathlib.Path("/workspace")):
-        raise Stop("private remote must be inside the isolated workspace")
-    origin = pathlib.Path(git("remote", "get-url", "origin")).resolve()
-    private = pathlib.Path(CONFIG["private_remote"]).resolve()
-    if origin != private or not private.is_dir() or private.is_relative_to(pathlib.Path(REPO).resolve()) or git("status", "--porcelain"):
-        raise Stop("expected clean isolated clone with private origin")
-    if git("remote").splitlines() != ["origin"]:
-        raise Stop("clone must have only its private origin")
-    if subprocess.run(["git", "config", "--get", "remote.origin.pushurl"], capture_output=True).returncode == 0:
-        raise Stop("private origin must not have a separate push URL")
-    if subprocess.run(["git", "--git-dir", str(private), "rev-parse", "--is-bare-repository"], capture_output=True, text=True).stdout.strip() != "true":
+    if pathlib.Path(git("rev-parse", "--show-toplevel")) != REPO:
+        raise Stop("project path must be the mounted repository root")
+    if any(git("remote", "get-url", "--all", *flags, "origin") != str(PRIVATE) for flags in ((), ("--push",))):
+        raise Stop("origin must resolve to the private repository for both fetch and push")
+    current = git("branch", "--show-current")
+    dirty = git("status", "--porcelain")
+    resumed = next((item for item in ids if current == f"feature/{item}" and (NOTES / f"{item[:3]}.authors.json").exists()), None)
+    if dirty and (not resumed or (NOTES / f"{resumed}.delivered").exists()):
+        raise Stop("uncommitted changes outside a feature branch being resumed by this run")
+    if not PRIVATE.exists():
+        with tempfile.TemporaryDirectory(dir=PRIVATE.parent) as seed:
+            bare = pathlib.Path(seed) / "private.git"
+            git("init", "--bare", f"--initial-branch={BASE}", str(bare))
+            git("--git-dir", str(bare), "fetch", "--no-tags", str(REPO), f"{BASE_REF}:{BASE_REF}")
+            bare.rename(PRIVATE)
+    if git("--git-dir", str(PRIVATE), "rev-parse", "--is-bare-repository") != "true":
         raise Stop("private origin must be bare")
-    git("rev-parse", "--verify", f"origin/{BASE}")
-    git("rev-parse", "--verify", f"refs/heads/{BASE}")
-    git("fetch", "-q", "origin")
-    git("switch", "-q", BASE)
-    git("merge", "-q", "--ff-only", f"origin/{BASE}")
+    fetch_integration()
+    if dirty:
+        checkpoint(resumed)
 
 
 def main():
     preflight()
     log("STARTED")
-    git("bundle", "create", CONFIG["bundle"], f"refs/heads/{BASE}")
     blocked = []
     for item, needs in ITEMS:
-        if (NOTES / f"{item}.delivered").exists() and subprocess.run(["git", "merge-base", "--is-ancestor", (NOTES / f"{item}.delivered").read_text().strip(), BASE]).returncode == 0:
+        if (NOTES / f"{item}.delivered").exists() and subprocess.run(["git", "merge-base", "--is-ancestor", (NOTES / f"{item}.delivered").read_text().strip(), TRACKING_REF]).returncode == 0:
             log(f"{item}: already delivered")
             continue
         if any(need in blocked for need in needs):
@@ -639,23 +645,26 @@ def main():
         except Stop as stop:
             blocked.append(item)
             result = f"BLOCKED, {stop}"
-            if git("status", "--porcelain") and git("branch", "--show-current") != BASE:
+            if git("status", "--porcelain"):
+                if git("branch", "--show-current") != f"feature/{item}":
+                    raise Stop("uncommitted work outside the current item's feature branch") from stop
                 checkpoint(item)
-            git("switch", "-q", BASE)
         totals.pop("start")
         totals.pop("models", None)
         totals.pop("authors", None)
         totals.pop("authors_file", None)
         log(f"{item}: {result} {totals}")
-    log(f"FINISHED in {(time.time() - START) / 60:.1f} min, blocked: {blocked or 'none'}; bundle: {CONFIG['bundle']}; integration: {BASE}; delivery: {CONFIG.get('delivery', 'local')}")
-    if CONFIG.get("delivery") == "pr":
-        log("PR handoff: import the bundle and use the integration branch and feature pr.md or review.md summary on the host")
+    log(f"FINISHED in {(time.time() - START) / 60:.1f} min, blocked: {blocked or 'none'}; integration: {BASE}; delivery: {CONFIG.get('delivery', 'local')}")
 
 
+if REPO.is_relative_to(RUN) or RUN.is_relative_to(REPO) or any(RUN not in path.parents for path in (CONFIG_PATH, PRIVATE, LOG, NOTES)):
+    sys.exit("configuration, private origin and run files must be on the run volume outside the project")
 try:
-    lock = pathlib.Path(git("rev-parse", "--git-path", "sdd-autopilot.lock")).open("w")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    main()
+    with (RUN / "sdd-autopilot.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        NOTES.mkdir(parents=True, exist_ok=True)
+        os.chdir(REPO)
+        main()
 except Exception as error:  # the logbook must always say how the run ended
     log(f"FINISHED with an error: {error!r}")
     sys.exit(1)
