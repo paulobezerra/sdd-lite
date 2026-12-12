@@ -83,7 +83,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`. With `pr`, one pull request for the whole run, never one per feature: the user has no time to review and merge twenty.
 - **Open:** None.
 
-### 011-lighter-skill-text · `ready`
+### 011-lighter-skill-text · `delivered`
 
 - **Need:** Every session reads the skill again before working. `code.md` and `workflow.md` alone are about 34 KB, so each stage costs time and tokens before it starts, in manual use as well as in `autopilot`.
 - **Intended outcome:** The skill lives up to the Lite in its name: each command loads only the text it needs, and every stage starts faster and spends fewer tokens, with the same behavior.
@@ -92,7 +92,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **CLIs:** Claude Code and Antigravity only. Codex is out of this run by the user's decision on 2026-12-12: it had no quota to pass the probes in the new container.
 - **Open:** None.
 
-### 010-production-delivery · `ready`
+### 010-production-delivery · `delivered`
 
 - **Need:** Done means something different in each project, often in production. Today the autopilot always stops at one pull request per run or at local branches.
 - **Intended outcome:** In each project, `refine` helps the user work out and record its Definition of Done, and the autopilot takes the work that far without interaction.
