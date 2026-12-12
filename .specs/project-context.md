@@ -30,6 +30,7 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 - **Project backlog:** enabled
 - **Backlog path:** `.specs/backlog.md`
 - **Feature PR drafts:** enabled
+- **Autopilot delivery:** `pr` (one pull request per run; the user merges)
 
 ## Conventions
 

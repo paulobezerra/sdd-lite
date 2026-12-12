@@ -4,6 +4,8 @@ Validation checks the implemented scope and the risks at its boundaries. Consult
 
 In the [Code](workflow.md) step, record a red and green test for new or corrected behavior. Before refactoring, use characterization tests to capture the existing contract that must remain. Code records each attempt, changed paths, checks, results, limits, and handoff in the feature or bug folder's `execution.md`; its latest status must match the user-facing delivery.
 
+Keep tests that fail when the behavior they protect changes and continue to pass through behavior-preserving refactoring. Prefer unit tests for business rules. Use end-to-end tests for main client paths; cover other cases at the lowest test level that proves the behavior. Check affected client flows and relevant errors with the application active. Before completing a feature task, remove passing implementation-only tests added by that feature, as shown by its diff; preserve failing and pre-existing tests, and record deletions in `execution.md`.
+
 ## During implementation
 
 - Run focused tests for changed behavior and its boundary: domain invariants, persistence transactions/concurrency, API contracts/authorization, and client flows when affected. Coverage alone does not prove critical scenarios passed.
@@ -22,7 +24,7 @@ An aggregate gate verifies the feature across tasks; it does not replace focused
 |---|---|
 | HTTP/Auth contract | Relevant positive and negative payload, authentication, authorization, CSRF, rate limit, and session cases; API documentation kept in sync. |
 | Persistence/migration | Integration test with existing data and failure/concurrency when integrity is affected; migration status without database reset. |
-| Client application | End-to-end check with the application active, covering affected flows and relevant errors. |
+| Client application | Check affected flows and relevant errors with the application active. Use end-to-end checks for main paths and the lowest test level that proves other behavior. |
 | Deployment/configuration | Configuration validation and representative isolated smoke test, such as TLS behind a proxy when the `Secure` cookie depends on it. |
 | Documentation/guidelines only | Check links, examples, consistency with current commands, and diff; run any explicitly applicable gates and record limits. |
 
