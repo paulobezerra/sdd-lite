@@ -63,6 +63,8 @@ Run all probes in a disposable clone on the run volume (`git clone --no-local --
 
 ## Models and readiness
 
+If the project context has no `Autopilot delivery`, ask the owner once and save it: `pr` (one pull request per run, never merged by the agent) or `local` (branches only). Items stay `pending` until it is decided.
+
 If no decided table exists, or the owner requests a change or adds a CLI, research current published prices and benchmarks and propose a table with one row per role/level and one column per configured CLI. Models in a row should be equivalent in ability and cost. Use the format below; fill it with current models, prices and sources, not these labels as model names:
 
 | Level | Use for | CLI 1 | CLI 2 |
