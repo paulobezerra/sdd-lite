@@ -29,3 +29,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T011-03 — Tighten `SKILL.md` and Feature/Spec/Plan instructions (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S011-03, S011-06, S011-07
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 13fcc23
+- **Changed paths:** skills/sdd-lite/SKILL.md, skills/sdd-lite/commands/feature.md, skills/sdd-lite/commands/spec.md, skills/sdd-lite/guidelines/specification.md, skills/sdd-lite/commands/plan.md, skills/sdd-lite/templates/spec.md
+- **Checks and results:** `wc -c`: `SKILL.md` `3925` B (was `6136`), `commands/feature.md` `4403` B (was `7321`), `commands/spec.md` `4385` B (was `8236`), `guidelines/specification.md` `1951` B (was `5114`), `commands/plan.md` `2959` B (was `4188`), `templates/spec.md` `4102` B (was `6575`), total `21725` B (down from `37570` B, -42.2%); `python3 .autopilot/check.py` → `OK: 17 files, 10 commands` (exit 0); verified `commands/plan.md` removes `guidelines/quality.md` from top-level mandatory read list, `templates/spec.md` preserves `**Status:**` and all sections/cards/matrix, and `SKILL.md` documents all 10 commands.
+- **Decisions:** D-03 — Separated procedural steps (`commands/spec.md`) from reference schemas/criteria (`guidelines/specification.md`) and removed `guidelines/quality.md` from `commands/plan.md`'s upfront read list while keeping a targeted link for task Gate definitions. Basis: S011-03. Reason: Eliminates word-for-word duplication and saves loading `quality.md` during Plan. Alternatives: Keeping duplicated prose in both `spec.md` and `specification.md`.
+- **Task review:** orchestrator, passed (re-ran `python3 .autopilot/check.py` and verified `wc -c` and diff against `S011-03`), 0 correction rounds
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
