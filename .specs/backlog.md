@@ -53,14 +53,14 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Intended outcome:** `autopilot` goes through the ready items inside the isolated environment. For each one, an orchestrator that lives only for that feature follows the main flow, approves each stage, decides silently, and records everything.
 - **Decisions about the loop:**
   - A script shipped with the skill controls the loop; AI is called only to write or to judge. It runs detached inside the container with the container's Python, so the host needs only Docker and Git.
-  - Each stage is a new agent session; memory lives in the artifacts and the logbook. An independent approver, never the author, approves Feature, Spec, and Plan. Review sets its own Status.
+  - Each feature uses three agent sessions: Feature, Spec, and Plan together; Code; Review together with its corrections. Memory between sessions lives in the artifacts and the logbook. An independent approver, never the author, approves Feature, Spec, and Plan in one pass. Review sets its own Status.
   - The script trusts results, not claims or exit codes: it checks files, commits, and runs the quality gate itself. Every call has a time limit.
   - The container has its own private remote. Each delivered feature is merged there, and the next one starts from it. Nothing reaches the user's remote except the final push or pull request, made on the host.
   - A blocked item stops with its dependents; the others continue. The run can resume from the artifacts. Corrections are limited to two rounds.
   - The check before the run is cheap and uses no AI.
 - **Decisions about agents:**
   - The agent and model of each role are configurable and may be an external CLI, for example Claude Code calling Antigravity for `code`.
-  - Before each stage, the script reads the remaining quota and picks the cheapest model that can do the work, to deliver the most within each quota window. Strong models write specs and decide; cheap ones do repetitive work; a model that fails twice gives way to a stronger one; an exhausted quota moves the work to an equivalent model. Change agents only between stages.
+  - Before each session, the script reads the remaining quota and picks the cheapest model that can do the work, to deliver the most within each quota window. Strong models write specs and decide; cheap ones do repetitive work; a model that fails twice gives way to a stronger one; an exhausted quota moves the work to an equivalent model. Change agents only between sessions.
   - Start from an editable table and correct it with the logbook: strong, Opus; medium, Sonnet or Carbon; cheap, Luna, Haiku, or Hydrogen. Keep part of the quota for the user.
   - API key variables are removed from agent processes; project credentials go only to the application.
 - **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`.
