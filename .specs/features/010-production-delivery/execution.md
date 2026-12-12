@@ -55,3 +55,20 @@
 - **Upstream deficiency:** None
 - **Limits:** Docker Compose `:ro` mount check is verified statically in `host-deliver.sh` because Docker is not installed inside the autopilot container; full end-to-end simulation of `end-of-run` and `per-feature` flows runs in `T010-06`.
 - **Remaining work / next step:** None
+
+## T010-04 — Update `autopilot.md` for end-of-run and per-feature host delivery (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S010-04, T010-04
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 81506b9
+- **Changed paths:** `skills/sdd-lite/commands/autopilot.md`
+- **Checks and results:**
+  - `python3 .autopilot/check.py` -> `OK: 17 files, 10 commands`.
+  - `git diff -- skills/sdd-lite/commands/autopilot.md` verified against all 6 points of `S010-04`.
+- **Decisions:** None
+- **Task review:** orchestrator (self-review with `agent=none`), passed; commit `81506b9` touches only `skills/sdd-lite/commands/autopilot.md`, `check.py` and checklist re-verified.
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
