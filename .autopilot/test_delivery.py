@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 import pathlib
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -388,6 +389,64 @@ verify_item() {{
                 self.assertNotEqual(res.returncode, 0)
                 self.assertFalse(hook_called.exists())
                 self.assertIn("changed during container execution", res.stdout + res.stderr)
+
+    def test_check_follows_main_pushed_after_first_check(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            delivery_sh = "DELIVERY_PACE=per-feature\nINTEGRATION_BRANCH=main\n"
+            _, repo, run, _, env = setup_project(tmp, delivery_sh)
+            first = run_check(env, repo)
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+
+            (repo / "CHANGELOG.md").write_text("main advances\n")
+            git(repo, "add", "CHANGELOG.md")
+            git(repo, "commit", "-q", "-m", "docs: advance main")
+            git(repo, "push", "-q", "origin", "main")
+
+            second = run_check(env, repo)
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            private_main = git(repo, "--git-dir", str(run / "private.git"), "rev-parse", "refs/heads/main")
+            self.assertEqual(private_main, git(repo, "rev-parse", "main"))
+
+    def test_check_diverged_private_delivery_keeps_private_main(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            delivery_sh = "DELIVERY_PACE=per-feature\nINTEGRATION_BRANCH=main\n"
+            _, repo, run, _, env = setup_project(tmp, delivery_sh)
+            private = str(run / "private.git")
+            first = run_check(env, repo)
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+
+            # A delivery that lives only in the private origin, not in main.
+            git(repo, "switch", "-q", "-c", "feature/001-a")
+            (repo / "delivered.txt").write_text("delivery\n")
+            git(repo, "add", "delivered.txt")
+            git(repo, "commit", "-q", "-m", "feat(001-a): deliver")
+            git(repo, "switch", "-q", "main")
+            git(repo, "--git-dir", private, "fetch", "-q", str(repo), "feature/001-a:refs/heads/main")
+            private_before = git(repo, "--git-dir", private, "rev-parse", "refs/heads/main")
+
+            # main advances on its own and is pushed, so it no longer contains the private delivery.
+            (repo / "CHANGELOG.md").write_text("main advances\n")
+            git(repo, "add", "CHANGELOG.md")
+            git(repo, "commit", "-q", "-m", "docs: advance main")
+            git(repo, "push", "-q", "origin", "main")
+
+            res = run_check(env, repo)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("diverged", res.stdout + res.stderr)
+            self.assertEqual(git(repo, "--git-dir", private, "rev-parse", "refs/heads/main"), private_before)
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def run_check(env, repo):
+    return subprocess.run(
+        [*shlex.split(env["SDD_DELIVER_CMD"]), "--check", "001-a"],
+        cwd=repo, env=env, capture_output=True, text=True,
+    )
 
 
 if __name__ == "__main__":
