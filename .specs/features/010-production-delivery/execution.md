@@ -18,3 +18,20 @@
 - **Upstream deficiency:** None
 - **Limits:** Full `--defer-integrate` AI loop was not invoked live without an AI backend; deferred branch/JSON state and all four helper subcommands were verified directly.
 - **Remaining work / next step:** None
+
+## T010-03 — Update `refine.md` for project-specific Definition of Done and delivery-means readiness (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S010-01, T010-03
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** af8828b
+- **Changed paths:** `skills/sdd-lite/commands/refine.md`
+- **Checks and results:**
+  - `python3 .autopilot/check.py` -> `OK: 17 files, 10 commands`.
+  - `git diff -- skills/sdd-lite/commands/refine.md` verified against all 6 points of `S010-01` (Compose `:ro` mount + `up -d` note + host-only credentials; study today first; never fixed list / no platform assumptions; all 7 Definition of Done fields; delivery-means readiness / first backlog item; `Autopilot delivery: local`/`pr` compatibility; final `ready` gate).
+- **Decisions:** None
+- **Task review:** orchestrator (self-review with `agent=none`), passed; commit `af8828b` touches only `skills/sdd-lite/commands/refine.md`, `check.py` and checklist re-verified.
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
