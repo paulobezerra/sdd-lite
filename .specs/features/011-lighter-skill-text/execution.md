@@ -74,3 +74,31 @@
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T011-06 — Tighten Refine, Autopilot, and POC instructions (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S011-05, S011-06, S011-07
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 476df03
+- **Changed paths:** skills/sdd-lite/commands/refine.md, skills/sdd-lite/commands/autopilot.md, skills/sdd-lite/guidelines/poc.md
+- **Checks and results:** `wc -c`: `commands/refine.md` `6867` B (was `8309`), `commands/autopilot.md` `3440` B (was `4514`), `guidelines/poc.md` `2853` B (was `6261`), total `13160` B (down from `19084` B, -31.0%); `python3 .autopilot/check.py` → `OK: 17 files, 10 commands` (exit 0); total `skills/sdd-lite/` `91450` B (down from `148416` B, -38.4%); verified Compose YAML recipe, CLI invocation flags, `autopilot.json` schema, security/isolation rules, POC non-reuse rules, and `deliver.py` template markers intact.
+- **Decisions:** D-06 — Condensed prose in Refine, Autopilot, and POC policy (shortening Sources to brief citations) while preserving the Compose YAML recipe, exact CLI flags, `autopilot.json` schema, CAS/resume safety, and POC non-reuse rules. Basis: S011-05. Reason: Reduces token load for setup, unattended delivery, and POC flows without altering operational contracts. Alternatives: None.
+- **Task review:** orchestrator, passed (re-ran `python3 .autopilot/check.py` and verified `wc -c` and diff against `S011-05`), 0 correction rounds
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
+
+## Run summary — all 011
+
+- **Scope:** all 011 (T011-01 through T011-06)
+- **Agents:** none (orchestrator, user-authorized)
+- **Tasks:**
+  - T011-01 — SUCCESS — 3968b94 — attempt 1
+  - T011-02 — SUCCESS — 22c947f — attempt 1
+  - T011-03 — SUCCESS — 13fcc23 — attempt 1
+  - T011-04 — SUCCESS — 8ac5776 — attempt 1
+  - T011-05 — SUCCESS — c53aa69 — attempt 1
+  - T011-06 — SUCCESS — 476df03 — attempt 1
+- **Pending:** None
