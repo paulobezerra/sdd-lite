@@ -94,19 +94,15 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 
 ### 010-production-delivery · `ready`
 
-- **Need:** For the user's projects, done can mean in production. Today the autopilot always stops at one pull request per run.
-- **Intended outcome:** Each project chooses its Definition of Done in `refine`, and the autopilot takes the work that far without interaction.
+- **Need:** Done means something different in each project, often in production. Today the autopilot always stops at one pull request per run or at local branches.
+- **Intended outcome:** In each project, `refine` helps the user work out and record its Definition of Done, and the autopilot takes the work that far without interaction.
 - **Decisions** (by the user on 2026-12-12):
-  - The project's Definition of Done sets how the autopilot delivers; `refine` discusses it with the user and saves it.
-  - With an open pull request as Definition of Done, nothing changes: the whole loop runs, then one pull request is opened, and the user merges it.
-  - With production, each feature gets its own pull request, which the autopilot merges. The next feature starts only after the previous one is validated in production. Choosing production authorizes these merges.
-  - The project's CI/CD deploys, so it must exist. `refine` checks it and judges its complexity; if it is missing, `refine` suggests creating it as the first backlog item when needed.
-  - How to validate production and what to do on failure (roll back, or stop and report) depend on the project and are settled in `refine`.
-- **Proposed by the agent** (Spec may choose a simpler way that keeps the decisions):
-  - `production` becomes a third value of `Autopilot delivery`, next to `local` and `pr`.
-  - The container stays without GitHub or production credentials. Between features, a step on the host, without AI, pushes, opens and merges the pull request with the user's `gh` login, waits for the deployment and runs the project's validation.
-  - A feature that fails validation stops the run after the agreed failure action, because the next one would start from a broken base.
-- **Acceptance limits:** this repository has no production, so tests use a simulated remote, CI and deployment. The first real use is the link shortener.
+  - The Definition of Done is understood with the user in each project, never picked from a fixed list. The skill assumes no hosting, CI/CD tool, deployment method, or way to validate. GitHub Actions, Vercel, and the like may appear only as examples.
+  - `refine` first studies how the project is delivered today, then settles with the user: what done means, the steps that get there, how to prove it, what to do on failure, what access it needs, and what the autopilot may do alone, such as merging. It saves the answers in the project context, and the autopilot follows them.
+  - The Definition of Done also sets the pace. If it is an open pull request, the whole loop runs and one pull request is opened at the end. If it is production, each feature is merged, delivered, and validated there before the next one starts.
+  - The means of delivery must exist and work before the run. If something is missing, `refine` judges its complexity with the user and, when needed, suggests it as the first backlog item.
+- **Limits:** agents never see production credentials. The autopilot does only what the user authorized in that project's Definition of Done. If a feature cannot be proved done, the next one does not start on top of it.
+- **Acceptance:** this repository has no production, so delivery is simulated with at least two projects that deliver in different ways, one of them without GitHub Actions or a hosting platform. The same skill text must serve both. The first real use is the link shortener.
 - **Review:** it also audits commits `1976b9b` and `a92aa1d`, merged with PR #12 without a Review. They wrote the `Autopilot delivery` text that this item extends; the user chose to keep that text and review it.
 - **Open:** None.
 
