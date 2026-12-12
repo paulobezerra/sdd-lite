@@ -14,3 +14,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Docker, login, and sample-project end-to-end validation is scheduled after items 006–009; this session has no Docker or user. This is a scheduled validation limit, not a blocker or finding.
 - **Remaining work / next step:** None. Docker, login, and sample-project validation is scheduled after items 006–009.
+
+## R-01 — Protect Markdown sources and project context (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** S007-01, S007-04; T007-01; R-01
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 67d12e0
+- **Changed paths:** `skills/sdd-lite/commands/backlog.md`
+- **Checks and results:** Manual walkthrough before the change found that a context source with unresolved preference and a backlog path pointing to context could reach a write. After the change, both stop before a write, as does a source symlink to the backlog. A separate Markdown source still works, including a read-only source. `python3 .autopilot/check.py` passed (15 files, 8 commands). `git diff --check` passed.
+- **Decisions:** D-05 — Validate resolved targets and compare file identity before writing. Basis: R-01, S007-01 and S007-04. Reason: catches aliases and applies project containment to each planned write. Alternatives: compare only the supplied path strings, which misses aliases.
+- **Task review:** Orchestrator verified the correction and reran the gate (15 files, 8 commands). The planned-write check covers the source and context aliases.
+- **Upstream deficiency:** None
+- **Limits:** Live Docker, login, and sample-project validation is scheduled after items 006–009.
+- **Remaining work / next step:** None.
