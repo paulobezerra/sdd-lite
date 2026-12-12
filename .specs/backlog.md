@@ -61,7 +61,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Decisions about agents:**
   - The agent and model of each role are configurable and may be an external CLI, for example Claude Code calling Antigravity for `code`.
   - Before each session, the script reads the remaining quota and picks the cheapest model that can do the work, to deliver the most within each quota window. Strong models write specs and decide; cheap ones do repetitive work; a model that fails twice gives way to a stronger one; an exhausted quota moves the work to an equivalent model. Change agents only between sessions.
-  - Start from an editable table and correct it with the logbook: strong, Opus; medium, Sonnet or Carbon; cheap, Luna, Haiku, or Hydrogen. Keep part of the quota for the user.
+  - Start from an editable table by role and correct it with the logbook. Measured on this repository: `gpt-6.2-sol` writes Feature, Spec, and Plan and does Review with its corrections; `gpt-6.3-astra` approves, in one short call; `gpt-6-luna` does Code from an approved plan and never writes or approves specs. The approver is never the model that wrote the artifact. Gemini, Sonnet, and Opus are reserves for when the Codex quota ends. Keep part of the quota for the user.
   - API key variables are removed from agent processes; project credentials go only to the application.
 - **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`.
 - **Open:** None.
