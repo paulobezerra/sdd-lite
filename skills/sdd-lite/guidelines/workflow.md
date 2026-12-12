@@ -68,4 +68,4 @@ Before Review, check branch state, diff, local commit, and remote when accessibl
 
 ## Unattended delivery
 
-Only an `autopilot` run may draft Feature, Spec and Plan together with proposed statuses. A separate read-only approver, using a model that did not draft or revise them, approves the reviewed versions together before Code. The Review session owns re-audits and corrections. Each correction round batches all findings into one worker, check, commit and execution entry; at most two rounds are permitted in a run. Manual commands retain the gates above.
+Only an `autopilot` run may pass proposed Feature and Spec to the next drafting stage and draft Feature, Spec and Plan together with proposed statuses; the Spec readiness gate still applies. A separate read-only approver, using a model that did not draft or revise them, approves the reviewed versions together before Code. The Review session owns re-audits and corrections. Each correction round batches all findings into one worker, check, commit and execution entry; at most two rounds are permitted in a run. Manual commands retain the gates above.
