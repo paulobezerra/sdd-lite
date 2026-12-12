@@ -21,7 +21,7 @@
    }
    ```
 
-   Each row lists `[CLI, model]` in order of preference; the CLIs are `codex`, `claude` and `agy`. `reserves` is the quota percentage the run leaves untouched. The top row needs a model that is not in the strong row, because an author never approves its own work. Optional: `author_row` (default `strong`), `item_minutes` (30), `call_minutes` (20).
+   Each row lists `[CLI, model]` in order of preference; the CLIs are `codex`, `claude` and `agy`. `reserves` is the quota percentage the run leaves untouched. The top row needs a model that is not in the strong row, because an author never approves its own work. Optional: `author_row` (default `strong`), `item_minutes` (30), `call_minutes` (20), `session_quota` (`{"top": 5, "strong": 20, "medium": 15, "cheap": 5}`).
 3. On the host, fetch the integration branch. Then check, without AI, the clean tree, the private `origin`, the logins and the quality gate:
 
    `docker compose -f .autopilot/compose.yml exec -T agent python3 /skill/scripts/deliver.py --check 001-name 002-name:001-name`

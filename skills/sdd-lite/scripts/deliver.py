@@ -23,6 +23,7 @@ PRIVATE, LOG = RUN / "private.git", RUN / "logbook.md"
 CONFIG = json.loads(pathlib.Path(".autopilot/autopilot.json").read_text())
 BASE, GATE, MODELS, RESERVES = (CONFIG[key] for key in ("integration_branch", "gate", "models", "reserves"))
 ITEM_LIMIT, CALL_LIMIT = CONFIG.get("item_minutes", 30) * 60, CONFIG.get("call_minutes", 20) * 60
+SESSION_QUOTA = {"top": 5, "strong": 20, "medium": 15, "cheap": 5, **(CONFIG.get("session_quota") or {})}
 IDLE = 30  # seconds without service data and without a running command: the connection is dead
 SKILL = {"codex": "$sdd-lite", "claude": "/sdd-lite", "agy": "Use the sdd-lite skill: sdd-lite"}
 WORKER = {"codex": "worker", "claude": "general-purpose", "agy": "worker"}
@@ -91,11 +92,11 @@ def choose(tier, totals, avoid):
         seen = {}
         for cli, model in row:
             seen[cli] = 0 if EXHAUSTED.get(cli, 0) > time.time() else quota(cli)
-            if seen[cli] is not None and seen[cli] > RESERVES[cli]:
+            if seen[cli] is not None and seen[cli] > RESERVES[cli] + SESSION_QUOTA.get(tier, 0):
                 return cli, model, seen[cli]
         if all(left is None for left in seen.values()):
             raise Stop(f"quota unreadable: {', '.join(seen)}")
-        log(f"  no quota above the reserve {seen}; checking again in 10 minutes")
+        log(f"  no quota above reserve + {SESSION_QUOTA.get(tier, 0)}% {seen}; checking again in 10 minutes")
         time.sleep(600)
         totals["start"] += 600
 

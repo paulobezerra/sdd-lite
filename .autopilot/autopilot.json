@@ -7,5 +7,6 @@
     "medium": [["codex", "gpt-6.1-terra"], ["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"]],
     "cheap": [["codex", "gpt-6-luna"], ["claude", "haiku"], ["agy", "gemini-4-hydrogen-low"]]
   },
-  "reserves": {"codex": 10, "agy": 15, "claude": 35}
+  "reserves": {"codex": 10, "agy": 15, "claude": 35},
+  "session_quota": {"top": 5, "strong": 20, "medium": 15, "cheap": 5}
 }
