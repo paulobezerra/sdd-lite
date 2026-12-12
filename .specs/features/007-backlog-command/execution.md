@@ -1,0 +1,16 @@
+# Code execution record — 007-backlog-command
+
+## T007-01 — Add the `backlog` command (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S007-01 through S007-05; T007-01
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** eac2cb6; follow-up 841965b
+- **Changed paths:** `skills/sdd-lite/commands/backlog.md`, `skills/sdd-lite/templates/backlog.md`, `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`, `README.md`, `docs/index.html`
+- **Checks and results:** `python3 .autopilot/check.py` — passed after the heading-example correction (`OK: 15 files, 8 commands`). `git diff --check origin/main...HEAD` — passed. Manual procedure review — covered prompt, short intention, Markdown path, missing/unreadable input, source matching target, missing and custom backlog paths, ID allocation, insertion and preservation, Feature intake, disabled/unresolved preferences, and backlog/context write failures. No tests added or run.
+- **Decisions:** D-01 — Treat one `.md` path argument as the source file. Basis: S007-01. Reason: distinguishes the requested Markdown input form while leaving the source untouched. Alternatives: none. D-02 — Assign the lowest free three-digit ID using backlog headings and feature folders. Basis: S007-03. Reason: follows the approved ID allocation rule while preventing collisions with existing features. Alternatives: none. D-03 — Save backlog items first, then enable an unresolved preference and record the effective path; if the context write fails, report saved IDs for recovery. Basis: S007-04. Reason: avoids marking an unsuccessful backlog write enabled and gives Init enough information to recover after a partial write. Alternatives: none. D-04 — When project context is absent, create a minimal context after the successful backlog write and use English unless project documents establish another artifact language. Basis: S007-04. Reason: supports preference persistence without inventing the project's language. Alternatives: none.
+- **Task review:** Orchestrator review passed after one correction round to align the template heading with S007-02; reran the Plan gate successfully.
+- **Upstream deficiency:** None
+- **Limits:** Docker, login, and sample-project end-to-end validation is scheduled after items 006–009; this session has no Docker or user. This is a scheduled validation limit, not a blocker or finding.
+- **Remaining work / next step:** None. Docker, login, and sample-project validation is scheduled after items 006–009.
