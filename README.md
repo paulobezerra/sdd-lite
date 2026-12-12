@@ -10,6 +10,19 @@ Lightweight **spec-driven development** as a single, globally installable agent 
 npx skills add paulobezerra/sdd-lite -g
 ```
 
+## Security: what runs on your machine
+
+Security scanners flag this skill because of one optional part, the `autopilot`. Know the risk before you use it.
+
+- **Manual commands** (`init`, `backlog`, `feature`, `spec`, `plan`, `bug`, `code`, `review`) are Markdown instructions. They run no script from this skill, need no Docker, and leave your agent's own permission settings as they are.
+- **`refine` and `autopilot` are opt-in and higher risk.** `refine` builds a Docker container that stays running. Inside it, `autopilot` runs coding agents **with their permission prompts turned off**, plus your project's quality gate command, so that work can continue without you.
+
+What the container setup limits: agents run as a non-root user with no extra privileges and no Docker socket; `.env.local` and Git's hooks and configuration are protected; API keys are removed from agent processes; `origin` points to a private copy, so agents do not push to your remote.
+
+What it does **not** limit: agents can change or delete files in the mounted project folder, use the network, and read the agent logins stored in the container. Delivery steps that you approve in `refine` run on your host, outside the container, with your access.
+
+Use `autopilot` only on projects you trust, with your work committed and pushed. Never run `scripts/deliver.py` outside the container. The code is short and open: [`deliver.py`](skills/sdd-lite/scripts/deliver.py), [`host-deliver.sh`](skills/sdd-lite/scripts/host-deliver.sh). Scan results: [skills.sh](https://skills.sh/paulobezerra/sdd-lite/sdd-lite).
+
 ## Quick start
 
 1. `$sdd-lite init`: creates `.specs/project-context.md` and `.specs/implementation.md`. Interviews you on an empty project; analyzes the code on an existing one. Saves independent choices for a project backlog and feature PR drafts; initializes the backlog when enabled.
