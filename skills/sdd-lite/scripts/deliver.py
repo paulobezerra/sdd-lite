@@ -455,7 +455,7 @@ def plan(item, folder, rules, totals):
         if git("rev-parse", "HEAD") != judged_head or git("branch", "--show-current") != judged_branch:
             raise Stop("approver changed branch or commits")
         reason = " ".join(answer["reason"].split())
-        log(f"  approver: {answer['decision']} ({reason})" if reason else f"  approver: {answer['decision']}")
+        log(f"  approver: {answer['decision']} ({excerpt(reason)})" if reason else f"  approver: {answer['decision']}")
         if answer["decision"] == "approve":
             break
         if answer["decision"] == "block" or attempt == 3:
@@ -724,7 +724,7 @@ def main():
             result = "DELIVERED"
         except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
             blocked.append(item)
-            result = f"BLOCKED: {error}"
+            result = f"BLOCKED: {excerpt(error)}"
             if git("branch", "--show-current").startswith(f"feature/{item[:3]}-"):
                 checkpoint(item)
             elif git("status", "--porcelain"):
@@ -743,5 +743,5 @@ if __name__ == "__main__":
         except BlockingIOError:
             sys.exit("another run is active")
         except Exception as error:  # the logbook must always say how the run ended
-            log(f"FINISHED with an error: {error}")
+            log(f"FINISHED with an error: {excerpt(error)}")
             sys.exit(1)
