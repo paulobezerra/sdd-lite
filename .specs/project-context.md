@@ -34,7 +34,7 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 
 ## Agent model table
 
-Decided by the user on 2026-12-12; $ per million tokens, input/output. The role sets the row and the remaining quota sets the column. `.autopilot/autopilot.json` holds the model IDs, the reserves and the order.
+Decided by the user on 2026-12-12; $ per million tokens, input/output. The role sets the row and the remaining quota sets the column. `.autopilot/autopilot.json` holds the model IDs, the reserves and the order. Codex is out of that file until it passes the `refine` probes in the current container.
 
 | Level | Use for | Codex | Claude Code | Antigravity |
 |---|---|---|---|---|

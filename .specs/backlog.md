@@ -83,13 +83,14 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`. With `pr`, one pull request for the whole run, never one per feature: the user has no time to review and merge twenty.
 - **Open:** None.
 
-### 011-lighter-skill-text · `pending`
+### 011-lighter-skill-text · `ready`
 
 - **Need:** Every session reads the skill again before working. `code.md` and `workflow.md` alone are about 34 KB, so each stage costs time and tokens before it starts, in manual use as well as in `autopilot`.
 - **Intended outcome:** The skill lives up to the Lite in its name: each command loads only the text it needs, and every stage starts faster and spends fewer tokens, with the same behavior.
 - **Decisions:** it is a separate piece of work, done with care, before the link shortener run (decided by the user on 2026-12-12). Start with `code.md` and `workflow.md`. Analyze what can be cut, without a size target; set one only if published studies show that it works. Cut repetition, rare cases, and text that does not change what the agent does. Approvals, stage gates, and protection of user work and credentials stay.
 - **Proof that no needed rule was lost** (decided by the user on 2026-12-12): a model that did not make the cuts reviews the new text against the old one, rule by rule, and corrects what was lost by mistake.
-- **Open:** None. It stays `pending` only until Codex passes the probes in the new container.
+- **CLIs:** Claude Code and Antigravity only. Codex is out of this run by the user's decision on 2026-12-12: it had no quota to pass the probes in the new container.
+- **Open:** None.
 
 ### 010-production-delivery · `pending`
 
