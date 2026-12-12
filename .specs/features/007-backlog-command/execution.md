@@ -29,3 +29,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Live Docker, login, and sample-project validation is scheduled after items 006–009.
 - **Remaining work / next step:** None.
+
+## R-02 — Use saved path and avoid redundant preference writes (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** S007-03, S007-04; T007-01; R-02
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 36f8c1f
+- **Changed paths:** `skills/sdd-lite/commands/backlog.md`, `skills/sdd-lite/guidelines/workflow.md`
+- **Checks and results:** Manual walkthrough found that the prior unresolved branch could bypass a saved missing custom path and always attempted a context write. The revised instructions create a missing custom backlog at its saved path, reject outside or non-file targets before writing, and skip the context write when both values are saved. A failed context write reports the saved path and IDs. `python3 .autopilot/check.py` passed (15 files, 8 commands). `git diff --check` passed.
+- **Decisions:** D-06 — Plan the context write only when a backlog value needs recording. Basis: R-02, S007-03 and S007-04. Reason: preserves the saved target and keeps an already configured backlog write independent of context write access. Alternatives: rewrite both values after every backlog write.
+- **Task review:** Orchestrator verified the correction and reran the gate (15 files, 8 commands). The custom, invalid, and already-configured path cases match the finding criteria.
+- **Upstream deficiency:** None
+- **Limits:** Live Docker, login, and sample-project validation is scheduled after items 006–009.
+- **Remaining work / next step:** None.
