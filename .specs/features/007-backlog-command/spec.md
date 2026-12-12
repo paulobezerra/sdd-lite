@@ -1,6 +1,6 @@
 # SPEC — Turn an intention into a feature backlog
 
-**ID:** 007-backlog-command · **Status:** proposed · **Date:** 2026-12-12
+**ID:** 007-backlog-command · **Status:** approved · **Date:** 2026-12-12
 
 ## Problem, baseline, and goal
 

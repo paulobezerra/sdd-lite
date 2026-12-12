@@ -1,6 +1,6 @@
 # PLAN — Turn an intention into a feature backlog
 
-**Feature:** [feature.md](feature.md) · **Spec:** [spec.md](spec.md) · **Date:** 2026-12-12 · **Status:** proposed
+**Feature:** [feature.md](feature.md) · **Spec:** [spec.md](spec.md) · **Date:** 2026-12-12 · **Status:** approved
 
 ## Delivery strategy
 
