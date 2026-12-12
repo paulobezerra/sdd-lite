@@ -1,30 +1,23 @@
 # SDD Lite · Backlog
 
-Turn a product intention into ordered feature entries. Read `.specs/project-context.md` when available. This command adds backlog items; it does not approve them or start Feature.
+Turn a product intention into ordered backlog entries. Read `.specs/project-context.md` when available. This command only adds items; it does not approve them or start Feature.
 
-## 1. Read and validate the source
+## 1. Read and validate source
 
-Accept `$sdd-lite backlog <prompt or intention>` or `$sdd-lite backlog <path.md>`. A single argument ending in `.md` is a source file; read it without changing it. Report an empty or unreadable file, an unreadable input, or an intention with no identifiable product need before writing anything.
+Accept `$sdd-lite backlog <prompt or intention>` or `$sdd-lite backlog <path.md>` (single `.md` argument: read without modifying). Stop before writing if the file/input is empty or unreadable, or lacks an identifiable product need. Draft small feature items in delivery order, each with a user need and observable outcome (no invented needs). Put user-made choices in `Decisions`, unconfirmed suggestions in `Proposals`, and unresolved product/technical questions in `Open` (technical questions stay for `$sdd-lite refine`).
 
-From the input, draft one or more small feature items in delivery order. Each must state a user need and an observable outcome. Do not invent project needs. Separate choices the user made (`Decisions`) from suggestions (`Proposals`); keep unconfirmed choices in proposals, never decisions. Record unresolved product and technical questions in `Open`. Leave the technical questions for `$sdd-lite refine`. If the input does not identify a need, report what is missing and stop.
+## 2. Resolve preference and paths
 
-## 2. Resolve backlog preference and path
+Read the backlog preference and path from `.specs/project-context.md` (including localized labels; stop if context exists but is unreadable):
+- `disabled` stops before any write (direct user to Init).
+- Use the saved project-relative path even if absent (default `.specs/backlog.md` only if unrecorded).
+- Plan a context write only if the preference is missing/`unresolved` or the path is missing (if context is missing, create a minimal one in the project's document language, or English).
+- Resolve backlog, context, and any `.md` source through symlinks before writing: reject any target that is invalid, unreadable, outside the project, an existing non-file, or collides (backlog = context, or source = planned write target).
+- If the backlog file is absent, initialize from [the backlog template](../templates/backlog.md) in the artifact language, removing its example item; otherwise preserve all existing content, IDs, statuses, and order.
 
-Read the saved backlog preference and path from `.specs/project-context.md`, including equivalent labels in the project's artifact language. If the context exists but cannot be read, report it and stop.
+## 3. Assign IDs and append items
 
-- A saved `disabled` preference stops this command before any write. Tell the user to enable the backlog through Init.
-- Use the saved project-relative backlog path even if its file is missing. Use `.specs/backlog.md` only when no path is recorded.
-- Plan a context write only when the preference is unresolved or missing, or when the path is missing. If context is missing, use a minimal context in the language established by existing project documents, or English by default.
-
-Before writing, resolve the backlog, project context, and any Markdown source through symlinks. Report and reject any planned write target that is invalid, unreadable, outside the project, or an existing non-file. Also stop if the backlog identifies project context or the source identifies a planned write target, including names for the same existing file.
-
-For a missing backlog, start from the distributed backlog template in the project's artifact language. Remove its example item before adding the real entries. Preserve every existing file and manual entry.
-
-## 3. Assign IDs and add items
-
-Collect IDs from existing backlog item headings and `.specs/features/NNN-name` folders. Assign each new item the lowest unused three-digit number from `001` to `999`, then add a short unique slug. Do not renumber existing items. If there are not enough IDs, report this before writing.
-
-Use these fields, one section per item:
+Collect existing IDs from backlog item headings and `.specs/features/NNN-name` folders. Assign each new item the lowest unused `001`–`999` ID + unique slug without renumbering existing items (stop before writing if IDs are exhausted). Format each item:
 
 ```markdown
 ### NNN-slug · `pending`
@@ -36,8 +29,8 @@ Use these fields, one section per item:
 - **Open:** …
 ```
 
-On an existing backlog, keep all existing text, IDs, statuses, and order. Insert new entries after the current item sections and before the next non-item section; add an `## Items` section if none exists. Put entries in delivery order. Check that the resulting IDs are unique and that `$sdd-lite feature <ID>` can read each item's need and outcome.
+Append new entries in delivery order after existing item sections and before the next non-item section (add `## Items` if missing). Verify unique IDs and that `$sdd-lite feature <ID>` can read each need and outcome.
 
-## 4. Save preference and report
+## 4. Save and report
 
-Write the backlog first. Report a failed backlog write and stop. After success, if a context write is needed, record `enabled` and the effective project-relative path, preserving the PR draft preference and all other content. If the context write fails, report the saved backlog path and item IDs so Init can reuse them. Summarize the new IDs, their order, and any proposals or open points.
+Write the backlog first (stop on failure). Then, if a context write is needed, save `enabled` and the project-relative path while preserving the PR draft preference and all other content (if context write fails, report the saved backlog path and IDs for Init). Summarize new IDs, order, proposals, and open points.
