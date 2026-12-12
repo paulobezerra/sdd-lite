@@ -21,7 +21,8 @@ Run ready backlog items in order inside the isolated project environment. Each f
 ## Success signals
 
 - Ready items proceed without prompts. A blocked item stops its dependents while independent items continue.
-- The maintainer can see what passed, what stopped, and where to resume. Delivered items meet acceptance and pass the project quality gate.
+- A blocked item can resume after an independent item advances integration. It keeps its work and evidence, and the combined result meets acceptance and passes the project quality gate before delivery.
+- The maintainer can see what passed, what stopped, and where to resume. Slow or quiet work can finish, and a dropped connection can resume the same agent session where the CLI supports it.
 - A simple feature takes less than 30 minutes of active work. The run protects the maintainer's subscription reserves and leaves publication under host control.
 
 ## Product questions
