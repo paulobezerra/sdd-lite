@@ -35,3 +35,23 @@
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T010-02 — Implement POSIX `sh` host delivery runner `host-deliver.sh` (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S010-03, T010-02
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** b41c07d
+- **Changed paths:** `skills/sdd-lite/scripts/host-deliver.sh`
+- **Checks and results:**
+  - Pre-edit baseline: `test ! -e skills/sdd-lite/scripts/host-deliver.sh` -> `HOST_DELIVER_ABSENT_OK`.
+  - `chmod +x` + `test -x skills/sdd-lite/scripts/host-deliver.sh` -> exit `0`.
+  - `sh -n skills/sdd-lite/scripts/host-deliver.sh` -> exit `0`.
+  - Smoke tests (`SDD_HOST_RUN` isolated, `SDD_DELIVER_CMD=true`): verified missing `delivery.sh` exit non-zero, invalid `DELIVERY_PACE` exit non-zero, and valid `--check` returning `0` with `HOST_CHECK OK` and clean `lock.d` cleanup -> `ALL_T010_02_SMOKE_TESTS_PASSED`.
+  - `python3 .autopilot/check.py` -> `OK: 17 files, 10 commands`.
+- **Decisions:** D-02 — Used `eval "$DELIVER_CMD \"\$@\""` inside `run_deliver()` with immediate `verify_delivery_hash()` exit-on-mismatch. Basis: T010-02 / S010-03. Reason: Preserves exact argument boundaries for `SDD_DELIVER_CMD` in POSIX `sh` while capturing `rc` under `set -e` so tamper detection always runs regardless of container exit code. Alternatives: unquoted `$DELIVER_CMD "$@"` (breaks if `SDD_DELIVER_CMD` contains quoted args).
+- **Task review:** orchestrator (self-review with `agent=none`), passed; commit `b41c07d` touches only `skills/sdd-lite/scripts/host-deliver.sh`, `sh -n`, `test -x`, smoke tests, and `check.py` re-verified.
+- **Upstream deficiency:** None
+- **Limits:** Docker Compose `:ro` mount check is verified statically in `host-deliver.sh` because Docker is not installed inside the autopilot container; full end-to-end simulation of `end-of-run` and `per-feature` flows runs in `T010-06`.
+- **Remaining work / next step:** None
