@@ -8,7 +8,7 @@ Feature intake for SDD Lite. Start a feature with `$sdd-lite feature <ID>`; the 
 
 ## Items
 
-### NNN-short-name · `pending`
+### NNN-slug · `pending`
 
 - **Need:** <who needs what and why>
 - **Intended outcome:** <observable result>
