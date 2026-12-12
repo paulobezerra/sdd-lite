@@ -1,0 +1,394 @@
+"""Dual-project delivery simulation and security verification suite for SDD Lite."""
+import functools
+import http.server
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+HOST_DELIVER = ROOT / "skills" / "sdd-lite" / "scripts" / "host-deliver.sh"
+DELIVER_PY = ROOT / "skills" / "sdd-lite" / "scripts" / "deliver.py"
+
+
+FAKE_CLAUDE_SCRIPT = r"""#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+args = sys.argv[1:]
+if "-p" in args and args[args.index("-p") + 1] == "/usage":
+    print("Current session: 5% used")
+    print("Current week (all models): 5% used")
+    sys.exit(0)
+
+prompt = args[args.index("-p") + 1] if "-p" in args else ""
+has_schema = "--json-schema" in args
+
+env_dump = os.environ.get("FAKE_ENV_DUMP")
+if env_dump:
+    pathlib.Path(env_dump).write_text(json.dumps(dict(os.environ)))
+
+if os.environ.get("FAKE_TAMPER_DELIVERY") == "1":
+    target = pathlib.Path(".autopilot/delivery.sh")
+    target.write_text(target.read_text() + "\n# tampered\n")
+    if os.environ.get("FAKE_TAMPER_EXIT", "0") != "0":
+        print(json.dumps({"result": "tamper-fail", "is_error": True}))
+        sys.exit(int(os.environ["FAKE_TAMPER_EXIT"]))
+
+if has_schema:
+    print(json.dumps({"structured_output": {"decision": "approve", "reason": "ok", "mechanical": True}}))
+    sys.exit(0)
+
+def git(*gargs):
+    return subprocess.run(["git", *gargs], check=True, capture_output=True, text=True).stdout.strip()
+
+m_num = re.search(r"\b(\d{3})\b", prompt)
+num = m_num.group(1) if m_num else "001"
+branch = git("branch", "--show-current")
+item = branch.removeprefix("feature/") if branch.startswith("feature/") else f"{num}-item"
+folder = pathlib.Path(".specs/features") / item
+folder.mkdir(parents=True, exist_ok=True)
+
+if os.environ.get("FAKE_BLOCK_ITEM") == item:
+    print(json.dumps({"result": "blocked", "is_error": True}))
+    sys.exit(1)
+
+if "feature" in prompt and "spec" in prompt and "plan" in prompt:
+    (folder / "feature.md").write_text(f"# FEATURE — {item}\n\n**Status:** proposed\n")
+    (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
+    (folder / "plan.md").write_text(
+        f"# PLAN — {item}\n\n**Status:** proposed\n\n- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n"
+    )
+elif "code all" in prompt:
+    app_dir = pathlib.Path("app")
+    app_dir.mkdir(exist_ok=True)
+    # Verify prior delivered item is visible in workspace when present
+    prior = sorted(p.name for p in app_dir.glob("*.txt"))
+    (app_dir / f"{item}.txt").write_text(f"item={item}\nprior={','.join(prior)}\n")
+    git("add", f"app/{item}.txt")
+    git("commit", "-m", f"feat(T{num}-01): implement {item}")
+    sha = git("rev-parse", "HEAD")
+    (folder / "execution.md").write_text(
+        f"# Code execution record — {item}\n\n"
+        f"## T{num}-01 — Deliver {item} (attempt 1)\n\n"
+        f"- **Status:** SUCCESS\n"
+        f"- **Commit:** {sha}\n"
+    )
+    git("add", str(folder / "execution.md"))
+    git("commit", "-m", f"docs(T{num}-01): record execution")
+elif "review" in prompt:
+    head = git("rev-parse", "HEAD")
+    (folder / "review.md").write_text(f"# REVIEW — {item}\n\n**Status:** complete\n\nAudited `{head}`.\n")
+
+print(json.dumps({"result": "ok"}))
+"""
+
+
+CONTAINER_WRAPPER_SCRIPT = r"""#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+
+env = dict(os.environ)
+env.pop("PROD_DEPLOY_SECRET", None)
+env["PATH"] = f"{env['FAKE_BIN']}:{env['PATH']}"
+env["GIT_CONFIG_COUNT"] = "4"
+env["GIT_CONFIG_KEY_0"] = "user.name"
+env["GIT_CONFIG_VALUE_0"] = "SDD Lite"
+env["GIT_CONFIG_KEY_1"] = "user.email"
+env["GIT_CONFIG_VALUE_1"] = "sdd-lite@example.invalid"
+env["GIT_CONFIG_KEY_2"] = "branch.autoSetupMerge"
+env["GIT_CONFIG_VALUE_2"] = "false"
+env["GIT_CONFIG_KEY_3"] = f"url.{env['FAKE_PRIVATE_GIT']}.insteadOf"
+env["GIT_CONFIG_VALUE_3"] = env["FAKE_ORIGIN_URL"]
+
+res = subprocess.run(["python3", env["DELIVER_PY"], *sys.argv[1:]], env=env)
+sys.exit(res.returncode)
+"""
+
+
+def setup_project(tmp: pathlib.Path, delivery_sh: str, extra_env=None):
+    origin = tmp / "origin.git"
+    repo = tmp / "repo"
+    run = tmp / "run"
+    host_run = tmp / "host_run"
+    fake_bin = tmp / "fake_bin"
+    wrapper = tmp / "container_deliver.py"
+
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "owner@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Owner"], cwd=repo, check=True)
+
+    (repo / ".autopilot").mkdir()
+    (repo / ".autopilot" / "autopilot.json").write_text(json.dumps({
+        "integration_branch": "main",
+        "gate": "true",
+        "models": {
+            "top": [["claude", "claude-top"]],
+            "strong": [["claude", "claude-strong"]],
+            "medium": [["claude", "claude-medium"]],
+            "cheap": [["claude", "claude-cheap"]],
+        },
+        "reserves": {"claude": 10},
+    }))
+    (repo / ".autopilot" / "delivery.sh").write_text(delivery_sh)
+    (repo / "README.md").write_text("project\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "push", "-q", "-u", "origin", "main"], cwd=repo, check=True, capture_output=True)
+
+    fake_bin.mkdir()
+    fake_claude = fake_bin / "claude"
+    fake_claude.write_text(FAKE_CLAUDE_SCRIPT)
+    fake_claude.chmod(0o755)
+
+    wrapper.write_text(CONTAINER_WRAPPER_SCRIPT)
+    wrapper.chmod(0o755)
+
+    env = {
+        **os.environ,
+        "SDD_RUN": str(run),
+        "SDD_HOST_RUN": str(host_run),
+        "SDD_DELIVER_CMD": f"python3 {wrapper}",
+        "FAKE_BIN": str(fake_bin),
+        "FAKE_PRIVATE_GIT": str(run / "private.git"),
+        "FAKE_ORIGIN_URL": str(origin),
+        "DELIVER_PY": str(DELIVER_PY),
+    }
+    if extra_env:
+        env.update(extra_env)
+    return origin, repo, run, host_run, env
+
+
+class DeliverySimulationTests(unittest.TestCase):
+    def test_per_feature_non_hosted(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            prod = tmp / "prod"
+            order_log = tmp / "order.log"
+            delivery_sh = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  item="$1"; branch="$2"; head="$3"
+  git checkout -q main
+  git merge -q --no-ff "$branch" -m "merge $item"
+  git push -q origin main
+  sha=$(git rev-parse HEAD)
+  mkdir -p "{prod}/releases/$sha"
+  cp -r app "{prod}/releases/$sha/app"
+  ln -sfn "{prod}/releases/$sha" "{prod}/current"
+  printf 'deliver:%s\\n' "$item" >> "{order_log}"
+}}
+verify_item() {{
+  item="$1"
+  test -f "{prod}/current/app/$item.txt"
+  printf 'verify:%s\\n' "$item" >> "{order_log}"
+}}
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery_sh)
+            res = subprocess.run(
+                ["sh", str(HOST_DELIVER), "001-alpha", "002-beta:001-alpha"],
+                cwd=repo, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(
+                order_log.read_text().splitlines(),
+                ["deliver:001-alpha", "verify:001-alpha", "deliver:002-beta", "verify:002-beta"],
+            )
+            beta_text = (prod / "current" / "app" / "002-beta.txt").read_text()
+            self.assertIn("prior=001-alpha.txt", beta_text)
+            self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout.strip(), "")
+
+    def test_failure_rollback_and_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            prod = tmp / "prod"
+            events_log = tmp / "events.log"
+            delivery_sh = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  item="$1"; branch="$2"
+  if [ -L "{prod}/current" ]; then
+    readlink "{prod}/current" > "{tmp}/prev_release"
+  fi
+  git checkout -q main
+  git merge -q --no-ff "$branch" -m "merge $item"
+  git push -q origin main
+  sha=$(git rev-parse HEAD)
+  mkdir -p "{prod}/releases/$sha"
+  cp -r app "{prod}/releases/$sha/app"
+  ln -sfn "{prod}/releases/$sha" "{prod}/current"
+  printf 'deliver:%s\\n' "$item" >> "{events_log}"
+}}
+verify_item() {{
+  item="$1"
+  printf 'verify:%s\\n' "$item" >> "{events_log}"
+  if [ "$item" = "003-broken" ]; then
+    return 1
+  fi
+}}
+on_failure() {{
+  item="$1"; stage="$3"
+  printf 'rollback:%s:%s\\n' "$item" "$stage" >> "{events_log}"
+  if [ -f "{tmp}/prev_release" ]; then
+    ln -sfn "$(cat "{tmp}/prev_release")" "{prod}/current"
+  fi
+}}
+"""
+            _, repo, run, _, env = setup_project(tmp, delivery_sh)
+            res = subprocess.run(
+                ["sh", str(HOST_DELIVER), "002-beta", "003-broken", "004-after"],
+                cwd=repo, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertEqual(
+                events_log.read_text().splitlines(),
+                ["deliver:002-beta", "verify:002-beta", "deliver:003-broken", "verify:003-broken", "rollback:003-broken:verify"],
+            )
+            self.assertTrue((prod / "current" / "app" / "002-beta.txt").exists())
+            self.assertFalse((prod / "current" / "app" / "003-broken.txt").exists())
+            self.assertFalse((run / "003.delivered").exists())
+            self.assertFalse((run / "004.delivered").exists())
+
+    def test_per_feature_http_squash(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            serve_dir = tmp / "www"
+            serve_dir.mkdir()
+            (serve_dir / "status.txt").write_text("boot")
+
+            handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(serve_dir))
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                delivery_sh = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  item="$1"; branch="$2"
+  git checkout -q main
+  git merge -q --squash "$branch"
+  git commit -qm "squash: $item"
+  git push -q origin main
+  cp -r app/* "{serve_dir}/"
+}}
+verify_item() {{
+  item="$1"
+  python3 -c "import urllib.request; data = urllib.request.urlopen('http://127.0.0.1:{port}/$item.txt').read().decode(); assert 'item=$item' in data"
+}}
+"""
+                _, repo, _, _, env = setup_project(tmp, delivery_sh)
+                res = subprocess.run(
+                    ["sh", str(HOST_DELIVER), "001-web", "002-web:001-web"],
+                    cwd=repo, env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                body = urllib.request.urlopen(f"http://127.0.0.1:{port}/002-web.txt").read().decode()
+                self.assertIn("prior=001-web.txt", body)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_end_of_run_batch(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            batch_log = tmp / "batch.log"
+            delivery_sh = f"""
+DELIVERY_PACE=end-of-run
+INTEGRATION_BRANCH=main
+deliver_run() {{
+  printf '%s|%s\\n' "$1" "$2" >> "{batch_log}"
+}}
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery_sh, {"FAKE_BLOCK_ITEM": "001-first"})
+            # Run 1: 001-first is blocked, 002-second succeeds -> partial batch still calls deliver_run, exits non-zero
+            r1 = subprocess.run(
+                ["sh", str(HOST_DELIVER), "001-first", "002-second"],
+                cwd=repo, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(r1.returncode, 0)
+            self.assertEqual(batch_log.read_text().splitlines(), ["002-second|feature/002-second"])
+
+            # Run 2: unblock 001-first; it resumes on top of 002-second, so --delivered-list puts 001-first last
+            env2 = {k: v for k, v in env.items() if k != "FAKE_BLOCK_ITEM"}
+            r2 = subprocess.run(
+                ["sh", str(HOST_DELIVER), "001-first", "002-second"],
+                cwd=repo, env=env2, capture_output=True, text=True,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertEqual(
+                batch_log.read_text().splitlines(),
+                ["002-second|feature/002-second", "002-second 001-first|feature/001-first"],
+            )
+
+    def test_credential_isolation(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            env_dump = tmp / "agent_env.json"
+            host_seen = tmp / "host_secret.txt"
+            delivery_sh = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  printf 'deliver=%s\\n' "${{PROD_DEPLOY_SECRET:-}}" >> "{host_seen}"
+}}
+verify_item() {{
+  printf 'verify=%s\\n' "${{PROD_DEPLOY_SECRET:-}}" >> "{host_seen}"
+}}
+"""
+            _, repo, _, _, env = setup_project(
+                tmp, delivery_sh,
+                {"PROD_DEPLOY_SECRET": "super-secret-prod-token", "FAKE_ENV_DUMP": str(env_dump)},
+            )
+            res = subprocess.run(
+                ["sh", str(HOST_DELIVER), "001-sec"],
+                cwd=repo, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(host_seen.read_text().splitlines(), ["deliver=super-secret-prod-token", "verify=super-secret-prod-token"])
+            agent_env = json.loads(env_dump.read_text())
+            self.assertNotIn("PROD_DEPLOY_SECRET", agent_env)
+
+    def test_delivery_script_tamper_detection(self):
+        for tamper_exit in ("0", "1"):
+            with self.subTest(tamper_exit=tamper_exit), tempfile.TemporaryDirectory() as td:
+                tmp = pathlib.Path(td)
+                hook_called = tmp / "hook_called"
+                delivery_sh = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  touch "{hook_called}"
+}}
+verify_item() {{
+  touch "{hook_called}"
+}}
+"""
+                _, repo, _, _, env = setup_project(
+                    tmp, delivery_sh,
+                    {"FAKE_TAMPER_DELIVERY": "1", "FAKE_TAMPER_EXIT": tamper_exit},
+                )
+                res = subprocess.run(
+                    ["sh", str(HOST_DELIVER), "001-tamper"],
+                    cwd=repo, env=env, capture_output=True, text=True,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertFalse(hook_called.exists())
+                self.assertIn("changed during container execution", res.stdout + res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

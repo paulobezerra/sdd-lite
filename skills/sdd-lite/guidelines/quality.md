@@ -1,33 +1,25 @@
 # Validation and quality gates
 
-Validation checks the implemented scope and the risks at its boundaries. Consult the commands and limits in `.specs/project-context.md` and the testing and contract conventions in `.specs/implementation.md` before running checks; do not assume that required services or tools are available. The Plan defines acceptance, focused tests, and applicable gates for each task. Code proves that task; the first Review validates the feature as a whole.
+Consult `.specs/project-context.md` (commands, limits) and `.specs/implementation.md` (conventions) before running checks; never assume tools/services exist. Plan defines task acceptance, focused tests, and gates.
 
-In the [Code](workflow.md) step, record a red and green test for new or corrected behavior. Before refactoring, use characterization tests to capture the existing contract that must remain. Code records each attempt, changed paths, checks, results, limits, and handoff in the feature or bug folder's `execution.md`; its latest status must match the user-facing delivery.
+## Tests and implementation checks
 
-Keep tests that fail when the behavior they protect changes and continue to pass through behavior-preserving refactoring. Prefer unit tests for business rules. Use end-to-end tests for main client paths; cover other cases at the lowest test level that proves the behavior. Check affected client flows and relevant errors with the application active. Before completing a feature task, remove passing implementation-only tests added by that feature, as shown by its diff; preserve failing and pre-existing tests, and record deletions in `execution.md`.
+- **TDD & characterization:** Write a failing test first for new/corrected behavior; characterize existing behavior before refactoring; refactor with tests green. Keep behavioral tests that fail when protected behavior changes and pass through behavior-preserving refactoring (prefer unit tests for business rules, E2E for main client paths, lowest proving level otherwise). Before completing a feature task, delete passing implementation-only tests added by that feature (per diff), keep failing/pre-existing tests, and log deletions in `execution.md`.
+- **Scope & boundaries:** Run focused tests for changed behavior and directly test affected boundaries (domain invariants, persistence/transactions, API/auth, client flows with app active, deployment). Review diffs after writing formatters and keep broad formatting separate from functional changes. Check schema changes against existing data and deployment paths.
 
-## During implementation
+## Stage gates and evidence
 
-- Run focused tests for changed behavior and its boundary: domain invariants, persistence transactions/concurrency, API contracts/authorization, and client flows when affected. Coverage alone does not prove critical scenarios passed.
-- Run the checks relevant to changed files and contracts, including formatting, static checks, API contract checks, integration tests, or browser checks where applicable. Review the diff after any writing formatter. Keep broad formatting separate from functional changes. Check schema changes against existing data and affected deployment paths.
-- Test affected boundaries directly: an isolated unit test does not establish that an API, browser flow, database migration, or deployment path works.
-
-## Stage gates
-
-- **Code:** run the Plan's task checks and further checks justified by impact and risk. The complete suite or aggregate quality gate is optional unless the task's explicit gate or a concrete risk requires it. A relevant failure blocks completion; a check reserved for Review is not reported as passed by Code. The **task review** (orchestrator or reviewer subagent) re-runs the task's gate before `SUCCESS`; it is lighter than Review and does not replace it. An implementation blocker (failing tooling, unexpected structure, a failed check) is resolved by an alternative that satisfies the approved contract and is recorded as a decision, never by weakening, skipping, or excluding tests or gates; a blocker that needs a business or technology decision or an unapproved credential is an upstream deficiency and leaves the task `PENDING`.
-- **First Review:** run the complete suite and applicable aggregate quality gates after checking the task evidence and affected boundaries. Record failures and environment limits as findings or pending evidence; do not call an unrun gate passed.
-- **Later Reviews:** verify corrections and regressions with checks proportional to their impact. Repeat the complete suite or an aggregate gate when a correction can affect broad behavior, invalidates earlier evidence, or a concrete doubt warrants it. Preserve valid evidence from the first audit and identify it as earlier evidence, not a new run.
-
-An aggregate gate verifies the feature across tasks; it does not replace focused checks. If it includes the complete suite, one run satisfies both requirements. Do not add artificial exclusions, suppressions, or tests that only mirror implementation to make a gate pass. Keep checks that write files separate from verification gates. A gate explicitly required by an existing validated Plan still applies to that task; change its scope through the normal artifact decision process, not by silently omitting it.
+- **Code:** Run the task's Plan checks and risk-justified checks (complete suite/aggregate gate optional unless required by the task or concrete risk; never report a Review-reserved check as passed). The **task review** re-runs the task's gate before `SUCCESS`. Resolve implementation blockers via a contract-compliant `D-NN` alternative—never weaken, skip, or exclude tests/gates; route missing business/tech decisions or unapproved credentials as an **Upstream deficiency** (`PENDING`).
+- **First Review:** Run the complete suite and applicable aggregate quality gates after checking task evidence and boundaries; record failures/limits rather than calling unrun gates passed.
+- **Later Reviews:** Verify corrections and regressions proportionally; repeat the complete suite/aggregate gate when impact invalidates earlier evidence or creates concrete doubt. Preserve valid first-audit evidence and label it as earlier evidence.
+- **Gate rules:** Aggregate gates do not replace focused checks (if an aggregate gate includes the full suite, one run satisfies both). Never add artificial exclusions, suppressions, or implementation-mirroring tests; keep file-writing checks separate from verification gates; never silently omit a validated Plan gate.
 
 | Change | Additional expected evidence |
 |---|---|
-| HTTP/Auth contract | Relevant positive and negative payload, authentication, authorization, CSRF, rate limit, and session cases; API documentation kept in sync. |
-| Persistence/migration | Integration test with existing data and failure/concurrency when integrity is affected; migration status without database reset. |
-| Client application | Check affected flows and relevant errors with the application active. Use end-to-end checks for main paths and the lowest test level that proves other behavior. |
-| Deployment/configuration | Configuration validation and representative isolated smoke test, such as TLS behind a proxy when the `Secure` cookie depends on it. |
-| Documentation/guidelines only | Check links, examples, consistency with current commands, and diff; run any explicitly applicable gates and record limits. |
+| HTTP/Auth contract | Positive/negative payloads, auth, authorization, CSRF, rate limit, session; API docs in sync. |
+| Persistence/migration | Integration test with existing data and failure/concurrency; migration status without DB reset. |
+| Client application | Active-app flow and error checks (E2E for main paths; lowest proving level elsewhere). |
+| Deployment/configuration | Config validation and representative isolated smoke test (e.g., TLS behind proxy for `Secure` cookies). |
+| Documentation/guidelines only | Links, examples, command consistency, diff, applicable gates, and recorded limits. |
 
-Record checks **actually run**, results, relevant environment, and limits. Distinguish product failures from environment blocks and follow the repository's execution instructions for retries. A failing applicable gate prevents marking the task complete or Review accepted. An unrun test is not a pass; explain residual risk and whether it blocks acceptance. Do not repeat a passed gate without a change or concrete doubt.
-
-For Code, begin each execution entry as `PENDING` (the orchestrator pre-creates it) and mark it `SUCCESS` only after all acceptance criteria, applicable gates, and the task review pass. If work remains, record the blocker, remaining work, and next step; continue recoverable work that stays within scope. Keep prior attempts intact. Resume an interrupted or implementation-pending ID before beginning a later one; an ID pending for an upstream deficiency does not block unrelated tasks (see [workflow](workflow.md)). Review verifies recorded claims against the approved task, changed files, diff, and applicable checks.
+Record checks **actually run**, results, environment, and limits; distinguish product failures from environment blocks and follow repo retry rules. A failing gate blocks completion/acceptance; an unrun test is not a pass (state residual risk and whether it blocks). Do not repeat passed gates without a change or concrete doubt. Code pre-creates each `execution.md` entry as `PENDING`, keeps prior attempts intact, resumes interrupted/implementation-pending IDs first (upstream-deficiency `PENDING` blocks only dependents; see [workflow](workflow.md)), and sets `SUCCESS` only after all criteria, gates, and task review pass.
