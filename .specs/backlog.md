@@ -44,7 +44,11 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   - `refine` creates the environment with the project's own runtime and tools, then runs the project's quality gate inside it. A project without a useful gate gets one before any item is ready.
   - Every configured agent CLI is proved by use, in this order: runs, reaches its service, is logged in, answers, edits and commits alone, still works after the container is recreated. Do all logins before recreating the container, because recreation closes them.
   - Logins use the user's subscription, not an API key, and live in a volume that holds the agent's whole home directory. They never enter Git or the image.
-- **Definition of Ready:** no open question; environment and quality gate running; CLIs proved.
+- **Decisions about models:**
+  - `refine` proposes the model table used by `autopilot`: one row per role and one column per configured CLI, with models in the same row equivalent in cost and ability. It looks up current published prices and benchmarks online, cites them, and presents the table; the user decides.
+  - Never compare models with local test runs, which waste quota. The only local check is the one above: each CLI logs in and works in the container.
+  - The decided table is saved with the project's general decisions, stays editable, and is asked again only when the user wants to change it or a CLI is added. The table in item 009 is this repository's and serves as the example.
+- **Definition of Ready:** no open question; environment and quality gate running; CLIs proved; model table decided by the user.
 - **Open:** None.
 
 ### 009-autopilot-command · `ready`
@@ -61,8 +65,18 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Decisions about agents:**
   - The agent and model of each role are configurable and may be an external CLI, for example Claude Code calling Antigravity for `code`.
   - Before each session, the script reads the remaining quota and picks the cheapest model that can do the work, to deliver the most within each quota window. Strong models write specs and decide; cheap ones do repetitive work; a model that fails twice gives way to a stronger one; an exhausted quota moves the work to an equivalent model. Change agents only between sessions.
-  - Start from an editable table by role and correct it with the logbook. Measured on this repository: `gpt-6.2-sol` writes Feature, Spec, and Plan and does Review with its corrections; `gpt-6.3-astra` approves, in one short call; `gpt-6-luna` does Code from an approved plan and never writes or approves specs. The approver is never the model that wrote the artifact. Gemini, Sonnet, and Opus are reserves for when the Codex quota ends. Keep part of the quota for the user.
+  - Use the table the user decided in `refine`; the one below is this repository's. Models in the same row are equivalent: the role sets the row, and the remaining quota sets the column. Codex comes first; a CLI at its reserve gives way to the next one in the row, and with no quota left the run waits for a reset. Claude Code has the largest reserve because the user works with it. The logbook records the quota before and after each session, to correct the table.
+  - The approver is never the model that wrote the artifact, and says whether the plan still leaves design decisions: if so, Code uses the medium row instead of the cheap one. Do not use Claude models through Antigravity; they drain a small separate quota.
   - API key variables are removed from agent processes; project credentials go only to the application.
+- **Model table** (decided by the user on 2026-12-12; $ per million tokens, input/output):
+
+  | Level | Use for | Codex | Claude Code | Antigravity |
+  |---|---|---|---|---|
+  | Top | approve in one call; last attempt | GPT-6.3 Astra ($8/$40) | Opus 5.5 ($4/$20) | Gemini 4 Carbon ($4/$20) |
+  | Strong | Feature, Spec, and Plan; Review with corrections | GPT-6.2 Sol ($2/$10) | Sonnet 5.5 ($2/$10) | Gemini 4 Neon ($3/$15) |
+  | Medium | Code of a hard task | GPT-6.1 Terra ($1/$5) | Sonnet 5.5, low effort | Gemini 4 Hydrogen ($1.50/$7.50) |
+  | Cheap | Code from an approved plan | GPT-6 Luna ($0.10/$0.50) | Haiku 5.5 ($0.10/$0.50) | Hydrogen, low effort |
+
 - **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`.
 - **Open:** None.
 
@@ -75,7 +89,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 
 ## What was already tried (2026-12-12)
 
-The working files are in `.autopilot/`: the container (`Dockerfile`, `compose.yml`), this repository's quality gate (`check.py`), and the scripts of the experiments (`prototype/`), written for a disposable sample project. They are references for 008 and 009, not product code.
+The working files are in `.autopilot/`: the container (`Dockerfile`, `compose.yml`), this repository's quality gate (`check.py`), and the scripts of the experiments (`prototype/`), written for a disposable sample project. `prototype/deliver.py` is the loop that delivered items 008 and 009 of this repository, with the model table and the choice by remaining quota. They are references for 008 and 009, not product code.
 
 - Claude Code, Codex, and Antigravity run in the container with subscription logins that survive recreation.
 - Three small features in sequence went from need to Review without interaction, two of them depending on the previous one, and passed acceptance tests the agents never saw. Each took 3 to 10 minutes.
