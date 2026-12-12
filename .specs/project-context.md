@@ -1,6 +1,6 @@
 # PROJECT CONTEXT — SDD Lite
 
-**Updated:** 2026-11-08 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
+**Updated:** 2026-12-12 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
 
 ## Purpose
 
@@ -21,14 +21,15 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 ## Commands
 
 - **Consumer installation (documented, unverified):** `npx skills add paulobezerra/sdd-lite -g` on the host (`README.md`).
-- **Repository run/test/focused test/lint/format/static analysis/full gate:** no project command is defined in tracked manifests, scripts, or CI. Documentation changes require a manual consistency, link, and diff review; no automated gate is established.
+- **Full quality gate:** `python3 .autopilot/check.py` (links resolve; every command is documented in `SKILL.md`, `README.md`, and `docs/index.html`). It does not judge content: documentation changes also require a manual consistency and diff review.
+- **Repository run/focused test/lint/format/static analysis:** no project command is defined; there is no CI.
 - **Publishing (documented, unverified):** configure GitHub Pages to deploy `main` / `/docs` in repository settings (`README.md`).
 
 ## Optional SDD artifacts
 
 - **Project backlog:** enabled
 - **Backlog path:** `.specs/backlog.md`
-- **Feature PR drafts:** unresolved
+- **Feature PR drafts:** enabled
 
 ## Conventions
 
@@ -43,10 +44,10 @@ Do not commit, push, publish, deploy, send messages, or perform destructive oper
 ## Current state and known risks
 
 - The seven command procedures, four shared guidelines, and eight artifact templates are present; the README and one-page site describe the workflow. Feature workflows use five files (`feature.md`, `spec.md`, `plan.md`, `execution.md`, `review.md`); bug workflows use three (`bug.md`, `execution.md`, `review.md`).
-- No automated tests or CI gate are present, so documentation and cross-file consistency are not automatically checked.
+- The quality gate checks only links and command coverage; no CI runs it.
 - The README's GitHub Pages publishing instructions describe a manual setup; its live configuration was not verified.
 
 ## Open questions
 
 - Confirm English as the language for this repository's SDD artifacts.
-- Decide whether to add an automated documentation/consistency gate and a repository publishing configuration.
+- Decide whether to add CI and a repository publishing configuration.

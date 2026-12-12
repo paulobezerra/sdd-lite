@@ -27,4 +27,4 @@ Starting point for Spec, Code, Bug and Review. `observed` rules are supported by
 ## Testing and quality gates
 
 - For documentation or guideline changes, check links, examples, consistency with current commands, and the diff; record checks actually run and limits. — `observed`; `skills/sdd-lite/guidelines/quality.md`, `skills/sdd-lite/guidelines/review.md`.
-- No repository test runner, CI workflow, formatter, or static-analysis command is defined. — `observed`; tracked repository files and `README.md`.
+- The quality gate is `python3 .autopilot/check.py`; no CI workflow, formatter, or static-analysis command is defined. — `observed`; tracked repository files and `README.md`.
