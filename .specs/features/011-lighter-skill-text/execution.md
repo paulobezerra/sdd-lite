@@ -59,3 +59,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T011-05 — Tighten Init, Backlog, and Bug instructions (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S011-05, S011-06, S011-07
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** c53aa69
+- **Changed paths:** skills/sdd-lite/commands/init.md, skills/sdd-lite/commands/backlog.md, skills/sdd-lite/commands/bug.md
+- **Checks and results:** `wc -c`: `commands/init.md` `6019` B (was `10562`), `commands/backlog.md` `2735` B (was `3590`), `commands/bug.md` `3417` B (was `5804`), total `12171` B (down from `19956` B, -39.0%); `python3 .autopilot/check.py` → `OK: 17 files, 10 commands` (exit 0); verified preference precedence/checkpointing, symlink/collision checks, `001`–`999` IDs, 4-criterion triage, `fix/NNN-name` branch rule, and Bug readiness gate preserved.
+- **Decisions:** D-05 — Condensed repetitive prose across Init's 3 modes and section 3, Backlog's path/ID rules, and Bug's triage/readiness gate while preserving every field, precedence rule, and safety check verbatim in meaning. Basis: S011-05. Reason: Reduces token load for setup/intake/bug commands without altering behavior. Alternatives: None.
+- **Task review:** orchestrator, passed (re-ran `python3 .autopilot/check.py` and verified `wc -c` and diff against `S011-05`), 0 correction rounds
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
