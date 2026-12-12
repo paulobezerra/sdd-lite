@@ -120,3 +120,31 @@
   - `T010-06` — SUCCESS — `4d0ce27` — attempt 1
   - `T010-05` — SUCCESS — `ad1bf8b` — attempt 1
 - **Pending:** None
+
+## R-01 — Fix Compose `:ro` mount check in `host-deliver.sh` (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** R-01, T010-02, S010-03
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 9a6cc15
+- **Changed paths:** `skills/sdd-lite/scripts/host-deliver.sh`
+- **Checks and results:**
+  - Pre-edit red check: commented-out `# - ../.autopilot/delivery.sh:...:ro` in `.autopilot/compose.yml` bypassed the `:ro` mount check (`container --check failed (exit 127)` instead of `must mount .autopilot/delivery.sh with :ro`).
+  - Post-edit green check: 6-case Compose `:ro` check (rejects commented-out `:ro`, `:rw`, `:ro2`; accepts active plain `:ro`, quoted `:ro`, and `:ro # when present`) -> `ALL_COMPOSE_RO_CASES_PASSED`.
+  - `sh -n skills/sdd-lite/scripts/host-deliver.sh` -> exit `0`.
+  - `python3 .autopilot/check.py` -> `OK: 17 files, 10 commands`.
+  - `python3 .autopilot/test_delivery.py -v` -> `Ran 6 tests in 52.855s — OK`.
+- **Decisions:** None
+- **Task review:** orchestrator (self-review with `agent=none`), passed; commit `9a6cc15` touches only `skills/sdd-lite/scripts/host-deliver.sh`, gates re-verified.
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** Re-audit `R-01` in `review.md`.
+
+## Run summary — corrections 010
+
+- **Scope:** `corrections 010` (`agent=none`, batched correction round)
+- **Agents:** `none (orchestrator, user-authorized)`
+- **Tasks:**
+  - `R-01` — SUCCESS — `9a6cc15` — attempt 1
+- **Pending:** None
