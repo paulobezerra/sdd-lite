@@ -92,12 +92,23 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **CLIs:** Claude Code and Antigravity only. Codex is out of this run by the user's decision on 2026-12-12: it had no quota to pass the probes in the new container.
 - **Open:** None.
 
-### 010-production-delivery · `pending`
+### 010-production-delivery · `ready`
 
-- **Need:** For the user's projects, done means in production.
-- **Intended outcome:** A project can choose production as its Definition of Done, and the autopilot takes each feature there.
-- **Decisions:** devops and deployment agents may be part of the solution.
-- **Open:** first hosting target; how to verify and roll back a deployment; whether CI/CD deploys without AI (proposed), so agents never hold production credentials. Nothing here has been tried yet.
+- **Need:** For the user's projects, done can mean in production. Today the autopilot always stops at one pull request per run.
+- **Intended outcome:** Each project chooses its Definition of Done in `refine`, and the autopilot takes the work that far without interaction.
+- **Decisions** (by the user on 2026-12-12):
+  - The project's Definition of Done sets how the autopilot delivers; `refine` discusses it with the user and saves it.
+  - With an open pull request as Definition of Done, nothing changes: the whole loop runs, then one pull request is opened, and the user merges it.
+  - With production, each feature gets its own pull request, which the autopilot merges. The next feature starts only after the previous one is validated in production. Choosing production authorizes these merges.
+  - The project's CI/CD deploys, so it must exist. `refine` checks it and judges its complexity; if it is missing, `refine` suggests creating it as the first backlog item when needed.
+  - How to validate production and what to do on failure (roll back, or stop and report) depend on the project and are settled in `refine`.
+- **Proposed by the agent** (Spec may choose a simpler way that keeps the decisions):
+  - `production` becomes a third value of `Autopilot delivery`, next to `local` and `pr`.
+  - The container stays without GitHub or production credentials. Between features, a step on the host, without AI, pushes, opens and merges the pull request with the user's `gh` login, waits for the deployment and runs the project's validation.
+  - A feature that fails validation stops the run after the agreed failure action, because the next one would start from a broken base.
+- **Acceptance limits:** this repository has no production, so tests use a simulated remote, CI and deployment. The first real use is the link shortener.
+- **Review:** it also audits commits `1976b9b` and `a92aa1d`, merged with PR #12 without a Review. They wrote the `Autopilot delivery` text that this item extends; the user chose to keep that text and review it.
+- **Open:** None.
 
 ## What was already tried (2026-12-12)
 
