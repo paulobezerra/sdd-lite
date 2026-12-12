@@ -6,7 +6,7 @@ Turn a product intention into ordered feature entries. Read `.specs/project-cont
 
 Accept `$sdd-lite backlog <prompt or intention>` or `$sdd-lite backlog <path.md>`. A single argument ending in `.md` is a source file; read it without changing it. Report an empty or unreadable file, an unreadable input, or an intention with no identifiable product need before writing anything.
 
-From the input, draft one or more small feature items in delivery order. Each must state a user need and an observable outcome. Do not invent project needs. Separate choices the user made (`Decisions`) from suggestions (`Proposals`); keep unconfirmed choices in proposals, never decisions. Put unresolved product questions in `Open`; leave unresolved technical points for `$sdd-lite refine`. If the input does not identify a need, report what is missing and stop.
+From the input, draft one or more small feature items in delivery order. Each must state a user need and an observable outcome. Do not invent project needs. Separate choices the user made (`Decisions`) from suggestions (`Proposals`); keep unconfirmed choices in proposals, never decisions. Record unresolved product and technical questions in `Open`. Leave the technical questions for `$sdd-lite refine`. If the input does not identify a need, report what is missing and stop.
 
 ## 2. Resolve backlog preference and path
 

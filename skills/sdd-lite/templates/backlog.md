@@ -14,6 +14,6 @@ Feature intake for SDD Lite. Start a feature with `$sdd-lite feature <ID>`; the 
 - **Intended outcome:** <observable result>
 - **Decisions:** <choices the user confirmed, or None>
 - **Proposals:** <unconfirmed agent suggestions, or None>
-- **Open:** <unresolved product questions; unresolved technical points go to `refine`, or None>
+- **Open:** <unresolved product and technical questions, or None. Leave technical questions for `refine`.>
 
 <Remove this example and add real items in delivery order. Preserve existing text and statuses when adding items.>
