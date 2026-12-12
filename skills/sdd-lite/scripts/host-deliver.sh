@@ -80,7 +80,7 @@ fi
 sh -n "$DELIVERY_FILE" || die "syntax error in $DELIVERY_FILE"
 
 if [ -z "${SDD_DELIVER_CMD:-}" ] && [ -f ".autopilot/compose.yml" ]; then
-  if ! grep -Eq 'delivery\.sh:[^[:space:]]*:ro\b' ".autopilot/compose.yml"; then
+  if ! grep -Eq '^[[:space:]]*-[[:space:]].*delivery\.sh:[^[:space:]]*:ro([[:space:]#"'\'']|$)' ".autopilot/compose.yml"; then
     die ".autopilot/compose.yml must mount $DELIVERY_FILE with :ro"
   fi
 fi
