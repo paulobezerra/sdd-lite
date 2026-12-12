@@ -90,3 +90,33 @@
 - **Upstream deficiency:** None
 - **Limits:** Container isolation is simulated via `SDD_DELIVER_CMD`, stripped `PROD_DEPLOY_SECRET`, and `GIT_CONFIG_*` `private.git` redirection because Docker is not installed inside the autopilot container.
 - **Remaining work / next step:** None
+
+## T010-05 — Align `SKILL.md`, `README.md`, and `docs/index.html` with project-specific delivery (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S010-05, T010-05
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** ad1bf8b
+- **Changed paths:** `skills/sdd-lite/SKILL.md`, `README.md`, `docs/index.html`
+- **Checks and results:**
+  - `python3 .autopilot/check.py` -> `OK: 17 files, 10 commands`.
+  - `git diff -- skills/sdd-lite/SKILL.md README.md docs/index.html` verified aligned with `refine.md` and `autopilot.md`.
+- **Decisions:** None
+- **Task review:** orchestrator (self-review with `agent=none`), passed; commit `ad1bf8b` touches only the three declared write paths, `check.py` and diff re-verified.
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
+
+## Run summary — all 010
+
+- **Scope:** `all 010` (`agent=none`)
+- **Agents:** `none (orchestrator, user-authorized)`
+- **Tasks:**
+  - `T010-01` — SUCCESS — `75622e5` — attempt 1
+  - `T010-03` — SUCCESS — `af8828b` — attempt 1
+  - `T010-02` — SUCCESS — `b41c07d` — attempt 1
+  - `T010-04` — SUCCESS — `81506b9` — attempt 1
+  - `T010-06` — SUCCESS — `4d0ce27` — attempt 1
+  - `T010-05` — SUCCESS — `ad1bf8b` — attempt 1
+- **Pending:** None
