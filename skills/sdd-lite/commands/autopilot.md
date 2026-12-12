@@ -33,7 +33,7 @@
 
 For each item: one session writes Feature, Spec and Plan; a different model approves them; one session does Code; one does Review and its corrections. A plan with a single task is coded without an orchestrator, a worker or a task review, because the independent Review follows. The role sets the model row and the remaining quota sets the CLI. With every CLI at its reserve, it waits for a reset.
 
-The script decides from files, commits and the quality gate it runs itself, never from what an agent says. A dropped connection reopens the same session. A blocked item keeps its work on its feature branch and stops only its dependents. Running the same command again resumes the run.
+The script decides from files, commits and the quality gate it runs itself, never from what an agent says. A dropped Codex connection reopens the same session; Antigravity and Claude Code run until they exit or hit the call limit. A blocked item keeps its work on its feature branch and stops only its dependents. Running the same command again resumes the run.
 
 ## Finish
 

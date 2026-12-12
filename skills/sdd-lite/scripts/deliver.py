@@ -235,7 +235,7 @@ def run_agent(name, cli, model, prompt, schema, limit, session_state=None):
             run.wait()
 
         run, began, alive = start(bool(session_state and session_state.get("resume"))), time.time(), time.time()
-        before = received(run.pid)
+        before = received(run.pid) if cli == "codex" else None
         segment = 0
         while True:
             if run.poll() is not None:
@@ -266,29 +266,27 @@ def run_agent(name, cli, model, prompt, schema, limit, session_state=None):
             time.sleep(1)
             if run.poll() is not None:
                 continue
+            if time.time() - began > limit:
+                stop()
+                raise Stop(f"{name}: time limit reached")
+            if cli != "codex":
+                continue
             now = received(run.pid)
             if incoming(before, now) or running_command(run.pid):
                 alive = time.time()
             before = now
-            if time.time() - began > limit:
-                stop()
-                raise Stop(f"{name}: time limit reached")
             if time.time() - alive > IDLE:
-                if cli == "codex":
-                    thread = re.search(r'"thread_id":\s*"([0-9a-f-]+)"', events.read_text())
-                    session = thread[1] if thread else (session if session_state and session_state.get("resume") else None)
-                if cli == "agy" and not (session_state and session_state.get("resume")):
-                    latest = agy_latest()
-                    session = latest if latest and latest != agy_before else None
+                thread = re.search(r'"thread_id":\s*"([0-9a-f-]+)"', events.read_text())
+                session = thread[1] if thread else (session if session_state and session_state.get("resume") else None)
                 stop()
                 reopened += 1
-                if reopened > 5 or cli in ("codex", "agy") and not session:
+                if reopened > 5 or not session:
                     return "", "connection lost"
                 log(f"{name} [{cli} {model}]: no data and no command for {IDLE}s; session reopened ({reopened})")
                 sink.flush()
                 segment = events.stat().st_size
                 (RUN / "answer.txt").write_text("")
-                run, alive = start(bool(session)), time.time()
+                run, alive = start(True), time.time()
                 before = received(run.pid)
     output = events.read_bytes()[segment:].decode("utf-8", errors="replace")
     if session_state is not None and cli != "agy":
