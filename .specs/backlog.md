@@ -36,7 +36,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Intended outcome:** `refine` settles every technical decision with the user and leaves a working isolated environment, so an item marked ready needs no further interaction.
 - **Decisions about items:**
   - General decisions go to the existing Init artifacts; decisions of one item stay in the item.
-  - Credentials, destructive actions, external costs, and contradictions are settled here. An item that depends on, or promises, something not delivered yet is not ready.
+  - Credentials, destructive actions, external costs, and contradictions are settled here. An item may depend on an earlier item of the backlog, recorded as `Depends on`; it is not ready if it depends on, or promises, anything else that does not exist yet.
   - A doubt that analysis cannot settle gets its POC here, authorized and decided by the user, recorded next to the backlog and started from the integration branch. Spec keeps its POC for manual use. Most items need none.
   - `.env.local` exists, is ignored by Git, and has what the work needs; only variable names are ever shown.
 - **Decisions about the environment:**
@@ -46,6 +46,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   - Logins use the user's subscription, not an API key, and live in a volume that holds the agent's whole home directory. They never enter Git or the image.
 - **Decisions about models:**
   - `refine` proposes the model table used by `autopilot`: one row per role and one column per configured CLI, with models in the same row equivalent in cost and ability. It looks up current published prices and benchmarks online, cites them, and presents the table; the user decides.
+  - The table is judged for the whole process and for the CLIs the user has, by cost per delivered feature including corrections: an early error contaminates everything after it. Where Top costs little more than Strong, propose Top for Feature, Spec, and Plan. Note the prices that rise with context size.
   - Never compare models with local test runs, which waste quota. The only local check is the one above: each CLI logs in and works in the container.
   - The decided table is saved with the project's general decisions, stays editable, and is asked again only when the user wants to change it or a CLI is added. The table in item 009 is this repository's and serves as the example.
 - **Definition of Ready:** no open question; environment and quality gate running; CLIs proved; model table decided by the user.
@@ -66,7 +67,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   - The agent and model of each role are configurable and may be an external CLI, for example Claude Code calling Antigravity for `code`.
   - Before each session, the script reads the remaining quota and picks the cheapest model that can do the work, to deliver the most within each quota window. Strong models write specs and decide; cheap ones do repetitive work; a model that fails twice gives way to a stronger one; an exhausted quota moves the work to an equivalent model. Change agents only between sessions.
   - Use the table the user decided in `refine`; the one below is this repository's. Models in the same row are equivalent: the role sets the row, and the remaining quota sets the column. Codex comes first; a CLI at its reserve gives way to the next one in the row, and with no quota left the run waits for a reset. Claude Code has the largest reserve because the user works with it. The logbook records the quota before and after each session, to correct the table.
-  - The approver is never the model that wrote the artifact, and says whether the plan still leaves design decisions: if so, Code uses the medium row instead of the cheap one. Do not use Claude models through Antigravity; they drain a small separate quota.
+  - The approver is never the model that wrote the artifact, and says whether the whole plan is mechanical: only then Code uses the cheap row; otherwise it uses the medium one. Review stays in the strong row and, when the CLI allows choosing the model of a subagent, delegates corrections to the medium row unless they need redesign. The last attempt of any step uses the top row. Do not use Claude models through Antigravity; they drain a small separate quota.
   - API key variables are removed from agent processes; project credentials go only to the application.
 - **Model table** (decided by the user on 2026-12-12; $ per million tokens, input/output):
 
@@ -74,8 +75,8 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   |---|---|---|---|---|
   | Top | approve in one call; last attempt | GPT-6.3 Astra ($8/$40) | Opus 5.5 ($4/$20) | Gemini 4 Carbon ($4/$20) |
   | Strong | Feature, Spec, and Plan; Review with corrections | GPT-6.2 Sol ($2/$10) | Sonnet 5.5 ($2/$10) | Gemini 4 Neon ($3/$15) |
-  | Medium | Code of a hard task | GPT-6.1 Terra ($1/$5) | Sonnet 5.5, low effort | Gemini 4 Hydrogen ($1.50/$7.50) |
-  | Cheap | Code from an approved plan | GPT-6 Luna ($0.10/$0.50) | Haiku 5.5 ($0.10/$0.50) | Hydrogen, low effort |
+  | Medium | Code; corrections inside Review | GPT-6.1 Terra ($1/$5) | Sonnet 5.5, low effort | Gemini 4 Hydrogen ($1.50/$7.50) |
+  | Cheap | Code when the whole plan is mechanical | GPT-6 Luna ($0.10/$0.50) | Haiku 5.5 ($0.10/$0.50) | Hydrogen, low effort |
 
 - **Definition of Done:** acceptance met, tests passing, and delivery at the level chosen for the project: `local` or `pr`.
 - **Open:** None.

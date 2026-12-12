@@ -19,7 +19,7 @@ NOTES = pathlib.Path("/workspace/notes")
 os.chdir(REPO)
 for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY"):
     os.environ.pop(key, None)
-SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "hard": {"type": "boolean"}}, "required": ["decision", "reason", "hard"], "additionalProperties": False}
+SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}}, "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
 ANSWER = pathlib.Path("/tmp/answer.txt")
 START = time.time()
 
@@ -102,7 +102,7 @@ def call(name, prompt, totals, schema=None, tier="cheap"):
             raise Stop("item time limit reached")
         ANSWER.write_text("")
         start = time.time()
-        run = subprocess.Popen(command_for(cli, model, prompt.replace("{skill}", SKILL[cli]).replace("{worker}", WORKER[cli]), schema),
+        run = subprocess.Popen(command_for(cli, model, prompt.replace("{skill}", SKILL[cli]).replace("{worker}", WORKER[cli]).replace("{medium}", dict(TIERS["medium"])[cli]), schema),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             output, _ = run.communicate(timeout=min(CALL_LIMIT, left))
@@ -185,13 +185,13 @@ def deliver(item, totals):
                           f"You are the independent approver. Read feature.md, spec.md and plan.md in {folder}, .specs/backlog.md (its Goal and item {number}), .specs/project-context.md, .specs/implementation.md and the skill files the plan touches. Do not edit anything. "
                           "Approve if the three are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out or process the backlog did not ask for, and list them all; block only if a user decision is indispensable. "
                           "The three are still proposed because you approve them together, and real runs with Docker, logins and a sample project happen after all items are delivered, both by the user's decision; neither is a defect. "
-                          "Set hard to true only if a cheap model following this plan would still have to make design decisions while implementing it.",
+                          "Set mechanical to true only if the whole plan is repetitive or mechanical work that needs no judgment, such as renames or boilerplate.",
                           totals, SCHEMA, "top")
             reason = " ".join(answer["reason"].split())
             log(f"  {answer['decision']}: {reason[:500]}")
             if answer["decision"] == "approve":
-                if answer.get("hard"):
-                    (NOTES / f"{number}.hard").touch()
+                if answer.get("mechanical"):
+                    (NOTES / f"{number}.mechanical").touch()
                 break
             if answer["decision"] != "revise" or attempt == 3:
                 raise Stop("feature, spec and plan not approved")
@@ -213,12 +213,12 @@ def deliver(item, totals):
         raise Stop(f"{branch} does not start from origin/main")
     if status(folder / "review.md") == "missing":
         call(f"{number} code", f"{{skill}} code all {number} agent={{worker}}\n\n{rules}Finish every task before ending.", totals,
-             tier="medium" if (NOTES / f"{number}.hard").exists() else "cheap")
+             tier="cheap" if (NOTES / f"{number}.mechanical").exists() else "medium")
     extra = ""
     for attempt in (1, 2):
         call(f"{number} review+corrections",
              f"{{skill}} review {number}\n\n{audit}"
-             f"The user explicitly asked to review and correct in this one session: if the audit leaves findings, run `{{skill}} code corrections {number} agent={{worker}}` here and then re-audit, at most two correction rounds. {extra}",
+             f"The user explicitly asked to review and correct in this one session: if the audit leaves findings, run `{{skill}} code corrections {number} agent={{worker}}` here and then re-audit, at most two correction rounds. If this CLI lets you choose the model of a subagent, use {{medium}} for the correction workers, unless a finding needs redesign. {extra}",
              totals, tier="top" if attempt == 2 else "strong")
         state, failure = status(folder / "review.md"), gate()
         log(f"  review {state}; gate run by the script: {failure or 'OK'}")
