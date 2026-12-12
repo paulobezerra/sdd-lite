@@ -24,6 +24,12 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 - **Repository run/test/focused test/lint/format/static analysis/full gate:** no project command is defined in tracked manifests, scripts, or CI. Documentation changes require a manual consistency, link, and diff review; no automated gate is established.
 - **Publishing (documented, unverified):** configure GitHub Pages to deploy `main` / `/docs` in repository settings (`README.md`).
 
+## Optional SDD artifacts
+
+- **Project backlog:** enabled
+- **Backlog path:** `.specs/backlog.md`
+- **Feature PR drafts:** unresolved
+
 ## Conventions
 
 The origin integration branch for new feature and bug branches is `origin/main` (explicitly selected by the user). Refresh it before creating task branches.

@@ -1,0 +1,16 @@
+name: sdd-lite-autopilot
+
+services:
+  agent:
+    build: .
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - home:/home/node          # CLI logins; "down -v" erases them
+      - workspace:/workspace     # the agents' own clone
+      - ..:/source:ro            # the user's repository, read-only
+
+volumes:
+  home:
+  workspace:
