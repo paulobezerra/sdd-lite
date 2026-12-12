@@ -96,3 +96,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Verified with mocked `quota()`, `run_agent()`, and `call()` in a disposable script rather than live Antigravity CLI sessions.
 - **Remaining work / next step:** None.
+
+## T009-05 — Plans leave no decision to Code (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S009-02; T009-05
+- **Status:** SUCCESS
+- **Agent:** none (Gemini 4 Hydrogen)
+- **Commit:** 4ad9a90
+- **Changed paths:** `skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/scripts/deliver.py`
+- **Checks and results:** `python3 .autopilot/check.py` passed (`OK: 17 files, 10 commands`) and `ast.parse` on `skills/sdd-lite/scripts/deliver.py` passed (`ast.parse OK`). Disposable acceptance check outside the repository (`/tmp/check_t009_05.py`, removed after running) passed (`T009-05 acceptance check passed`), verifying both `plan.md` and `deliver.py` state each required rule once.
+- **Decisions:** None
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Verified prompt text and rule uniqueness statically; live approver and planning sessions were not executed.
+- **Remaining work / next step:** None.
