@@ -374,3 +374,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-26 — Preserve and reuse owned release drafts (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-26
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** dfdb5cd
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 27 tests including `LocalReleaseDraftTests.test_owned_draft_park_restore_replace_and_conflicts` (verifying `--check` park/restore, failure restore, host mode-switch restore, subsequent replacement, `pending_sha256` interruption reconciliation, and preservation of edited/tracked drafts). `sh -n skills/sdd-lite/scripts/host-deliver.sh` and `git diff --check` passed.
+- **Decisions:** D-26 — Store draft ownership receipts and parking state under `git rev-parse --git-path sdd-lite-release-draft/<slug>` and share `--draft-park`/`--draft-restore` helpers between `deliver.py` and `host-deliver.sh`. Basis: S021-06, S021-07 and T021-26. Reason: worktree-specific Git metadata is shared across direct local and host modes without polluting the working tree. Alternatives: storing receipts in `SDD_RUN` only.
+- **Task review:** none (orchestrator, user-authorized); passed, zero correction rounds; full 27-test gate, shell syntax, and commit diff reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
