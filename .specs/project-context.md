@@ -46,16 +46,22 @@ Decided by the owner on 2026-12-18 for the current release (replacing PR-to-`mai
 
 ## Agent routing policy
 
-Decided by the owner on 2026-12-18 (replacing the previous fixed 4-tier model table):
+Decided by the owner on 2026-12-18 (offline `opencode` #1 for Code; `sonnet` fast-equivalent for Spec/Plan/Review; `sonnet` medium-equivalent for independent Approval; zero expensive top-tier models):
 
-- **Principle:** Agent support must be generic and adaptable per project (no hardcoded CLIs). Selection is driven by a routing graph balancing **task demand**, **agent capability**, **remaining quota percentage** (respecting reserves), and **financial cost** — rather than a fixed static table.
-- **Repository profile:** Mostly Markdown instructions, documentation, and small scripts (no complex application architecture). Keep day-to-day execution in **cheap** and **medium** capability tiers, prioritizing **cheap/offline** even for repetitive medium tasks; escalate to **strong** only when genuinely stuck in review/fix; never use expensive top-tier models (`GPT-6.3 Astra`, `Opus 5.5`, `Gemini 4 Carbon`).
+- **Principle:** Agent support must be generic and adaptable per project (no hardcoded CLIs). Selection balances **task demand**, **agent capability**, **remaining quota percentage** (respecting reserves and 5-hour window pacing), and **financial cost**.
+- **5-hour window quota protection:** Code runs **task by task** (never draining a single cloud CLI across dozens of tasks in one session). Cloud CLIs rotate dynamically toward the CLI with the largest free margin above its reserve and enforce a rolling hourly consumption cap (`max_quota_per_hour: 12%` → max ~60% over 5h, plus in-session reserve checks every 60s) so no CLI is ever drained to 0% in 1 hour. Never use expensive top-tier models (`GPT-6.3 Astra`, `Opus 5.5`, `Gemini 4 Carbon`).
 - **Configured CLIs and nodes:**
-  - `opencode` (offline Ollama model on host, currently 1 local model `ornith-1.5:9b`; $0 cost, unlimited quota): highest priority for mechanical and repetitive tasks once `022-generic-cli-and-routing-graph` delivers generic CLI + routing graph support.
-  - `codex` (included in rotation; reserve 15%): `gpt-6-luna` (cheap), `gpt-6.1-terra` (medium), `gpt-6.2-sol` (strong fallback only).
-  - `agy` (reserve 15%): `gemini-4-hydrogen-low` (cheap), `gemini-4-hydrogen-medium` (medium), `gemini-4-neon-medium` (strong fallback only).
-  - `claude` (reserve 35%): `haiku` (cheap), `sonnet --effort low` (medium), `sonnet` (strong fallback only).
-- **Transitional mapping (until `022-generic-cli-and-routing-graph` lands):** `.autopilot/autopilot.json` runs `021` and `022` with `author_row: "medium"`, `codex` + `agy` + `claude` across `cheap`/`medium`, and `strong` models mapped as the ceiling (`top`) strictly for one-pass approval and stuck review/fix retries. Once `022` is delivered, the routing graph and `opencode` offline node take over for the rest of the release.
+  - `opencode` (offline Ollama on host, `ornith-1.5:9b`; $0 cost, unlimited quota, exempt from pacing): **priority #1 for Code**.
+  - `agy` (reserve 15%): `gemini-4-hydrogen-low` (Code fallback), `gemini-4-hydrogen-medium` (Spec/Plan/Review), `gemini-4-neon-medium` (Approver).
+  - `claude` (reserve 35%): `haiku` (Code fallback), `sonnet --effort low` (Spec/Plan/Review), `sonnet` (Approver).
+  - `codex` (reserve 15%): `gpt-6-luna` (Code fallback), `gpt-6.1-terra` (Spec/Plan/Review), `gpt-6.2-sol` (Approver).
+- **Active routing table in `.autopilot/autopilot.json`:**
+
+  | Role / Runner key | Capability level | 1st (priority) | Cloud rotation (largest free margin above reserve, <=12%/h) |
+  |---|---|---|---|
+  | **Code** (`cheap` / `medium`, task-by-task) | Offline / Cheap | `opencode` (`ollama/ornith-1.5:9b`, $0) | `agy` (`gemini-4-hydrogen-low`), `claude` (`haiku`), `codex` (`gpt-6-luna`) |
+  | **Spec, Plan & Review** (`strong` / `author_row`) | `sonnet` fast / low-effort equivalent | — (cloud balanced) | `agy` (`gemini-4-hydrogen-medium`), `claude` (`sonnet --effort low`), `codex` (`gpt-6.1-terra`) |
+  | **Approver** (`top`, ceiling) | `sonnet` medium equivalent | — (cloud balanced) | `agy` (`gemini-4-neon-medium`), `claude` (`sonnet`), `codex` (`gpt-6.2-sol`) |
 
 ## Conventions
 

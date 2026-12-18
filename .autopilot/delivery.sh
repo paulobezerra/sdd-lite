@@ -11,8 +11,9 @@ ensure_ollama_bridge() {
   if command -v socat >/dev/null 2>&1 && curl -fsS -m 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
     mkdir -p ".autopilot/.ollama"
     chmod 700 ".autopilot/.ollama"
-    if [ ! -S "$OLLAMA_SOCK" ]; then
-      socat "UNIX-LISTEN:$OLLAMA_SOCK,unlink-early,mode=0600,fork" TCP:127.0.0.1:11434 >/dev/null 2>&1 &
+    if ! curl --unix-socket "$OLLAMA_SOCK" -fsS -m 2 http://localhost/api/tags >/dev/null 2>&1; then
+      rm -f "$OLLAMA_SOCK"
+      nohup socat "UNIX-LISTEN:$OLLAMA_SOCK,unlink-early,mode=0600,fork" TCP:127.0.0.1:11434 >/dev/null 2>&1 &
       sleep 1
     fi
   fi
