@@ -284,3 +284,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Manual preference cases were traced through written procedures rather than an interactive Review agent session. Removed passing policy-string assertions after using them as the pre-change error-detecting check; retained the runner behavior fixture.
 - **Remaining work / next step:** None.
+
+## T021-25 — Provide the generated hook summary interface (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-25
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 6e32d74
+- **Changed paths:** `skills/sdd-lite/commands/refine.md`, `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed 18 tests; focused `DeliverySummaryTests` failed before implementation and passed afterward, checking exact ordered committed Review content, heads, hook arguments, cleanup and rejection of later branch changes. The mapped per-item fixture passed with mode 400, matching head and shared verifier path; the failed-hook fixture passed with cleanup. `python3 .autopilot/check.py`, `sh -n skills/sdd-lite/scripts/host-deliver.sh`, and `git diff --check` passed. The failure-cleanup assertion was added after the full suite and run separately.
+- **Decisions:** D-20 — Render a host temporary summary from committed complete Review at each reviewed branch head, protect it with mode 400 and verify its digest across hook and verifier. Basis: S021-06 and T021-25. Reason: preserves ordered exact hook inputs and detects changes before completion. Alternatives: reading working-tree drafts or keeping persistent summary files.
+- **Task review:** orchestrator; passed, zero correction rounds; full 18-test gate rerun and changes reviewed
+- **Upstream deficiency:** None
+- **Limits:** Existing legacy hook path projections are scoped to later tasks T021-30 and T021-31.
+- **Remaining work / next step:** None.
