@@ -320,7 +320,7 @@ deliver_run() {{
                 cwd=repo, env=env, capture_output=True, text=True,
             )
             self.assertNotEqual(r1.returncode, 0)
-            self.assertEqual(batch_log.read_text().splitlines(), ["002-second|feature/002-second"])
+            self.assertEqual(batch_log.read_text().splitlines(), ["002-second|spec/002-second"])
 
             # Run 2: unblock 001-first; it resumes on top of 002-second, so --delivered-list puts 001-first last
             env2 = {k: v for k, v in env.items() if k != "FAKE_BLOCK_ITEM"}
@@ -329,9 +329,11 @@ deliver_run() {{
                 cwd=repo, env=env2, capture_output=True, text=True,
             )
             self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertFalse((repo / ".specs").exists())
+            self.assertTrue((repo / ".sdd-lite/specs/001-first/spec.md").exists())
             self.assertEqual(
                 batch_log.read_text().splitlines(),
-                ["002-second|feature/002-second", "002-second 001-first|feature/001-first"],
+                ["002-second|spec/002-second", "002-second 001-first|spec/001-first"],
             )
 
     def test_credential_isolation(self):
@@ -417,12 +419,12 @@ verify_item() {{
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
 
             # A delivery that lives only in the private origin, not in main.
-            git(repo, "switch", "-q", "-c", "feature/001-a")
+            git(repo, "switch", "-q", "-c", "spec/001-a")
             (repo / "delivered.txt").write_text("delivery\n")
             git(repo, "add", "delivered.txt")
             git(repo, "commit", "-q", "-m", "feat(001-a): deliver")
             git(repo, "switch", "-q", "main")
-            git(repo, "--git-dir", private, "fetch", "-q", str(repo), "feature/001-a:refs/heads/main")
+            git(repo, "--git-dir", private, "fetch", "-q", str(repo), "spec/001-a:refs/heads/main")
             private_before = git(repo, "--git-dir", private, "rev-parse", "refs/heads/main")
 
             # main advances on its own and is pushed, so it no longer contains the private delivery.
@@ -470,8 +472,9 @@ class UnifiedAuthorApprovalTests(unittest.TestCase):
             (repo / ".autopilot").mkdir()
             (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
             script = r"""
-import importlib.util, pathlib
+import importlib.util, pathlib, sys
 from unittest.mock import patch
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location('runner', __import__('sys').argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 folder = pathlib.Path('.sdd-lite/specs/001-test'); folder.mkdir(parents=True)

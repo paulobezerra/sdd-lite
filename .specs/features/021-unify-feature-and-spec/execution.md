@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-14 — Cut over ordinary unified runner paths (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-05, S021-07; T021-14
+- **Status:** PENDING
+- **Agent:** worker
+- **Commit:** none
+- **Changed paths:** none
+- **Checks and results:** not yet run
+- **Decisions:** None
+- **Task review:** pending
+- **Upstream deficiency:** None
+- **Limits:** Interrupted
+- **Remaining work / next step:** Implement and review T021-14.
+
 ## T021-13 — Draft and jointly approve unified unattended artifacts (attempt 1)
 
 - **Kind:** feature task

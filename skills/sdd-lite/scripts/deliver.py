@@ -500,11 +500,11 @@ def verify_approved_snapshot(folder, approval):
 
 
 def deliver(item, totals, defer_integrate=False):
-    number, folder = item[:3], pathlib.Path(".specs/features", item)
+    number, folder = item[:3], pathlib.Path(".sdd-lite/specs", item)
     rules = (f"You run unattended; nobody can answer questions. Backlog item {number} is ready: the user already approved its decisions and delegated stage approval to a separate approver. "
              "Decide the remaining technical details yourself, choosing the simplest solution, and record them. Deliver only what the item asks. "
              "Local commits are authorized; never push. Keep the `**Status:**` field and its values in English. Do only what is requested here. ")
-    branch = git("branch", "--list", f"feature/{number}-*", "--format=%(refname:short)").split("\n")[0]
+    branch = git("branch", "--list", f"spec/{number}-*", "--format=%(refname:short)").split("\n")[0]
     owner = RUN / f"{number}.owner"
     if branch:
         if not owner.exists():
@@ -520,7 +520,7 @@ def deliver(item, totals, defer_integrate=False):
                 subprocess.run(["git", "merge", "--abort"], capture_output=True)
                 raise Stop(f"{branch} conflicts with the delivered items")
     else:
-        branch = f"feature/{item}"
+        branch = f"spec/{item}"
         git("switch", "-q", "-c", branch, f"origin/{BASE}")
         owner.write_text(json.dumps({"branch": branch, "head": git("rev-parse", "HEAD")}))
     # The approval is this script's own commit; a Status written by an author does not count.
@@ -601,7 +601,7 @@ def deliver(item, totals, defer_integrate=False):
 
 
 def checkpoint(item, dry_run=False):
-    number, folder = item[:3], pathlib.Path(".specs/features", item)
+    number, folder = item[:3], pathlib.Path(".sdd-lite/specs", item)
     owner = RUN / f"{number}.owner"
     if not owner.exists():
         return
@@ -759,7 +759,7 @@ def cmd_ready_info(args):
         data = json.loads(ready_file.read_text())
         branch = data["branch"]
         head = data["head"]
-        if data.get("item") != item or not isinstance(branch, str) or not branch.startswith(f"feature/{number}-") or not isinstance(head, str):
+        if data.get("item") != item or not isinstance(branch, str) or not branch.startswith(f"spec/{number}-") or not isinstance(head, str):
             raise ValueError("invalid ready-to-deliver metadata")
         git("rev-parse", "--verify", f"{head}^{{commit}}")
     except (OSError, ValueError, KeyError, TypeError, Stop) as error:
@@ -800,8 +800,8 @@ def cmd_delivered_list(args):
             continue
         number = item[:3]
         sha = (RUN / f"{number}.delivered").read_text().strip()
-        branches = [b for b in git("branch", "--list", f"feature/{number}-*", "--format=%(refname:short)").splitlines() if b]
-        branch = branches[0] if branches else f"feature/{item}"
+        branches = [b for b in git("branch", "--list", f"spec/{number}-*", "--format=%(refname:short)").splitlines() if b]
+        branch = branches[0] if branches else f"spec/{item}"
         entries.append((idx, item, branch, sha))
 
     def compare(a, b):
@@ -862,7 +862,7 @@ def main():
         except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
             blocked.append(item)
             result = f"BLOCKED: {excerpt(error)}"
-            if git("branch", "--show-current").startswith(f"feature/{item[:3]}-"):
+            if git("branch", "--show-current").startswith(f"spec/{item[:3]}-"):
                 checkpoint(item)
             elif git("status", "--porcelain"):
                 raise Stop(f"{result}; it left uncommitted changes outside its feature branch")
