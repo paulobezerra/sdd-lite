@@ -2,6 +2,8 @@
   "integration_branch": "release/v2.0",
   "gate": "python3 .autopilot/check.py",
   "author_row": "medium",
+  "item_minutes": 1440,
+  "call_minutes": 1440,
   "models": {
     "top": [["codex", "gpt-6.2-sol"], ["agy", "gemini-4-neon-medium"], ["claude", "sonnet"]],
     "strong": [["codex", "gpt-6.1-terra"], ["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"]],
