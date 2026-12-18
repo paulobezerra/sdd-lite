@@ -46,16 +46,23 @@ Decided by the owner on 2026-12-18 for the current release (replacing PR-to-`mai
 
 ## Agent routing policy
 
-Decided by the owner on 2026-12-18 (replacing the previous fixed 4-tier model table):
+Decided by the owner on 2026-12-18 (only **offline**, **cheap**, and **medium** tiers; **no `strong` or `top` models** for this Markdown/script repository):
 
 - **Principle:** Agent support must be generic and adaptable per project (no hardcoded CLIs). Selection is driven by a routing graph balancing **task demand**, **agent capability**, **remaining quota percentage** (respecting reserves), and **financial cost** — rather than a fixed static table.
-- **Repository profile:** Mostly Markdown instructions, documentation, and small scripts (no complex application architecture). Keep day-to-day execution in **cheap** and **medium** capability tiers, prioritizing **cheap/offline** even for repetitive medium tasks; escalate to **strong** only when genuinely stuck in review/fix; never use expensive top-tier models (`GPT-6.3 Astra`, `Opus 5.5`, `Gemini 4 Carbon`).
+- **Repository profile:** Mostly Markdown instructions, documentation, and small scripts. Prioritize **offline (`opencode` / Ollama)** and **cheap** for all day-to-day drafting, Code, and Review; cap escalation at **medium** (for independent one-pass approval and stuck fallback); **never use `strong` or `top` models** (`GPT-6.2 Sol`, `GPT-6.3 Astra`, `Sonnet` full, `Opus 5.5`, `Gemini 4 Neon`, `Gemini 4 Carbon`).
 - **Configured CLIs and nodes:**
-  - `opencode` (offline Ollama model on host, currently 1 local model `ornith-1.5:9b`; $0 cost, unlimited quota): highest priority for mechanical and repetitive tasks once `022-generic-cli-and-routing-graph` delivers generic CLI + routing graph support.
-  - `codex` (included in rotation; reserve 15%): `gpt-6-luna` (cheap), `gpt-6.1-terra` (medium), `gpt-6.2-sol` (strong fallback only).
-  - `agy` (reserve 15%): `gemini-4-hydrogen-low` (cheap), `gemini-4-hydrogen-medium` (medium), `gemini-4-neon-medium` (strong fallback only).
-  - `claude` (reserve 35%): `haiku` (cheap), `sonnet --effort low` (medium), `sonnet` (strong fallback only).
-- **Transitional mapping (until `022-generic-cli-and-routing-graph` lands):** `.autopilot/autopilot.json` runs `021` and `022` with `author_row: "medium"`, `codex` + `agy` + `claude` across `cheap`/`medium`, and `strong` models mapped as the ceiling (`top`) strictly for one-pass approval and stuck review/fix retries. Once `022` is delivered, the routing graph and `opencode` offline node take over for the rest of the release.
+  - `opencode` (offline Ollama model on host, `ornith-1.5:9b`; $0 cost, unlimited quota): priority #1 once `022-generic-cli-and-routing-graph` delivers generic CLI + routing graph support.
+  - `agy` (reserve 15%): `gemini-4-hydrogen-low` (cheap), `gemini-4-hydrogen-medium` (medium ceiling).
+  - `claude` (reserve 35%): `haiku` (cheap), `sonnet --effort low` (medium ceiling).
+  - `codex` (reserve 15%): `gpt-6-luna` (cheap), `gpt-6.1-terra` (medium ceiling).
+- **Transitional table in `.autopilot/autopilot.json` (until `022-generic-cli-and-routing-graph` activates `opencode` offline):**
+
+  | Runner v1 key | Role | 1st (`agy`) | 2nd (`claude`) | 3rd (`codex`) |
+  |---|---|---|---|---|
+  | `cheap` (`author_row`) | Spec/Plan draft, mechanical Code | `gemini-4-hydrogen-low` | `haiku` | `gpt-6-luna` |
+  | `medium` | Code tasks | `gemini-4-hydrogen-low` | `haiku` | `gpt-6-luna` |
+  | `strong` | Review | `gemini-4-hydrogen-low` | `haiku` | `gpt-6-luna` |
+  | `top` (ceiling) | Independent approval (1 pass) / last fallback | `gemini-4-hydrogen-medium` | `sonnet --effort low` | `gpt-6.1-terra` |
 
 ## Conventions
 
