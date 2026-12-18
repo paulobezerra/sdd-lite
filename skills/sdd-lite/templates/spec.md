@@ -1,16 +1,57 @@
-# SPEC — <feature name>
+# SPEC — <name>
 
-**ID:** NNN-name · **Status:** decision pending | proposed · **Date:** YYYY-MM-DD
+**ID:** NNN-name · **Status:** proposed · **Date:** YYYY-MM-DD
 
-## Problem, baseline, and goal
+**Branch:** `spec/NNN-name` <effective local branch>
 
-<affected users/operators; verified current behavior and code/contract reference; expected outcome>
+## Objective
 
-## Scope and constraints
+<problem or opportunity, desired outcome and value>
 
-- **Included:** <outcomes in this Spec>
-- **Out of scope:** <explicit boundaries>
-- **Constraints:** <compatibility, stack, deployment, dependencies, data; see project-context>
+## Users and context
+
+<affected users/operators, current behavior, source backlog ID and path if applicable>
+
+## Scope
+
+- **In:** <included outcomes>
+- **Out:** <explicit boundaries>
+
+## Acceptance criteria
+
+- <observable user or operator outcome>
+
+## Constraints
+
+<compatibility, stack, deployment, dependencies, data and product constraints>
+
+## Architecture and approach
+
+<technical approach and affected components>
+
+## Contracts and interfaces
+
+<external and internal interfaces and compatibility>
+
+## Data and state
+
+<invariants, persistence, transitions and migration>
+
+## Credentials, permissions, and access
+
+<For each: what, purpose, scope, provider, delivery method and verification; or None. Never include secret values.>
+
+## Open product questions
+
+<Essential unresolved questions, or None. Blocks approval.>
+
+## Risks
+
+<material risks and mitigation>
+
+## Proofs of concept
+
+<Only if analysis cannot settle a doubt: question, status, user's decision and record link; or None.>
 
 ## Decision brief — complete before asking the user to choose
 
@@ -18,7 +59,7 @@
 
 **Analysis and POC need (only when proposing a POC):** <what was analyzed, missing data, why analysis cannot obtain it>
 
-**Feature decision drivers:** <outcomes, scope boundaries, hard constraints, priorities, explicit preferences; cite Feature IDs>
+**Decision drivers:** <outcomes, scope boundaries, hard constraints, priorities, explicit preferences; cite requirement IDs>
 
 ### Option cards
 
@@ -27,7 +68,7 @@
 - **Approach:** <what changes or stays>
 - **Affected components:** <components>
 - **Estimated code impact:** low | moderate | high
-- **Fit to Feature:** <requirement IDs and evidence for any partial/failed fit>
+- **Fit to scope:** <requirement IDs and evidence for any partial/failed fit>
 - **Benefits:** <concrete benefits>
 - **Costs and risks:** <concrete costs, risks, implications>
 - **Constraints or conditions:** <conditions, or “None”>
@@ -57,18 +98,6 @@
 
 **Reason for the decision:** <verified evidence, decisive benefit, accepted cost>
 
-## Open product questions
-
-<Product decisions or Feature deviations needing approval (prior contract, options, impact, proposal), or “None”. Blocks approval if not “None”.>
-
-## Credentials, permissions, and access
-
-<Per item: **what it is**; **purpose**; **scope/permission level**; **who provides it**; **how Code receives it** (env var or secret store); **verified** (yes/no, how). No secret values. “None” if none needed. Blocks approval if incomplete.>
-
-## Proofs of concept
-
-<Only if analysis cannot settle a doubt (`guidelines/poc.md`). Per POC: **question**; **status** (proposed, authorized, declined, concluded); **user's decision**; **link** to `pocs/POC-NN-slug.md`. Or “None”.>
-
 ## Requirements
 
 - **SNNN-01** — <observable outcome; affected consumers>
@@ -84,7 +113,7 @@
 - **Failure/boundary:** given <invalid input/denied access/partial failure>, when <action>, then <response/preserved state>. Test: <level and scenario>.
 - **Integration/compatibility:** <affected data, API, UI, docs, clean install>. Test: <scenario and environment>.
 
-**Applicable gate:** <checks from `guidelines/quality.md` and `.specs/implementation.md`>
+**Applicable gate:** <checks from `guidelines/quality.md` and `.sdd-lite/implementation.md`>
 
 ## Decisions and history
 
