@@ -1,12 +1,12 @@
 FROM node:22-bookworm-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git jq procps python3 ripgrep \
+ && apt-get install -y --no-install-recommends ca-certificates curl git jq procps python3 ripgrep socat tini \
  && rm -rf /var/lib/apt/lists/*
 
 # CLIs live outside the home directory, which is a volume that keeps the logins.
 # They are pinned and owned by root, so they cannot update themselves.
-RUN npm install -g @anthropic-ai/claude-code@2.1.346 @openai/codex@0.177.3
+RUN npm install -g @anthropic-ai/claude-code@2.1.346 @openai/codex@0.177.3 opencode-ai@1.19.6
 
 # Antigravity's installer only offers the latest version, so fetch the pinned package it would use.
 ARG AGY_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-x64/cli_linux_x64.tar.gz
@@ -22,6 +22,9 @@ RUN userdel -r node \
  && useradd -m -u "$HOST_UID" -s /bin/bash agent \
  && mkdir -p /workspace/project /workspace/run \
  && chown -R agent:agent /workspace
+
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/agent-entrypoint
 USER agent
 WORKDIR /workspace/project
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/agent-entrypoint"]
 CMD ["sleep", "infinity"]

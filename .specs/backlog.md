@@ -1,6 +1,6 @@
 # BACKLOG — SDD Lite
 
-**Updated:** 2026-12-12 · **Artifact language:** English
+**Updated:** 2026-12-18 · **Artifact language:** English
 
 Start a feature with `$sdd-lite feature <ID>` (or `/sdd-lite feature <ID>`). Items are in delivery order; each may rely on the ones before it. Backlog status does not grant approval.
 
@@ -104,6 +104,163 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Limits:** agents never see production credentials. The autopilot does only what the user authorized in that project's Definition of Done. If a feature cannot be proved done, the next one does not start on top of it.
 - **Acceptance:** this repository has no production, so delivery is simulated with at least two projects that deliver in different ways, one of them without GitHub Actions or a hosting platform. The same skill text must serve both. The first real use is the link shortener.
 - **Review:** it also audits commits `1976b9b` and `a92aa1d`, merged with PR #12 without a Review. They wrote the `Autopilot delivery` text that this item extends; the user chose to keep that text and review it.
+- **Open:** None.
+
+### 021-unify-feature-and-spec · `ready`
+
+- **Need:** Maintaining separate `feature` and `spec` commands, stages, and documents adds an extra step and bureaucracy to every change, working against SDD Lite's goal of staying lightweight, efficient, and effective. The default `.specs/` root folder and `.specs/features/` subfolder also reflect the old split rather than the tool name and unified spec stage.
+- **Intended outcome:** `feature` and `spec` are unified into a single document, stage, and command (`spec`) whose artifact captures both business intent and technical specification. The default root artifact directory is `.sdd-lite/` and the internal spec folder is `.sdd-lite/specs/`, removing `feature` completely from the workflow.
+- **Decisions:**
+  - Unify `feature` and `spec` into a single `spec` command, stage, and document (`.sdd-lite/specs/NNN-name/spec.md`), combining business intent on top (Objective, Users/context, Scope in/out, Acceptance criteria, Constraints) and technical contract below (Architecture/approach, Contracts/interfaces, Data/state, Credentials/permissions/access, Open product questions, Risks, POCs) under a single `Status: proposed → approved`. Main flow becomes `spec → plan → code → review`; `feature` is retired completely. Bugs remain in `.sdd-lite/bugs/NNN-name/bug.md` with branch `fix/NNN-name`.
+  - Branch prefix for specs becomes `spec/NNN-name` and backlog status wording becomes `spec created`.
+  - Rename the default root folder from `.specs/` to `.sdd-lite/` and `.specs/features/` to `.sdd-lite/specs/`.
+  - **Migration rule:** `init` detects legacy `.specs/` and migrates it to `.sdd-lite/` (moving `.specs/features/` → `.sdd-lite/specs/` without altering the content of already-completed artifacts). Any other command (`spec`, `plan`, `code`, `review`, `backlog`, `bug`, `refine`, `autopilot`) stops immediately if it finds legacy `.specs/` without `.sdd-lite/` and instructs the user to run `init` (no silent fallback).
+  - **PR draft rule:** In manual mode, `pr.md` stays optional during `review` of a spec. In `autopilot`, `pr.md` is **not** generated per spec; instead, a single consolidated release PR draft is generated at `.sdd-lite/specs/release-<name>/pr.md`.
+  - **Bootstrap rule for this repo:** Because `021` itself runs under the current v1 runner (which expects `.specs/features/021-*`), `021` updates the skill, runner, templates, docs, and migration logic without moving this repository's `.specs/` inside the `021` branch. Immediately after `021` is merged into `release/v2.0`, we reinstall/point `/skill` to the new v2 version and run `/sdd-lite init` on `release/v2.0` (exercising the real migration on this repo) before starting `022`.
+  - Update all commands, guidelines, templates, `SKILL.md`, agent adapters, `README.md`, `docs/index.html`, and Autopilot runner/tests accordingly. Keep `020-short-feature-path` deprioritized at the end of the backlog.
+- **Depends on:** None.
+- **Open:** None.
+
+### 022-generic-cli-and-routing-graph · `ready`
+
+- **Need:** `deliver.py` hardcodes three specific CLIs (`codex`, `claude`, `agy`) and routes work through a rigid 4-row model table (`top`/`strong`/`medium`/`cheap`). Projects that use other CLIs (such as `opencode` with an offline model) or want dynamic cost/quota/capability routing cannot use Autopilot without writing a custom runner.
+- **Intended outcome:** Autopilot has zero hardcoded agent CLIs and adapts declaratively to whatever CLIs each project configures during `refine`, choosing the right agent/model per task via a routing graph that balances remaining quota percentage, financial cost, and agent capability against what the task requires.
+- **Decisions:**
+  - **Generic CLI contract (zero hardcode):** Declare every CLI in `.autopilot/autopilot.json` with `command` (invocation template), optional `resume_command`, `skill_prefix`, `output_parser` (`json_path` or `raw_text` for reply + session ID), `quota` (`"unlimited"` for offline/local or `{command, regex}` + `reserve` %), `env` (optional provider/runtime env vars such as `OPENCODE_CONFIG_CONTENT`), and `strip_env` (API keys to remove). No provider-specific `if cli == ...` branches in the runner.
+  - **Routing graph (replaces fixed table):** Model each `(cli, model)` node with `capability` (e.g., `1` = mechanical/repetitive/offline, `2` = standard text/scripts/code, `3` = complex review/unblocking, `4` = heavy architecture), `cost` (`0` = offline local, `1` = cheap, `2` = medium, `3` = strong), live `quota` %, and `reserve` %. Filter eligible nodes (`capability >= task_complexity` and `quota > reserve`) and select via a configurable weighted continuous score balancing low cost, free quota % above reserve, and penalty for over-provisioning capability (so `cost=0` offline wins for compatible tasks). On failure/stall, traverse escalation edges to a higher-capability node or fresh session.
+  - **Task complexity classification:** Configure default complexity per stage in `.autopilot/autopilot.json` (e.g., `spec/plan/review = 2`, `code = 2`, `stuck_escalation = 3`), and allow individual tasks in `plan.md` to declare mechanical/repetitive complexity (`level 1`) so they route directly to offline/cheap nodes even inside a normal plan.
+  - **POC:** Validated in [POC-01-opencode-ollama.md](pocs/POC-01-opencode-ollama.md) (**GO**, 21.3s, file created and committed cleanly with `limit.context: 65536` and `compaction.auto: false`).
+  - Update `refine` and `autopilot` instructions, templates, and deterministic tests accordingly.
+- **Depends on:** `021-unify-feature-and-spec`.
+- **Open:** None.
+
+### 023-thorough-refine · `ready`
+
+- **Need:** The current `refine` command is overly compressed and pushes agents to rush through many backlog items in a single summary pass, leaving technical gaps, unverified assumptions, and broken delivery contracts that cause Autopilot to stall mid-run.
+- **Intended outcome:** `refine` guarantees that every item marked `ready` and the isolated environment are genuinely ready to run unattended without stalling, through structured one-item-at-a-time refinement.
+- **Decisions:**
+  - Refine one item at a time in depth rather than batching many unresolved items into a superficial approval list.
+  - Always present a concrete recommendation with clear selectable alternatives (using interactive choice prompts when the host agent supports them) instead of listing raw problems without a proposal.
+  - Audit the actual runner, delivery script, and environment contracts in code before generating or validating `.autopilot/` files—never guess contracts or mark items `ready` with unresolved risks.
+  - Research, analyze, and propose bounded POCs whenever technical uncertainty remains; keep items `pending` until every gap is closed and the environment is verified end to end.
+  - Never hand manual Git setup commands or manual transition/bootstrap reminders back to the owner: when branch creation, commits, or pushes require owner authorization, ask explicitly for permission to run them directly; automate or codify any required mid-run pause/bootstrap checkpoint inside `.autopilot/delivery.sh` so nothing depends on human memory.
+- **Depends on:** `021-unify-feature-and-spec`, `022-generic-cli-and-routing-graph`.
+- **Open:** None.
+
+### 001-continuous-integration · `ready`
+
+- **Need:** Repository checks and delivery tests depend on manual execution. Changes to the skill can break its instructions or runner without being detected before merge.
+- **Intended outcome:** Every pull request runs the existing deterministic checks and delivery tests, with no agent calls or subscription consumption.
+- **Decisions:** Run `.autopilot/check.py` and `.autopilot/test_delivery.py` in a single small GitHub Actions workflow with no new test framework, verified from a clean checkout. Keep it as an informational PR check (branch protection remains the owner's manual GitHub setting, outside Autopilot).
+- **Depends on:** `021-unify-feature-and-spec`.
+- **Open:** None.
+
+### 019-archive-prototype · `ready`
+
+- **Need:** The experimental `.autopilot/prototype/` files are useful research history but are not shipped product code and can be mistaken for supported implementations.
+- **Intended outcome:** Product code, active tests, and historical experiments are clearly separated; useful experimental evidence remains accessible.
+- **Decisions:** Check for references first, preserve useful fixtures in the active test suite where needed, keep the experiment findings in the backlog, and remove `.autopilot/prototype/` from the active tree (relying on Git history, no extra historical tag needed). Update documentation and run the repository gate after cleanup.
+- **Depends on:** `001-continuous-integration`.
+- **Open:** None.
+
+### 005-artifact-validator · `ready`
+
+- **Need:** The runner already checks some statuses, task commits, approval snapshots, and Review evidence, but parses them in several places. Malformed Markdown, duplicate or mismatched IDs, missing template sections, and invalid dependencies may still reach expensive agent calls.
+- **Intended outcome:** Structural errors are caught cheaply before AI is called, with actionable diagnostics and no duplicated semantic judgment.
+- **Decisions:** Consolidate existing parsing into a small dependency-free Python validator reused by `deliver.py` and CI. Validate the unified `.sdd-lite/` artifacts (`spec.md`, `plan.md`, `bug.md`, `execution.md`, `review.md`, `backlog.md`) and accept already-completed migrated artifacts without requiring rewrites. Keep the manual skill usable with Markdown alone and no required runtime. Do not couple this item to external delivery concerns or add a homegrown secret scanner.
+- **Depends on:** `021-unify-feature-and-spec`, `001-continuous-integration`.
+- **Open:** None.
+
+### 003-host-trust-boundary · `ready`
+
+- **Need:** Agents can modify the mounted workspace and read their own logins. In `host-deliver.sh`, the delivery script is hashed at startup and sourced on the host, including during `--check`. Syntax checking and a read-only container mount do not establish that the script is the exact one the owner authorized, and host-side delivery inputs may change during execution.
+- **Intended outcome:** Only explicitly authorized host operations execute with host privileges; unexpected changes to trusted inputs block delivery before execution, and documented isolation limits are accurate.
+- **Decisions:** Store an owner-approved manifest (SHA-256 hashes of `delivery.sh`, `compose.yml`, `Dockerfile`, `autopilot.json`, and security-relevant config) outside the agent-writable workspace at `${XDG_STATE_HOME:-$HOME/.local/state}/sdd-lite/<repo-hash>/approval.json`, written during `refine` and verified by `host-deliver.sh` before starting the container and before privileged delivery. Validate trusted files at run start against the frozen approved snapshot; if a spec legitimately edits `.autopilot/` inside its own spec branch, the active run continues using the frozen approved snapshot and the new configuration takes effect only after re-approval in `refine`. Keep production/host credentials strictly on the host (never in the agent container); use a separate Compose service with `.env.local` only for local test needs. Add deterministic tampering tests and document real isolation limits accurately in `README.md`.
+- **Depends on:** `021-unify-feature-and-spec`, `001-continuous-integration`.
+- **Open:** None.
+
+### 004-delivery-recovery · `ready`
+
+- **Need:** Host delivery ignores `on_failure` errors (`|| true`), lacks atomic state transitions between merge/push/marking, and conflates private integration with external delivery.
+- **Intended outcome:** Autopilot defaults cleanly to delivering each reviewed spec into a demand-named `release/<name>` branch pushed to `origin` (without opening a PR or merging to `main`), with atomic markers and safe recovery after interruption or failure.
+- **Decisions:** Eliminate external Definition of Done / production deployment machinery for now; adopt `release/<name>` (named after the demand/release, merging each completed spec into `release/<name>` and pushing `release/<name>` to `origin`, with no PR or merge into `main`) as the default Autopilot delivery target. If `release/<name>` does not yet exist on `origin` during preflight, `host-deliver.sh` creates it automatically from `origin/<integration_branch>` and pushes it before starting the run. Persist atomic per-item delivery states (`reviewed`, `delivery_attempted`, `delivery_verified`, `recovery_failed` with commit SHA, target branch ref, and approved config digest) in `/workspace/run/`. Verify the pushed ref on `origin` after delivery; on failure or ambiguous state, execute `on_failure` without swallowing its error, leave `release/<name>` at the last verified commit (never force-push or touch `main`), and stop for the owner. Cover interruption, partial failure, unrelated remote advances, and duplicate invocation with local simulated tests.
+- **Depends on:** `003-host-trust-boundary`.
+- **Open:** None.
+
+### 012-gate-and-approval-integrity · `ready`
+
+- **Need:** `deliver.py` protects approved Spec/Plan snapshots and checks task commit ancestry, but does not verify the approver's full workspace delta or protect against weakened tests/gates during implementation.
+- **Intended outcome:** The runner rejects unexpected approver writes, weakened acceptance checks, and unapproved scope changes instead of trusting agent claims.
+- **Decisions:** Independence between drafting/Code and Approval/Review is satisfied by a **fresh session with zero prior context** (the same model may be used across separate sessions). Verify the approver's full working-tree delta and reject unauthorized writes without deleting user work. Bind Review evidence to the exact audited commit and check that final changes match approved `write paths`; modifications to existing tests, gate scripts, configuration, or shared rules are permitted only when explicitly in the approved Plan scope and audited in Review. Add fixtures for forged evidence, changed gate, and unexpected writes.
+- **Depends on:** `005-artifact-validator`.
+- **Open:** None.
+
+### 013-autopilot-resume-and-workspace · `ready`
+
+- **Need:** `deliver.py` checkpointing, locking, quota waiting, and workspace handling need failure-mode coverage and clean isolation between the host checkout and agent work.
+- **Intended outcome:** Every run can be stopped, diagnosed, and resumed safely; quota waits are distinguished from hangs; and the Docker agent works in a separated workspace synchronized per completed task/spec without interfering with the host checkout.
+- **Decisions:**
+  - Separate the Docker agent workspace from the host checkout: the host stays untouched on `release/<name>`, while the agent operates in an isolated clone inside a Docker volume (`/workspace/work`) on `spec/<NNN-name>` and pushes each completed spec branch back to the host repo for merge into `release/<name>`.
+  - Separate active execution time from quota-wait time (default 4-hour configurable quota-wait cap, recorded as `waiting_quota` in the logbook).
+  - Validate lock files with PID/liveness (safe stale-lock recovery), verify branch/HEAD and input hashes on resume, and invalidate stale approvals when assumptions change.
+  - Test kill/restart per stage, stale locks, changed inputs, conflicts, stale quota data, unavailable CLI, invalid responses, and silent reasoning with sanitized fixtures.
+- **Depends on:** `004-delivery-recovery`, `012-gate-and-approval-integrity`.
+- **Open:** None.
+
+### 014-living-system-spec · `ready`
+
+- **Need:** Spec artifacts describe historical changes, not current system behavior. As a project grows, finding current rules requires reading old specs or reverse-engineering code.
+- **Intended outcome:** An agent can find current business rules, behavior, and contracts without reading full spec history; approved changes update that knowledge as part of the same delivery.
+- **Decisions:** Store short, capability-oriented current specs under `.sdd-lite/system/` (incremental growth; missing files do not imply missing behavior). `spec` reads only affected capabilities and describes the change; `code` updates `.sdd-lite/system/` on the spec branch as part of the approved Plan; `review` verifies the delta against delivered behavior. `bug` updates `.sdd-lite/system/` only when correcting documented behavior (not for contract changes). Refactors with unchanged behavior require no update. Existing spec immutability rules remain intact.
+- **Depends on:** `021-unify-feature-and-spec`, `005-artifact-validator`.
+- **Open:** None.
+
+### 015-autopilot-efficiency-evidence · `ready`
+
+- **Need:** The logbook records session duration and quota before/after, but these are not consolidated per delivered spec, and subscription quota is not equivalent to API dollar cost.
+- **Intended outcome:** The owner can judge time, consumption, and rework per successful delivery directly from existing runs without extra model calls or synthetic tournaments.
+- **Decisions:** Extend the existing logbook with a compact per-spec and per-run summary (active time, quota-wait time, CLI/model/role, attempts, first-pass approval, blocked reason, quota before/after when available, and CLI-reported tokens or `unknown` when unavailable), with no separate structured export file for now. Do not infer subscription charges from API prices.
+- **Depends on:** `013-autopilot-resume-and-workspace`.
+- **Open:** None.
+
+### 016-skill-behavior-evals · `ready`
+
+- **Need:** Script tests can pass while agents misinterpret instructions. Shortening instructions or changing distribution can lose behavioral rules even when Markdown remains valid.
+- **Intended outcome:** A compact on-demand regression suite detects meaningful workflow violations before releases without running in CI or becoming an always-on benchmark.
+- **Decisions:** Keep this suite **out of CI for this release** (manual, on-demand execution before releases, 1 run per release using the configured `strong` model). Cover 5 critical scenarios (unresolved decision, unapproved Plan, contract-changing Bug, discarding a failing test, independent fresh-session approval) with tiny implementation-independent fixtures, recording expected vs. actual behavior and observed failures.
+- **Depends on:** `005-artifact-validator`, `012-gate-and-approval-integrity`.
+- **Open:** None.
+
+### 017-split-core-and-autopilot · `ready`
+
+- **Need:** The manual workflow is pure Markdown, yet installation currently bundles optional Docker/runner scripts and triggers their security warnings, raising friction for manual adoption.
+- **Intended outcome:** Core SDD Lite installs cleanly without unattended runtime scripts; Autopilot is an explicit opt-in sharing the same workflow definitions without duplicated rules.
+- **Decisions:** Keep one repository with two separately installable skills versioned together: `skills/sdd-lite` core (`init`, `backlog`, `spec`, `plan`, `bug`, `code`, `review` — pure Markdown with zero runtime/Docker scripts so installation passes cleanly without security warnings) and optional `skills/sdd-autopilot` (`refine`, `autopilot`, and runner scripts — installed only by users who want unattended execution), both operating on `.sdd-lite/`. `sdd-autopilot` resolves the installed core path per supported CLI and fails with actionable instructions if missing or incompatible. Document migration from `/sdd-lite refine|autopilot` to `/sdd-autopilot ...` and verify core-only, combined, and upgrade installations.
+- **Depends on:** `021-unify-feature-and-spec`, `003-host-trust-boundary`, `016-skill-behavior-evals`.
+- **Open:** None.
+
+### 002-end-to-end-validation · `ready`
+
+- **Need:** Delivered changes have not been demonstrated end to end inside the repository in a way that any GitHub visitor can inspect and reproduce to verify that Autopilot works.
+- **Intended outcome:** A well-documented, English-language end-to-end test/showcase inside this repository proves that `backlog → refine → autopilot` works from start to finish on a real example (e.g., a small link shortener), with reproducible steps, generated artifacts, and recorded evidence visible on GitHub.
+- **Decisions:** Build a self-contained showcase under `examples/link-shortener-autopilot/` (linked from the root `README.md`) written in English so anyone visiting GitHub can inspect how Autopilot runs and verify the results. Include a small real link-shortener project, complete `.sdd-lite/` artifacts (`backlog.md`, `spec.md`, `plan.md`, `execution.md`, `review.md`), a simple spec plus a dependent spec exercising a real business rule, a deterministic reproducible verification test, delivery to a `release/<name>` branch (no merge to `main`), and a clear English `README.md` with recorded execution evidence (time, retries, gate output, commits).
+- **Depends on:** `017-split-core-and-autopilot`.
+- **Open:** None.
+
+### 018-release-metadata · `ready`
+
+- **Need:** `SKILL.md` still identifies version 1.0, `agents/openai.yaml` has stale command metadata, and release tags/changelog are absent.
+- **Intended outcome:** Users can install, identify, upgrade, and pin a compatible release; documentation, descriptors, and shipped command surface agree.
+- **Decisions:** Adopt SemVer `2.0.0` for this unified/split release with a `CHANGELOG.md`, synchronized versions across `SKILL.md`, `agents/openai.yaml`, and `README.md` (enforced by `.autopilot/check.py`), installed skill/runner/CLI versions recorded in the logbook, and Git tags for pinning. Release `sdd-lite` and `sdd-autopilot` with shared version `2.0.0`.
+- **Depends on:** `017-split-core-and-autopilot`, `002-end-to-end-validation`, `001-continuous-integration`.
+- **Open:** None.
+
+### 020-short-feature-path · `ready`
+
+- **Need:** Very small spec changes may still spend disproportionate effort on repeated prose or approval interactions; actual overhead in the manual path is not yet measured after unifying `feature` and `spec` in `021`.
+- **Intended outcome:** Simple specs use minimal prose, context, and user interactions without a second flow, size classes, fewer required gates, or misuse of Bug.
+- **Decisions:** Deprioritized to the end of the backlog until `021`, `014`, and `016` provide evidence. Keep the single unified `spec → plan → code → review` flow, pinpoint `bug` flow, and all approval gates; tighten templates/instructions only if measurements show overhead beyond `021` and `011`, or close without changes if overhead is already acceptable.
+- **Depends on:** `021-unify-feature-and-spec`, `014-living-system-spec`, `016-skill-behavior-evals`.
 - **Open:** None.
 
 ## What was already tried (2026-12-12)

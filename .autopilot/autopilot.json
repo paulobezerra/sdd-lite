@@ -1,12 +1,13 @@
 {
-  "integration_branch": "main",
+  "integration_branch": "release/v2.0",
   "gate": "python3 .autopilot/check.py",
+  "author_row": "medium",
   "models": {
-    "top": [["agy", "gemini-4-carbon-medium"], ["claude", "opus"]],
-    "strong": [["agy", "gemini-4-neon-medium"], ["claude", "sonnet"]],
-    "medium": [["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"]],
-    "cheap": [["claude", "haiku"], ["agy", "gemini-4-hydrogen-low"]]
+    "top": [["codex", "gpt-6.2-sol"], ["agy", "gemini-4-neon-medium"], ["claude", "sonnet"]],
+    "strong": [["codex", "gpt-6.1-terra"], ["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"]],
+    "medium": [["codex", "gpt-6.1-terra"], ["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"]],
+    "cheap": [["codex", "gpt-6-luna"], ["agy", "gemini-4-hydrogen-low"], ["claude", "haiku"]]
   },
-  "reserves": {"agy": 15, "claude": 35},
-  "session_quota": {"top": 5, "strong": 20, "medium": 15, "cheap": 5}
+  "reserves": {"codex": 15, "agy": 15, "claude": 35},
+  "session_quota": {"top": 5, "strong": 15, "medium": 15, "cheap": 5}
 }

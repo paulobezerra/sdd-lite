@@ -1,6 +1,6 @@
 # PROJECT CONTEXT — SDD Lite
 
-**Updated:** 2026-12-12 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
+**Updated:** 2026-12-18 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
 
 ## Purpose
 
@@ -30,18 +30,32 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 - **Project backlog:** enabled
 - **Backlog path:** `.specs/backlog.md`
 - **Feature PR drafts:** enabled
-- **Autopilot delivery:** `pr` (one pull request per run; the user merges)
+- **Autopilot delivery:** defined under `## Definition of Done` below (`release/v2.0`, pushed to `origin`, no PR or merge to `main`)
 
-## Agent model table
+## Definition of Done
 
-Decided by the user on 2026-12-12; $ per million tokens, input/output. The role sets the row and the remaining quota sets the column. `.autopilot/autopilot.json` holds the model IDs, the reserves and the order. Codex is out of that file until it passes the `refine` probes in the current container.
+Decided by the owner on 2026-12-18 for the current release (replacing PR-to-`main` delivery):
 
-| Level | Use for | Codex | Claude Code | Antigravity |
-|---|---|---|---|---|
-| Top | approve in one call; last attempt | GPT-6.3 Astra ($8/$40) | Opus 5.5 ($4/$20) | Gemini 4 Carbon ($4/$20) |
-| Strong | Feature, Spec, and Plan; Review with corrections | GPT-6.2 Sol ($2/$10) | Sonnet 5.5 ($2/$10) | Gemini 4 Neon ($3/$15) |
-| Medium | Code; corrections inside Review | GPT-6.1 Terra ($1/$5) | Sonnet 5.5, low effort | Gemini 4 Hydrogen ($1.50/$7.50) |
-| Cheap | Code when the whole plan is mechanical | GPT-6 Luna ($0.10/$0.50) | Haiku 5.5 ($0.10/$0.50) | Hydrogen, low effort |
+- **Done means:** Every `ready` spec is implemented, independently reviewed, passes the quality gate, is merged into `release/v2.0`, and `release/v2.0` is pushed to `origin` — with no PR to `main` and no merge into `main`.
+- **Pace:** `per-feature` — merge each reviewed spec into `release/v2.0` and push `release/v2.0` to `origin` before starting the next spec.
+- **Steps:** (1) Verify the quality gate passes on the reviewed spec branch; (2) create local `release/v2.0` from freshly fetched `origin/main` if it does not yet exist, then merge the reviewed spec branch into `release/v2.0`; (3) push `release/v2.0` to `origin` (`git push origin release/v2.0`).
+- **Proof:** `python3 .autopilot/check.py` exits 0 on `release/v2.0`, and `git ls-remote origin refs/heads/release/v2.0` matches local `release/v2.0` HEAD containing the merged spec commit.
+- **On failure:** Stop the run immediately; leave `release/v2.0` at the last verified commit (never force-push, never touch `main`), and report the failure to the owner.
+- **Access:** Host Git credentials / SSH key for `origin` (host-only; never mounted into or exposed inside the agent container).
+- **Autopilot may do alone:** Create and update `release/v2.0` from `origin/main`, merge reviewed spec branches into `release/v2.0`, and push `release/v2.0` to `origin`. Never push to `main`, never force-push, and never open a PR to `main`.
+
+## Agent routing policy
+
+Decided by the owner on 2026-12-18 (replacing the previous fixed 4-tier model table):
+
+- **Principle:** Agent support must be generic and adaptable per project (no hardcoded CLIs). Selection is driven by a routing graph balancing **task demand**, **agent capability**, **remaining quota percentage** (respecting reserves), and **financial cost** — rather than a fixed static table.
+- **Repository profile:** Mostly Markdown instructions, documentation, and small scripts (no complex application architecture). Keep day-to-day execution in **cheap** and **medium** capability tiers, prioritizing **cheap/offline** even for repetitive medium tasks; escalate to **strong** only when genuinely stuck in review/fix; never use expensive top-tier models (`GPT-6.3 Astra`, `Opus 5.5`, `Gemini 4 Carbon`).
+- **Configured CLIs and nodes:**
+  - `opencode` (offline Ollama model on host, currently 1 local model `ornith-1.5:9b`; $0 cost, unlimited quota): highest priority for mechanical and repetitive tasks once `022-generic-cli-and-routing-graph` delivers generic CLI + routing graph support.
+  - `codex` (included in rotation; reserve 15%): `gpt-6-luna` (cheap), `gpt-6.1-terra` (medium), `gpt-6.2-sol` (strong fallback only).
+  - `agy` (reserve 15%): `gemini-4-hydrogen-low` (cheap), `gemini-4-hydrogen-medium` (medium), `gemini-4-neon-medium` (strong fallback only).
+  - `claude` (reserve 35%): `haiku` (cheap), `sonnet --effort low` (medium), `sonnet` (strong fallback only).
+- **Transitional mapping (until `022-generic-cli-and-routing-graph` lands):** `.autopilot/autopilot.json` runs `021` and `022` with `author_row: "medium"`, `codex` + `agy` + `claude` across `cheap`/`medium`, and `strong` models mapped as the ceiling (`top`) strictly for one-pass approval and stuck review/fix retries. Once `022` is delivered, the routing graph and `opencode` offline node take over for the rest of the release.
 
 ## Conventions
 

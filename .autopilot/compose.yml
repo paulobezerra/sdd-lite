@@ -28,6 +28,7 @@ services:
       - /dev/null:/workspace/project/.env.local:ro
       - ../.git/hooks:/workspace/project/.git/hooks:ro
       - ../.git/config:/workspace/project/.git/config:ro
+      - ../.autopilot/delivery.sh:/workspace/project/.autopilot/delivery.sh:ro
       - home:/home/agent         # CLI logins; "down -v" erases them
       - run:/workspace/run       # logbook, private origin and resume markers
       - ${SDD_SKILL:?set the installed sdd-lite folder}:/skill:ro
