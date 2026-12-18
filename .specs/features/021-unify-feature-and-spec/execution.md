@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-07 — Code from the unified plan (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-05, S021-08; T021-07
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 7d98afc
+- **Changed paths:** `skills/sdd-lite/commands/code.md`, `skills/sdd-lite/templates/execution.md`, `skills/sdd-lite/templates/implementation.md`, `skills/sdd-lite/guidelines/quality.md`, `skills/sdd-lite/guidelines/workflow.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Manual trace covered approved and unapproved unified artifacts, unverified dependencies, immutable inputs and template naming; T021-06 recorded SUCCESS.
+- **Decisions:** D-08 — Require both approved Spec and approved Plan at Code entry. Basis: S021-05 and T021-07. Reason: Code must implement a jointly approved unified contract and plan. Alternatives: checking Plan status alone.
+- **Task review:** orchestrator; passed, zero correction rounds; gate rerun and commit paths reviewed
+- **Upstream deficiency:** None
+- **Limits:** Manual trace validates documented procedure, not an end-to-end agent run.
+- **Remaining work / next step:** None.
+
 ## T021-06 — Plan from one approved spec (attempt 1)
 
 - **Kind:** feature task
