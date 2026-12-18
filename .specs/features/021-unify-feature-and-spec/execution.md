@@ -14,3 +14,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Other command procedures and public documentation still reflect legacy flow until their later planned tasks.
 - **Remaining work / next step:** None.
+
+## T021-02 — Make Init migration recoverable (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-03, S021-04, S021-05; T021-02
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 9d621d9
+- **Changed paths:** `skills/sdd-lite/commands/init.md`, `skills/sdd-lite/templates/project-context.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Ran a temporary filesystem simulation with six interruption points, verifying inside-root and outside-root symlink targets and historical artifact and item 020 bytes; manually traced collisions, after-state retries and config/backlog digest checks in the procedure. Verified prerequisite commit 2665060.
+- **Decisions:** D-02 — Store byte-preserving prepared contents and digests in the marker and use same-directory atomic replacement. Basis: S021-04 and T021-02. Reason: retry can distinguish exact before and after states without overwriting edits. Alternatives: recomputing content after interruption.
+- **Task review:** orchestrator; passed, zero correction rounds; gate and symlink path fixture rerun, commit paths reviewed
+- **Upstream deficiency:** None
+- **Limits:** Init is an agent instruction, not executable migration code; the temporary filesystem simulation exercises representative file operations and interruption points rather than an end-to-end agent run.
+- **Remaining work / next step:** None.
