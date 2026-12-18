@@ -1,10 +1,10 @@
 # Validation and quality gates
 
-Consult `.specs/project-context.md` (commands, limits) and `.specs/implementation.md` (conventions) before running checks; never assume tools/services exist. Plan defines task acceptance, focused tests, and gates.
+Consult `.sdd-lite/project-context.md` (commands, limits) and `.sdd-lite/implementation.md` (conventions) before running checks; never assume tools/services exist. Plan defines task acceptance, focused tests, and gates.
 
 ## Tests and implementation checks
 
-- **TDD & characterization:** Write a failing test first for new/corrected behavior; characterize existing behavior before refactoring; refactor with tests green. Keep behavioral tests that fail when protected behavior changes and pass through behavior-preserving refactoring (prefer unit tests for business rules, E2E for main client paths, lowest proving level otherwise). Before completing a feature task, delete passing implementation-only tests added by that feature (per diff), keep failing/pre-existing tests, and log deletions in `execution.md`.
+- **TDD & characterization:** Write a failing test first for new/corrected behavior; characterize existing behavior before refactoring; refactor with tests green. Keep behavioral tests that fail when protected behavior changes and pass through behavior-preserving refactoring (prefer unit tests for business rules, E2E for main client paths, lowest proving level otherwise). Before completing a spec task, delete passing implementation-only tests added by that spec (per diff), keep failing/pre-existing tests, and log deletions in `execution.md`.
 - **Scope & boundaries:** Run focused tests for changed behavior and directly test affected boundaries (domain invariants, persistence/transactions, API/auth, client flows with app active, deployment). Review diffs after writing formatters and keep broad formatting separate from functional changes. Check schema changes against existing data and deployment paths.
 
 ## Stage gates and evidence
