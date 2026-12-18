@@ -239,3 +239,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Init is an agent instruction, not executable migration code; the temporary filesystem simulation exercises representative file operations and interruption points rather than an end-to-end agent run.
 - **Remaining work / next step:** None.
+
+## T021-14 — Cut over ordinary unified runner paths (attempt 2)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-05, S021-07; T021-14
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** ace6609 (prior interrupted cutover: a922375)
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `.autopilot/test_delivery.py` (prior cutover in a922375 also changed these paths)
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 11 tests including normal delivery, resume and guards. The focused delivery test failed before replacing the retired author invocation and passed afterward. `git diff --check` passed. T021-13 recorded SUCCESS.
+- **Decisions:** D-16 — Reject the retired author invocation in the ordinary fake-agent flow. Basis: T021-14 unified ordinary runner paths. Reason: the fixture detects a real invocation that would fail with the retired command. Alternatives: checking paths alone.
+- **Task review:** orchestrator; passed, zero correction rounds; full 11-test gate rerun and both commits reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
