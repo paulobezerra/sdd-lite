@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-04 — Reject legacy layouts in manual commands (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-04; T021-04
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 31ce64d
+- **Changed paths:** `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`, and `skills/sdd-lite/commands/{spec,plan,code,review,bug,backlog,refine,autopilot}.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. A command matrix checked all eight non-Init entry procedures place marker, legacy-only and dual-root guidance before procedure steps; manually traced marker precedence, fresh and new-only cases. T021-02 prerequisite recorded SUCCESS.
+- **Decisions:** D-05 — Put the same short guard first in each command as well as central dispatch and shared workflow. Basis: S021-04 and T021-04. Reason: commands remain safe when invoked directly as files. Alternatives: dispatch-only guard.
+- **Task review:** orchestrator; passed, zero correction rounds; gate and guard placement checks rerun
+- **Upstream deficiency:** None
+- **Limits:** Manual command procedures are instructions, not executables; verification checks placement and state coverage, not an agent invocation.
+- **Remaining work / next step:** None.
+
 ## T021-28 — Restart a standalone legacy feature (attempt 1)
 
 - **Kind:** feature task
