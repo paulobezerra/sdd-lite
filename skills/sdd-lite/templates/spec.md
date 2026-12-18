@@ -6,7 +6,7 @@
 
 **Original backlog ID:** <full ID for a backlog-derived legacy replacement; omit otherwise>
 
-**Legacy source:** <migrated folder, retained branch ref and source commit for a restart; omit otherwise>
+**Legacy source:** <full legacy feature ID, migrated folder, and retained branch ref and exact commit when applicable; omit otherwise. A standalone restart has no original backlog ID.>
 
 ## Objective
 
