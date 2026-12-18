@@ -1,5 +1,7 @@
 # SDD Lite · Refine
 
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
 Prepare backlog items with the owner for unattended delivery (manual commands do not require Docker). Read `.specs/project-context.md`, `.specs/implementation.md`, and [workflow](../guidelines/workflow.md) first.
 
 ## Select and settle

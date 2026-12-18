@@ -12,7 +12,7 @@ Invocation: `$sdd-lite <command> [ID or free text]` (Codex) · `/sdd-lite <comma
 
 ## Dispatch
 
-Take the first word after `sdd-lite` as the command, read **only** that command file (paths relative to this skill's directory), and execute it.
+Take the first word after `sdd-lite` as the command, read **only** that command file (paths relative to this skill's directory), and execute it. Before dispatching any non-Init command, apply the [migration guard](guidelines/workflow.md#migration-guard) before project configuration, setup or any side effect.
 
 | Command | File | Purpose | Artifact (in the user's project) |
 |---|---|---|---|

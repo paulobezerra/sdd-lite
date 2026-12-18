@@ -1,5 +1,7 @@
 # SDD Lite · Plan
 
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
 Turn `spec.md` into deliverable `TNNN-XX` tasks. Read `.specs/project-context.md` (if missing, suggest `$sdd-lite init`), [workflow](../guidelines/workflow.md), [template](../templates/plan.md), Feature, Spec, and relevant code/tests. End after Plan unless later stages were explicitly requested and their gates pass.
 
 ## 1. Prerequisites

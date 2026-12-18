@@ -2,6 +2,10 @@
 
 Paths here are relative to this skill; project artifacts live under `.specs/` in the user's repository (an enabled backlog may retain a documented in-project path).
 
+## Migration guard
+
+Every non-Init command checks the project root before reading configuration, setup, writes, locks, hooks, fetches or branch operations. If `.sdd-lite-migration.json` exists, stop and direct the user to `$sdd-lite init` to resume. With legacy `.specs/` only, stop and direct the user to Init. With both `.specs/` and `.sdd-lite/` and no marker, stop and direct the user to collision recovery; leave both untouched. Check root entries including symlinks. A new-only root without a marker or a fresh project proceeds. Init owns migration and recovery; no ordinary command silently migrates or bypasses this check.
+
 ## Flows and project knowledge
 
 - **Feature:** `Feature → Spec → Plan → Code → Review` (then `Code → Review` for corrections). Folder: `.specs/features/NNN-name/` (`feature.md`, `spec.md`, `plan.md`, `execution.md`, `review.md`, optional `pocs/` with [POC](poc.md) records, and optional `pr.md` owned by feature Review).

@@ -1,5 +1,7 @@
 # SDD Lite · Autopilot
 
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
 `$sdd-lite autopilot [ID ...]` delivers `ready` backlog items unattended inside the isolated container; the script calls AI only to write or judge.
 
 ## Start

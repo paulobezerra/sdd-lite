@@ -1,5 +1,7 @@
 # SDD Lite · Code
 
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
 Code implements Plan (`TNNN-XX`), Bug (`BNNN-XX`), or Review (`R-NN`/`P-NN` in `review.md`) work via a **tech-lead orchestrator** and **workers** (one subagent per task). Read `.specs/project-context.md` (if missing, suggest `$sdd-lite init`), `.specs/implementation.md`, [workflow](../guidelines/workflow.md), and [quality](../guidelines/quality.md). Spec/Bug defines the target; code and tests show the baseline.
 
 ## 1. Parameters and subagent check

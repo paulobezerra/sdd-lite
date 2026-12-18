@@ -1,5 +1,7 @@
 # SDD Lite · Review
 
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
 Audit a feature or bug after Code, or re-audit corrections. Resolve the target from ID/context (`.specs/features/NNN-name/` or `.specs/bugs/NNN-name/`; ask if ambiguous) and write `review.md` **inside that folder**. Read `.specs/project-context.md` (if missing, suggest `$sdd-lite init`), `.specs/implementation.md`, [workflow](../guidelines/workflow.md), [review](../guidelines/review.md), [quality](../guidelines/quality.md), [template](../templates/review.md), and the folder's artifacts (`feature.md`, `spec.md`, `plan.md`, `execution.md` or `bug.md`, `execution.md`). Review records evidence and findings; it never implements corrections, commits, or pushes.
 
 ## 1. Fix the audit baseline

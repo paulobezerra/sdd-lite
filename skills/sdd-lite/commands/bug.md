@@ -1,5 +1,7 @@
 # SDD Lite · Bug
 
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
 Short flow for a **pinpoint bug**: `Bug → Code → Review` (`.specs/bugs/NNN-name/bug.md`, `execution.md`, `review.md`). Read `.specs/project-context.md` (if missing, suggest `$sdd-lite init`), `.specs/implementation.md`, [workflow](../guidelines/workflow.md), [quality](../guidelines/quality.md), and [template](../templates/bug.md). Never add spec/plan files or explore beyond the suspected area. End after Bug unless Code was explicitly requested and its gates pass.
 
 ## 1. Pinpoint triage

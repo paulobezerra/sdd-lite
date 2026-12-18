@@ -1,5 +1,7 @@
 # SDD Lite · Spec
 
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
 Turn a product need and technical decisions into one verifiable `.sdd-lite/specs/NNN-name/spec.md`. Read `.sdd-lite/project-context.md` (if missing, suggest `$sdd-lite init`), `.sdd-lite/implementation.md`, [workflow](../guidelines/workflow.md), [specification](../guidelines/specification.md), and [template](../templates/spec.md). Read [POC policy](../guidelines/poc.md) and [POC template](../templates/poc.md) only when analysis cannot settle a doubt. End after Spec unless later stages were explicitly requested and their gates pass.
 
 ## 1. Resolve intake and establish the baseline
