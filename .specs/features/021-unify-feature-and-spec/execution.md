@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-05 — Guard direct runner entry (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-04, S021-07; T021-05
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 8620e6c
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:** Before implementation, `python3 .autopilot/test_delivery.py MigrationEntryGuardTests` failed on missing guards; after implementation it passed across three rejected layouts and six entry modes with invalid config and hook, Git and lock spies. `sh -n skills/sdd-lite/scripts/host-deliver.sh`, Python compile and `git diff --check` passed. T021-02 recorded SUCCESS.
+- **Decisions:** D-06 — Guard at shell entry and Python module initialization, using lexists semantics for root entries. Basis: S021-04 and T021-05. Reason: helper modes stop before configuration and broken symlinks cannot hide a collision. Alternatives: post-configuration validation.
+- **Task review:** orchestrator; passed, zero correction rounds; focused guard gate rerun and commit paths reviewed
+- **Upstream deficiency:** None
+- **Limits:** The full legacy runner suite is deferred as required by T021-05 until T021-14; the existing v1 runner used for 021 delivery is not modified by this checkout.
+- **Remaining work / next step:** None.
+
 ## T021-04 — Reject legacy layouts in manual commands (attempt 1)
 
 - **Kind:** feature task
