@@ -185,7 +185,7 @@ fi
 if [ "$DELIVERY_PACE" = "end-of-run" ]; then
   _batch_rc=0
   # shellcheck disable=SC2086
-  run_deliver $ITEMS || _batch_rc=$?
+  run_deliver --host-batch $ITEMS || _batch_rc=$?
   fetch_origin || true
 
   _delivered_lines=$(
@@ -221,6 +221,9 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
         die "DELIVERY_FAILED (verify_run)"
       fi
     fi
+    # Mark only the items whose batch hook and optional verifier succeeded.
+    # shellcheck disable=SC2086
+    run_deliver --mark-batch-delivered $_delivered_items || die "could not record host delivery"
   fi
 
   log "HOST_FINISHED (container exit $_batch_rc)"

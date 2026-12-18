@@ -62,9 +62,10 @@ if os.environ.get("FAKE_BLOCK_ITEM") == item:
     print(json.dumps({"result": "blocked", "is_error": True}))
     sys.exit(1)
 
-if "spec" in prompt and "plan" in prompt:
+if "then plan" in prompt:
     assert not re.search(r"\bfeature\s+\d{3}", prompt), "retired feature command in author prompt"
-    (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
+    if not (folder / "spec.md").exists():
+        (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
     (folder / "plan.md").write_text(
         f"# PLAN — {item}\n\n**Status:** proposed\n\n- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n"
     )
@@ -168,6 +169,113 @@ def setup_project(tmp: pathlib.Path, delivery_sh: str, extra_env=None):
     if extra_env:
         env.update(extra_env)
     return origin, repo, run, host_run, env
+
+
+class MappedReplacementTests(unittest.TestCase):
+    def test_registered_seed_is_adopted_with_new_approval(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            origin, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+            (repo / ".sdd-lite").mkdir()
+            (repo / ".sdd-lite/project-context.md").write_text("# migrated context\n")
+            git(repo, "add", ".sdd-lite/project-context.md")
+            git(repo, "commit", "-qm", "migrated context")
+            git(repo, "switch", "-q", "-c", "feature/001-old")
+            old = repo / ".specs/features/001-old/feature.md"
+            old.parent.mkdir(parents=True)
+            old.write_text("# legacy\n")
+            git(repo, "add", str(old.relative_to(repo)))
+            git(repo, "commit", "-qm", "old")
+            git(repo, "switch", "-q", "main")
+            git(repo, "switch", "-q", "-c", "spec/003-new")
+            spec = repo / ".sdd-lite/specs/003-new/spec.md"
+            spec.parent.mkdir(parents=True)
+            spec.write_text("# new\n\n**Status:** proposed\n\n**Original backlog ID:** 001-old\n")
+            git(repo, "add", str(spec.relative_to(repo)))
+            git(repo, "commit", "-qm", "seed")
+            seed = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-q", "main")
+            context = repo / ".sdd-lite/project-context.md"
+            context.parent.mkdir(parents=True, exist_ok=True)
+            context.write_text("## Legacy replacement mappings\n\n| Original backlog ID | Replacement spec ID | Seed commit | Readiness |\n|---|---|---|---|\n" + f"| 001-old | 003-new | {seed} | pending |\n")
+            git(repo, "add", str(context.relative_to(repo)))
+            git(repo, "commit", "-qm", "register pending")
+            pending = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-old"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(pending.returncode, 0, pending.stdout + pending.stderr)
+            context.write_text(context.read_text().replace("| pending |", "| ready |"))
+            git(repo, "add", str(context.relative_to(repo)))
+            git(repo, "commit", "-qm", "register ready")
+            git(repo, "push", "-q", str(origin), "main")
+            run.mkdir(exist_ok=True)
+            (run / "001.approval").write_text(seed)
+            git(repo, "switch", "-q", "spec/003-new")
+            (repo / "extra.txt").write_text("changed seed\n")
+            git(repo, "add", "extra.txt")
+            git(repo, "commit", "-qm", "change seed")
+            git(repo, "switch", "-q", "main")
+            rejected = subprocess.run(["sh", str(HOST_DELIVER), "001-old"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+            self.assertIn("head differs", rejected.stdout + rejected.stderr)
+            self.assertFalse((run / "v2-001-old--003-new.owner").exists())
+            git(repo, "update-ref", "refs/heads/spec/003-new", seed)
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-old"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((run / "v2-001-old--003-new.approval").exists())
+            self.assertNotEqual((run / "v2-001-old--003-new.approval").read_text(), seed)
+            self.assertTrue((run / "v2-001-old--003-new.delivered").exists())
+            retry = subprocess.run(["sh", str(HOST_DELIVER), "001-old"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+            self.assertIn("already delivered", retry.stdout)
+
+    def test_failed_batch_hook_does_not_mark_host_delivery(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, repo, run, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { return 1; }\n")
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-a", "002-b:001-a"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((run / "001.private-ready").exists())
+            self.assertTrue((run / "002.private-ready").exists())
+            self.assertFalse((run / "001.delivered").exists())
+            self.assertFalse((run / "002.delivered").exists())
+
+    def test_verified_integrated_legacy_completion_is_not_restarted(self):
+        with tempfile.TemporaryDirectory() as td:
+            origin, repo, run, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+            git(repo, "switch", "-q", "-c", "feature/001-old")
+            folder = repo / ".specs/features/001-old"
+            folder.mkdir(parents=True)
+            (folder / "feature.md").write_text("# old\n")
+            (folder / "review.md").write_text("# review\n\n**Status:** complete\n")
+            git(repo, "add", ".specs")
+            git(repo, "commit", "-qm", "reviewed legacy work")
+            git(repo, "switch", "-q", "main")
+            git(repo, "merge", "-q", "--no-ff", "feature/001-old", "-m", "integrate legacy")
+            migrated = repo / ".sdd-lite/specs"
+            migrated.mkdir(parents=True)
+            (repo / ".specs/features/001-old").rename(migrated / "001-old")
+            (repo / ".specs/features").rmdir()
+            (repo / ".specs").rmdir()
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "migrate")
+            git(repo, "push", "-q", str(origin), "main")
+            run.mkdir()
+            (run / "001.delivered").write_text(git(repo, "rev-parse", "HEAD"))
+            result = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-old"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unregistered_retained_legacy_branch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, repo, _, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+            git(repo, "switch", "-q", "-c", "feature/001-old")
+            legacy = repo / ".specs/features/001-old/feature.md"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text("# old feature\n\n**Status:** approved\n")
+            git(repo, "add", str(legacy.relative_to(repo)))
+            git(repo, "commit", "-qm", "legacy intake")
+            git(repo, "switch", "-q", "main")
+            blocked = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-old"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(blocked.returncode, 0, blocked.stdout + blocked.stderr)
+            clean = subprocess.run(["sh", str(HOST_DELIVER), "--check", "002-new"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
 
 
 class DeliverySimulationTests(unittest.TestCase):

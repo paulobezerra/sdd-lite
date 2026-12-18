@@ -389,6 +389,101 @@ def call(name, prompt, totals, tier, schema=None, avoid=(), session_state=None):
 
 # Delivery
 
+# Legacy work is discovered from committed integration and retained branch trees.
+def tree_file(ref, path):
+    result = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def historical_completion(item, ref, legacy_id):
+    """A committed complete review plus an integrated delivery marker proves old work."""
+    marker = RUN / f"{item[:3]}.delivered"
+    if not marker.is_file():
+        return False
+    sha = marker.read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or not is_ancestor(sha, f"refs/heads/{BASE}"):
+        return False
+    root = ".sdd-lite/specs" if ref == f"refs/heads/{BASE}" else ".specs/features"
+    review = tree_file(ref, f"{root}/{legacy_id}/review.md") or ""
+    if not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+        return False
+    if re.search(r"(?i)\*\*Status:\*\*\s*(?:open|pending|corrections pending)\b", review.split("## Findings", 1)[-1]):
+        return False
+    return ref == f"refs/heads/{BASE}" or is_ancestor(ref, sha)
+
+
+def replacement_for(item):
+    context = tree_file(f"refs/heads/{BASE}", ".sdd-lite/project-context.md") or ""
+    rows = []
+    section = context.split("## Legacy replacement mappings", 1)[-1].split("\n## ", 1)[0] if "## Legacy replacement mappings" in context else ""
+    for line in section.splitlines():
+        cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 4 and re.fullmatch(r"\d{3}-[A-Za-z0-9._-]+", cells[0]):
+            rows.append(cells)
+    if len({row[0] for row in rows}) != len(rows) or len({row[1] for row in rows}) != len(rows):
+        raise Stop("conflicting legacy replacement mappings")
+    mapping = next((row for row in rows if row[0] == item), None)
+    refs = git("for-each-ref", "--format=%(refname:short)", "refs/heads/feature/").splitlines()
+    matches = []
+    for ref in refs:
+        listing = git("ls-tree", "-r", "--name-only", ref, "--", ".specs/features/").splitlines()
+        candidates = [path for path in listing if re.fullmatch(r"\.specs/features/[^/]+/feature\.md", path)]
+        found = False
+        for path in candidates:
+            legacy_id = path.split("/")[2]
+            content = tree_file(ref, path) or ""
+            if legacy_id == item or re.search(r"(?m)^\*\*Original backlog ID:\*\*\s*`?" + re.escape(item) + r"`?\s*$", content):
+                matches.append((ref, legacy_id, content)); found = True
+        if ref == f"feature/{item}" and not found:
+            raise Stop(f"retained legacy branch {ref} has no readable intake")
+    integration = f"refs/heads/{BASE}"
+    for path in git("ls-tree", "-r", "--name-only", integration, "--", ".sdd-lite/specs/").splitlines():
+        if not re.fullmatch(r"\.sdd-lite/specs/[^/]+/feature\.md", path):
+            continue
+        legacy_id = path.split("/")[2]
+        content = tree_file(integration, path) or ""
+        if legacy_id == item or re.search(r"(?m)^\*\*Original backlog ID:\*\*\s*`?" + re.escape(item) + r"`?\s*$", content):
+            matches.append((integration, legacy_id, content))
+    if len({(legacy_id, content) for _, legacy_id, content in matches}) > 1:
+        raise Stop("ambiguous legacy work: " + ", ".join(ref for ref, _, _ in matches))
+    if matches and not mapping:
+        if not all(historical_completion(item, ref, legacy_id) for ref, legacy_id, _ in matches):
+            raise Stop(f"{item}: unfinished legacy work requires a registered replacement and Refine")
+    if not mapping:
+        return item, None
+    if not matches:
+        raise Stop(f"{item}: replacement mapping has no matching legacy intake")
+    original, replacement, seed, readiness = mapping
+    if not re.fullmatch(r"\d{3}-[A-Za-z0-9._-]+", replacement) or not re.fullmatch(r"[0-9a-f]{40}", seed) or readiness != "ready":
+        raise Stop(f"{item}: invalid or unready legacy replacement mapping")
+    return replacement, seed
+
+
+def state_path(item, suffix):
+    replacement, seed = replacement_for(item)
+    key = f"v2-{item}--{replacement}" if seed else item[:3]
+    return RUN / f"{key}.{suffix}"
+
+
+def verify_seed(item, replacement, seed):
+    branch = f"spec/{replacement}"
+    if git("rev-parse", "--verify", f"refs/heads/{branch}") != seed:
+        raise Stop(f"{item}: replacement head differs from pinned seed")
+    parents = git("rev-list", "--parents", "-n", "1", seed).split()
+    if len(parents) != 2 or not is_ancestor(parents[1], f"refs/heads/{BASE}"):
+        raise Stop(f"{item}: invalid replacement seed parent")
+    if tree_file(parents[1], ".sdd-lite/project-context.md") is None or subprocess.run(["git", "cat-file", "-e", f"{parents[1]}:.specs"], capture_output=True).returncode == 0 or tree_file(parents[1], ".sdd-lite-migration.json") is not None:
+        raise Stop(f"{item}: seed parent is not a migrated integration commit")
+    path = f".sdd-lite/specs/{replacement}/spec.md"
+    if git("diff-tree", "--no-commit-id", "--name-status", "-r", seed).splitlines() != [f"A\t{path}"]:
+        raise Stop(f"{item}: seed must contain only its proposed spec")
+    content = tree_file(seed, path) or ""
+    if not re.search(r"\*\*Status:\*\*\s*proposed\b", content) or not re.search(r"(?m)^\*\*Original backlog ID:\*\*\s*`?" + re.escape(item) + r"`?\s*$", content):
+        raise Stop(f"{item}: replacement seed lacks proposed status or original backlink")
+    if git("status", "--porcelain"):
+        raise Stop(f"{item}: replacement seed requires a clean checkout")
+
+
 def status(path):
     found = re.search(r"\*\*Status:\*\* *([^·\n]+)", path.read_text()) if path.exists() else None
     return found[1].strip() if found else "missing"
@@ -441,7 +536,8 @@ def commit(message, paths):
         git("commit", "-qm", message, "--only", "--", *map(str, paths))
 
 
-def plan(item, folder, rules, totals):
+def plan(item, folder, rules, totals, original=None):
+    original = original or item
     number, paths = item[:3], [folder / f"{stage}.md" for stage in ("spec", "plan")]
     authors, draft_session, extra = set(), {}, "The two artifacts already exist; complete and revise them. " if paths[0].exists() else ""
     for attempt in (1, 2, 3):
@@ -461,7 +557,7 @@ def plan(item, folder, rules, totals):
         judged_head, judged_branch = git("rev-parse", "HEAD"), git("branch", "--show-current")
         try:
             answer, _ = call(f"{number} approver",
-                         f"You are the independent approver. Read spec.md and plan.md in {folder}, item {number} of the project backlog, .sdd-lite/project-context.md, .sdd-lite/implementation.md and the files the plan touches. Do not edit anything. "
+                         f"You are the independent approver. Read spec.md and plan.md in {folder}, original item {original} of the project backlog, replacement {item}, .sdd-lite/project-context.md, .sdd-lite/implementation.md and the files the plan touches. Do not edit anything. "
                          "Approve if both are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
                          "Both are still proposed because you approve them together; this is not a defect. "
                          "Set mechanical to true only if the whole plan is repetitive work that needs no judgment, such as renames or boilerplate.",
@@ -479,7 +575,7 @@ def plan(item, folder, rules, totals):
             raise Stop("spec and plan not approved")
         extra = "The two artifacts already exist; revise them as the approver asked: " + reason
     if answer["mechanical"]:
-        (RUN / f"{number}.mechanical").touch()
+        state_path(original, "mechanical").touch()
     for path, text in written.items():
         text, count = re.subn(r"(\*\*Status:\*\* *)[^·\n]*?( *(?:·|\n))", r"\1approved\2", text, count=1)
         if not count:
@@ -488,8 +584,8 @@ def plan(item, folder, rules, totals):
     if not git("branch", "--show-current").startswith(f"spec/{number}"):
         raise Stop("the spec branch was not created")
     commit(f"docs({number}): approve spec and plan", paths)
-    (RUN / f"{number}.approval").write_text(git("rev-parse", "HEAD"))
-    (RUN / f"{number}.owner").write_text(json.dumps({"branch": git("branch", "--show-current"), "head": git("rev-parse", "HEAD")}))
+    state_path(original, "approval").write_text(git("rev-parse", "HEAD"))
+    state_path(original, "owner").write_text(json.dumps({"branch": git("branch", "--show-current"), "head": git("rev-parse", "HEAD")}))
 
 
 def verify_approved_snapshot(folder, approval):
@@ -499,13 +595,23 @@ def verify_approved_snapshot(folder, approval):
             raise Stop("approved snapshot changed")
 
 
-def deliver(item, totals, defer_integrate=False):
-    number, folder = item[:3], pathlib.Path(".sdd-lite/specs", item)
-    rules = (f"You run unattended; nobody can answer questions. Backlog item {number} is ready: the user already approved its decisions and delegated stage approval to a separate approver. "
+def deliver(item, totals, defer_integrate=False, host_batch=False):
+    replacement, seed = replacement_for(item)
+    number, folder = replacement[:3], pathlib.Path(".sdd-lite/specs", replacement)
+    rules = (f"Original backlog ID: {item}; replacement spec ID: {replacement}. "
+             f"You run unattended; nobody can answer questions. Backlog item {item} is ready: the user already approved its decisions and delegated stage approval to a separate approver. "
              "Decide the remaining technical details yourself, choosing the simplest solution, and record them. Deliver only what the item asks. "
              "Local commits are authorized; never push. Keep the `**Status:**` field and its values in English. Do only what is requested here. ")
     branch = git("branch", "--list", f"spec/{number}-*", "--format=%(refname:short)").split("\n")[0]
-    owner = RUN / f"{number}.owner"
+    owner = state_path(item, "owner")
+    if seed and branch != f"spec/{replacement}":
+        raise Stop(f"{item}: registered replacement branch is missing or ambiguous")
+    if seed and branch and not owner.exists():
+        for suffix in ("approval", "mechanical", "ready-to-deliver", "private-ready", "delivered"):
+            if state_path(item, suffix).exists():
+                raise Stop(f"{item}: replacement has an existing checkpoint")
+        verify_seed(item, replacement, seed)
+        owner.write_text(json.dumps({"branch": branch, "head": seed}))
     if branch:
         if not owner.exists():
             raise Stop("retained branch is not owned by this run")
@@ -520,13 +626,13 @@ def deliver(item, totals, defer_integrate=False):
                 subprocess.run(["git", "merge", "--abort"], capture_output=True)
                 raise Stop(f"{branch} conflicts with the delivered items")
     else:
-        branch = f"spec/{item}"
+        branch = f"spec/{replacement}"
         git("switch", "-q", "-c", branch, f"origin/{BASE}")
         owner.write_text(json.dumps({"branch": branch, "head": git("rev-parse", "HEAD")}))
     # The approval is this script's own commit; a Status written by an author does not count.
-    approval = RUN / f"{number}.approval"
+    approval = state_path(item, "approval")
     if not approval.exists():
-        plan(item, folder, rules, totals)
+        plan(replacement, folder, rules, totals, original=item)
     elif not is_ancestor(approval.read_text().strip(), "HEAD"):
         raise Stop("approved snapshot is not an ancestor")
     verify_approved_snapshot(folder, approval.read_text().strip())
@@ -535,7 +641,7 @@ def deliver(item, totals, defer_integrate=False):
             break
         # One task needs no orchestrator, worker or task review: the independent Review follows.
         direct = len(tasks_of(folder)) == 1
-        tier = "top" if attempt == 2 else "cheap" if (RUN / f"{number}.mechanical").exists() else "medium"
+        tier = "top" if attempt == 2 else "cheap" if state_path(item, "mechanical").exists() else "medium"
         totals["worker"] = not direct
         call(f"{number} code", f"{{skill}} code all {number} agent={'none' if direct else '{worker}'}\n\n{rules}Finish every task before ending."
              + (" The plan has a single task: implement it yourself and skip the separate task review." if direct else ""), totals, tier)
@@ -593,16 +699,17 @@ def deliver(item, totals, defer_integrate=False):
     if defer_integrate:
         head = git("rev-parse", "HEAD")
         branch = git("branch", "--show-current")
-        (RUN / f"{number}.ready-to-deliver").write_text(json.dumps({"item": item, "branch": branch, "head": head}))
+        state_path(item, "ready-to-deliver").write_text(json.dumps({"item": item, "branch": branch, "head": head}))
         log(f"{item}: READY_FOR_DELIVERY ({branch} {head[:7]})")
     else:
         private_update(git("rev-parse", "HEAD"))
-        (RUN / f"{number}.delivered").write_text(git("rev-parse", "HEAD"))
+        state_path(item, "private-ready" if host_batch else "delivered").write_text(git("rev-parse", "HEAD"))
 
 
 def checkpoint(item, dry_run=False):
-    number, folder = item[:3], pathlib.Path(".sdd-lite/specs", item)
-    owner = RUN / f"{number}.owner"
+    replacement, _ = replacement_for(item)
+    number, folder = replacement[:3], pathlib.Path(".sdd-lite/specs", replacement)
+    owner = state_path(item, "owner")
     if not owner.exists():
         return
     ownership = json.loads(owner.read_text())
@@ -651,7 +758,7 @@ def prepare(items):
     if changes:
         owned = False
         for item in items:
-            marker = RUN / f"{item[:3]}.owner"
+            marker = state_path(item, "owner")
             if marker.exists():
                 info = json.loads(marker.read_text())
                 owned = owned or (info["branch"] == branch and is_ancestor(info["head"], "HEAD"))
@@ -659,7 +766,7 @@ def prepare(items):
             problems.append("the project has uncommitted changes")
         else:
             try:
-                checkpoint(next(item for item in items if (RUN / f"{item[:3]}.owner").exists() and json.loads((RUN / f"{item[:3]}.owner").read_text())["branch"] == branch), dry_run=True)
+                checkpoint(next(item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch), dry_run=True)
             except Stop:
                 problems.append("uncommitted changes are outside the owned item scope")
     if pathlib.Path(git("remote", "get-url", "origin").removeprefix("file://")).resolve() != PRIVATE.resolve():
@@ -726,7 +833,7 @@ def is_private_ancestor(older, newer=None):
 
 
 def delivered(item):
-    marker = RUN / f"{item[:3]}.delivered"
+    marker = state_path(item, "delivered")
     if not marker.exists():
         return False
     sha = marker.read_text().strip()
@@ -735,6 +842,23 @@ def delivered(item):
     if private_has_base():
         return is_private_ancestor(sha)
     return is_ancestor(sha, f"origin/{BASE}")
+
+
+def privately_ready(item):
+    marker = state_path(item, "private-ready")
+    return marker.exists() and bool(marker.read_text().strip()) and private_has_base() and is_private_ancestor(marker.read_text().strip())
+
+
+def cmd_mark_batch_delivered(args):
+    for argument in args:
+        item = argument.partition(":")[0]
+        if privately_ready(item):
+            marker = state_path(item, "private-ready")
+            state_path(item, "delivered").write_text(marker.read_text())
+            marker.unlink()
+        elif not delivered(item):
+            raise Stop(f"{item}: missing private readiness")
+    return 0
 
 
 def cmd_is_delivered(args):
@@ -751,7 +875,7 @@ def cmd_ready_info(args):
         return 1
     item = args[0].partition(":")[0]
     number = item[:3]
-    ready_file = RUN / f"{number}.ready-to-deliver"
+    ready_file = state_path(item, "ready-to-deliver")
     if not ready_file.exists():
         print(f"{item}: missing {ready_file}", file=sys.stderr)
         return 1
@@ -759,7 +883,7 @@ def cmd_ready_info(args):
         data = json.loads(ready_file.read_text())
         branch = data["branch"]
         head = data["head"]
-        if data.get("item") != item or not isinstance(branch, str) or not branch.startswith(f"spec/{number}-") or not isinstance(head, str):
+        if data.get("item") != item or not isinstance(branch, str) or not branch == f"spec/{replacement_for(item)[0]}" or not isinstance(head, str):
             raise ValueError("invalid ready-to-deliver metadata")
         git("rev-parse", "--verify", f"{head}^{{commit}}")
     except (OSError, ValueError, KeyError, TypeError, Stop) as error:
@@ -785,8 +909,8 @@ def cmd_mark_delivered(args):
     remote_tip = remote.stdout.strip() if remote.returncode == 0 else ""
     target = remote_tip if (remote_tip and remote_tip != old and is_ancestor(old, remote_tip)) else head_sha
     private_update(target)
-    (RUN / f"{number}.delivered").write_text(target)
-    (RUN / f"{number}.ready-to-deliver").unlink(missing_ok=True)
+    state_path(item, "delivered").write_text(target)
+    state_path(item, "ready-to-deliver").unlink(missing_ok=True)
     log(f"{item}: MARKED_DELIVERED ({target[:7]})")
     return 0
 
@@ -796,12 +920,12 @@ def cmd_delivered_list(args):
     entries = []
     for idx, arg in enumerate(args):
         item = arg.partition(":")[0]
-        if not delivered(item):
+        if not delivered(item) and not privately_ready(item):
             continue
-        number = item[:3]
-        sha = (RUN / f"{number}.delivered").read_text().strip()
+        number = replacement_for(item)[0][:3]
+        sha = state_path(item, "delivered" if delivered(item) else "private-ready").read_text().strip()
         branches = [b for b in git("branch", "--list", f"spec/{number}-*", "--format=%(refname:short)").splitlines() if b]
-        branch = branches[0] if branches else f"spec/{item}"
+        branch = branches[0] if branches else f"spec/{replacement_for(item)[0]}"
         entries.append((idx, item, branch, sha))
 
     def compare(a, b):
@@ -820,6 +944,8 @@ def cmd_delivered_list(args):
 
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--mark-batch-delivered":
+        return cmd_mark_batch_delivered(argv[1:])
     if argv and argv[0] == "--is-delivered":
         return cmd_is_delivered(argv[1:])
     if argv and argv[0] == "--ready-info":
@@ -828,41 +954,48 @@ def main():
         return cmd_mark_delivered(argv[1:])
     if argv and argv[0] == "--delivered-list":
         return cmd_delivered_list(argv[1:])
+    host_batch = "--host-batch" in argv
     defer_integrate = "--defer-integrate" in argv
-    arguments = [argument for argument in argv if argument not in ("--check", "--defer-integrate")]
+    arguments = [argument for argument in argv if argument not in ("--check", "--defer-integrate", "--host-batch")]
     items = {name: [need for need in needs.split(",") if need] for name, _, needs in (argument.partition(":") for argument in arguments)}
     if not items:
         raise Stop("no items given")
+    for item, needs in items.items():
+        replacement, seed = replacement_for(item)
+        if seed and not state_path(item, "owner").exists() and not state_path(item, "delivered").exists():
+            verify_seed(item, replacement, seed)
+        for need in needs:
+            replacement_for(need)
     problems = prepare(items)
     if problems or "--check" in sys.argv:
         log("CHECK " + ("; ".join(problems) or "OK"))
         return bool(problems)
     if git("status", "--porcelain"):
         branch = git("branch", "--show-current")
-        checkpoint(next(item for item in items if (RUN / f"{item[:3]}.owner").exists() and json.loads((RUN / f"{item[:3]}.owner").read_text())["branch"] == branch))
+        checkpoint(next(item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch))
     began, blocked = time.time(), []
     log(f"STARTED {', '.join(items)}")
     for item, needs in items.items():
-        if delivered(item):
-            log(f"{item}: already delivered")
+        if delivered(item) or (host_batch and privately_ready(item)):
+            log(f"{item}: already delivered or privately ready")
             continue
         if set(needs) & set(blocked):
             log(f"{item}: skipped, depends on {', '.join(set(needs) & set(blocked))}")
             blocked.append(item)
             continue
-        if any(not delivered(need) for need in needs):
+        if any(not delivered(need) and not (host_batch and privately_ready(need)) for need in needs):
             blocked.append(item)
             log(f"{item}: skipped, missing dependency")
             continue
         totals = {"start": time.time()}
         log(f"{item}: start")
         try:
-            deliver(item, totals, defer_integrate=defer_integrate)
+            deliver(item, totals, defer_integrate=defer_integrate, host_batch=host_batch)
             result = "DELIVERED"
         except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
             blocked.append(item)
             result = f"BLOCKED: {excerpt(error)}"
-            if git("branch", "--show-current").startswith(f"spec/{item[:3]}-"):
+            if git("branch", "--show-current").startswith(f"spec/{replacement_for(item)[0][:3]}-"):
                 checkpoint(item)
             elif git("status", "--porcelain"):
                 raise Stop(f"{result}; it left uncommitted changes outside its spec branch")
