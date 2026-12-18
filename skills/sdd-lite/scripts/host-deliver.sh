@@ -1,6 +1,20 @@
 #!/bin/sh
 set -eu
 
+# Guard before config, lock creation, hook sourcing, Git or any setup.
+if [ -e .sdd-lite-migration.json ] || [ -L .sdd-lite-migration.json ]; then
+  printf '%s\n' 'Migration interrupted; run $sdd-lite init.' >&2
+  exit 1
+fi
+if [ -e .specs ] || [ -L .specs ]; then
+  if [ -e .sdd-lite ] || [ -L .sdd-lite ]; then
+    printf '%s\n' 'Layout collision: both .specs and .sdd-lite exist; resolve the collision before retrying.' >&2
+  else
+    printf '%s\n' 'Legacy layout; run $sdd-lite init.' >&2
+  fi
+  exit 1
+fi
+
 # SDD Lite host-side delivery runner.
 # Usage: host-deliver.sh [--check] ITEM[:DEPENDS_ON,...] ...
 

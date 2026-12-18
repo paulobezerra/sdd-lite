@@ -18,6 +18,21 @@ import time
 import tempfile
 import uuid
 
+def guard_migration_layout():
+    """Reject incomplete or unexplained legacy layouts before configuration or I/O."""
+    marker = os.path.lexists(".sdd-lite-migration.json")
+    legacy = os.path.lexists(".specs")
+    current = os.path.lexists(".sdd-lite")
+    if marker or (legacy and not current):
+        print("Migration required or interrupted; run $sdd-lite init.", file=sys.stderr)
+        raise SystemExit(1)
+    if legacy and current:
+        print("Layout collision: both .specs and .sdd-lite exist; resolve the collision before retrying.", file=sys.stderr)
+        raise SystemExit(1)
+
+
+guard_migration_layout()
+
 RUN = pathlib.Path(os.environ.get("SDD_RUN", "/workspace/run"))
 PRIVATE, LOG = RUN / "private.git", RUN / "logbook.md"
 CONFIG = json.loads(pathlib.Path(".autopilot/autopilot.json").read_text())

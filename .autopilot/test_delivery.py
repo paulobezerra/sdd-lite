@@ -449,5 +449,39 @@ def run_check(env, repo):
     )
 
 
+
+class MigrationEntryGuardTests(unittest.TestCase):
+    def test_rejected_layouts_stop_before_side_effects(self):
+        for layout in ("legacy", "marker", "dual"):
+            for command in ("host", "python", "is-delivered", "ready-info", "mark-delivered", "delivered-list"):
+                with self.subTest(layout=layout, command=command), tempfile.TemporaryDirectory() as temp:
+                    repo = pathlib.Path(temp)
+                    if layout in ("legacy", "dual"):
+                        (repo / ".specs").mkdir()
+                    if layout == "dual":
+                        (repo / ".sdd-lite").mkdir()
+                    if layout == "marker":
+                        (repo / ".sdd-lite-migration.json").write_text("{}")
+                    (repo / ".autopilot").mkdir()
+                    (repo / ".autopilot/autopilot.json").write_text("invalid config")
+                    (repo / ".autopilot/delivery.sh").write_text("touch hook-ran\n")
+                    bin_dir = repo / "bin"
+                    bin_dir.mkdir()
+                    spy = bin_dir / "git"
+                    spy.write_text("#!/bin/sh\ntouch git-ran\nexit 99\n")
+                    spy.chmod(0o755)
+                    env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                               SDD_RUN=str(repo / "run"), SDD_HOST_RUN=str(repo / "host-run"))
+                    args = (["sh", str(HOST_DELIVER), "001-x"] if command == "host" else
+                            ["python3", str(DELIVER_PY), *({"python": ["001-x"], "is-delivered": ["--is-delivered", "001-x"], "ready-info": ["--ready-info", "001-x"], "mark-delivered": ["--mark-delivered", "001-x", "abc"], "delivered-list": ["--delivered-list"]}[command])])
+                    result = subprocess.run(args, cwd=repo, env=env, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    message = result.stdout + result.stderr
+                    self.assertIn("collision" if layout == "dual" else "init", message.lower())
+                    self.assertFalse((repo / "host-run").exists())
+                    self.assertFalse((repo / "run").exists())
+                    self.assertFalse((repo / "git-ran").exists())
+                    self.assertFalse((repo / "hook-ran").exists())
+
 if __name__ == "__main__":
     unittest.main()
