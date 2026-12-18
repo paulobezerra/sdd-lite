@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-29 — Move Refine POC paths to the unified layout (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-03, S021-08; T021-29
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 63bf9aa
+- **Changed paths:** `skills/sdd-lite/commands/refine.md`, `skills/sdd-lite/guidelines/poc.md`, `skills/sdd-lite/templates/poc.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Manual path trace mapped default `.sdd-lite/backlog.md` to `.sdd-lite/pocs/` and a custom backlog target to its sibling `pocs/`; checked symlink and safety instructions. T021-02 recorded SUCCESS.
+- **Decisions:** D-13 — Resolve the backlog symlink target before selecting its sibling POC directory. Basis: S021-03 and T021-29. Reason: the record stays beside the actual configured backlog while avoiding writes outside the project. Alternatives: using the link parent.
+- **Task review:** orchestrator; passed, zero correction rounds; gate rerun and default/custom path instructions reviewed
+- **Upstream deficiency:** None
+- **Limits:** Path trace validates instructions, not an end-to-end Refine agent run.
+- **Remaining work / next step:** None.
+
 ## T021-11 — Refine mapped replacement readiness (attempt 1)
 
 - **Kind:** feature task
