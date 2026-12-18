@@ -4,6 +4,8 @@
 
 **Branch:** `fix/NNN-name` <record the effective local branch>.
 
+<Store this bug record at `.sdd-lite/bugs/NNN-name/bug.md`; its short flow continues through Code and Review without a Spec or Plan.>
+
 ## Problem
 
 <observed behavior vs expected behavior; who is affected; severity>
