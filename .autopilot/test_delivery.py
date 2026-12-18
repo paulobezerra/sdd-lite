@@ -411,6 +411,61 @@ deliver_run() {{ touch "{hook_spy}"; }}
             self.assertFalse(any(spy.exists() for spy in (hook_spy, git_spy, container_spy)))
 
 
+class LocalReleaseDraftTests(unittest.TestCase):
+    def test_first_success_creates_untracked_draft_and_handles_failures(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            origin, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+            env["PATH"] = f"{env['FAKE_BIN']}:{env['PATH']}"
+            # Configure origin -> private.git for direct local deliver.py run
+            private = run / "private.git"
+            run.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(private)], check=True)
+            subprocess.run(["git", "remote", "set-url", "origin", str(private)], cwd=repo, check=True)
+            subprocess.run(["git", "push", "-q", "-u", "origin", "main"], cwd=repo, check=True)
+            public_before = subprocess.run(["git", "--git-dir", str(origin), "rev-parse", "refs/heads/main"], check=True, capture_output=True, text=True).stdout.strip()
+
+            # Failed item creates no draft
+            fail_env = {**env, "FAKE_BLOCK_ITEM": "001-first"}
+            failed = subprocess.run(["python3", str(DELIVER_PY), "001-first"], cwd=repo, env=fail_env, capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            draft = repo / ".sdd-lite/specs/release-main/pr.md"
+            self.assertFalse(draft.exists())
+
+            # First successful direct local run creates untracked draft without touching public integration
+            ok = subprocess.run(["python3", str(DELIVER_PY), "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertTrue(draft.exists())
+            content = draft.read_text()
+            self.assertIn("001-first", content)
+            self.assertIn("spec/001-first", content)
+            self.assertIn("direct local delivery", content)
+            status_out = subprocess.run(["git", "status", "--porcelain", "--", str(draft)], cwd=repo, check=True, capture_output=True, text=True).stdout
+            self.assertTrue(status_out.startswith("?? "), status_out)
+            public_after = subprocess.run(["git", "--git-dir", str(origin), "rev-parse", "refs/heads/main"], check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(public_before, public_after)
+
+            # Existing destination is refused without overwriting
+            draft.write_text("existing-draft\n")
+            collision = subprocess.run(["python3", str(DELIVER_PY), "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(collision.returncode, 0)
+            self.assertEqual(draft.read_text(), "existing-draft\n")
+
+            # Missing delivery evidence refuses without creating draft
+            draft.unlink()
+            check_missing = subprocess.run(
+                ["python3", "-c", f"import importlib.util, sys; sys.path.insert(0, '{DELIVER_PY.parent}'); spec=importlib.util.spec_from_file_location('d', '{DELIVER_PY}'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); m.finalize_local_draft(['001-missing'])"],
+                cwd=repo, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(check_missing.returncode, 0)
+            self.assertFalse(draft.exists())
+
+            # Host flags (--host-batch / --defer-integrate) never finalize a local draft
+            host_call = subprocess.run(["python3", str(DELIVER_PY), "--host-batch", "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(host_call.returncode, 0, host_call.stdout + host_call.stderr)
+            self.assertFalse(draft.exists())
+
+
 class ReleaseNameTests(unittest.TestCase):
     def test_branch_validation_normalization_and_length(self):
         with tempfile.TemporaryDirectory() as td:

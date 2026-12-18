@@ -958,6 +958,101 @@ def delivery_sections(args):
     return sections
 
 
+def collect_local_draft_evidence(requested_items):
+    entries = []
+    seen = set()
+    for item in requested_items:
+        if item in seen:
+            continue
+        seen.add(item)
+        marker = state_path(item, "delivered")
+        if not marker.exists() or not marker.read_text().strip():
+            raise Stop(f"{item}: missing local delivery marker for draft")
+        marker_sha = marker.read_text().strip()
+        if not private_has_base() or not is_private_ancestor(marker_sha):
+            raise Stop(f"{item}: delivery marker is not reachable from private {BASE}")
+        replacement, _ = replacement_for(item)
+        branch = f"spec/{replacement}"
+        head = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+        if not is_private_ancestor(head):
+            raise Stop(f"{item}: reviewed commit {head[:7]} is not reachable from private {BASE}")
+        review_path = f".sdd-lite/specs/{replacement}/review.md"
+        review = tree_file(head, review_path)
+        if not review or not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+            raise Stop(f"{item}: committed complete Review is missing")
+        if git("log", "-1", "--format=%H", head, "--", review_path) != head:
+            raise Stop(f"{item}: branch advanced after Review")
+        entries.append({
+            "item": item,
+            "replacement": replacement if replacement != item else None,
+            "branch": branch,
+            "head": head,
+            "review_result": "complete",
+            "review": review.rstrip(),
+            "evidence": f"direct local delivery; private `refs/heads/{BASE}` contains `{head}` (marker `{marker_sha}`)",
+        })
+    return entries
+
+
+def render_consolidated_draft(entries, mode_label):
+    lines = [
+        f"# release: consolidated delivery draft ({BASE})",
+        "",
+        "## Delivered changes",
+        "",
+    ]
+    for entry in entries:
+        lines.append(f"### {entry['item']}")
+        lines.append("")
+        if entry.get("replacement"):
+            lines.append(f"- **Replacement spec:** `{entry['replacement']}`")
+        lines.append(f"- **Branch:** `{entry['branch']}`")
+        lines.append(f"- **Reviewed commit:** `{entry['head']}`")
+        lines.append(f"- **Review result:** {entry['review_result']}")
+        lines.append(f"- **Delivery evidence:** {entry['evidence']}")
+        lines.append("")
+        lines.append(entry["review"])
+        lines.append("")
+    lines.extend([
+        "## Open issues and decisions before merge",
+        "",
+        "None recorded by this automated draft. A draft conveys neither approval nor publication.",
+        "",
+        "## Verification",
+        "",
+        f"- **Mode:** {mode_label}",
+        f"- **Integration target:** `{BASE}`",
+        f"- **Items included ({len(entries)}):** {', '.join(e['item'] for e in entries)}",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def write_draft_atomic(dest, content):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".pr.", suffix=".tmp", dir=str(dest.parent))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, dest)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def finalize_local_draft(requested_items):
+    dest = pathlib.Path(".sdd-lite/specs", RELEASE_SLUG, "pr.md")
+    if os.path.lexists(dest):
+        raise Stop(f"release draft destination already exists: {dest}")
+    entries = collect_local_draft_evidence(requested_items)
+    content = render_consolidated_draft(entries, "direct local")
+    write_draft_atomic(dest, content)
+    log(f"RELEASE_DRAFT {dest}")
+
+
 def cmd_delivery_summary(args):
     sections = delivery_sections(args)
     print("# Delivery summary\n\n" + "\n".join(section["pr"].removeprefix("# Delivery summary\n\n") for section in sections))
@@ -1058,6 +1153,8 @@ def main():
             elif git("status", "--porcelain"):
                 raise Stop(f"{result}; it left uncommitted changes outside its spec branch")
         log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
+    if not blocked and not host_batch and not defer_integrate:
+        finalize_local_draft(list(items))
     log(f"FINISHED in {(time.time() - began) / 60:.1f} min, blocked: {', '.join(blocked) or 'none'}")
     return bool(blocked)
 
