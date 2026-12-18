@@ -378,8 +378,9 @@ run_preflight() {
     fi
   fi
   _chk_rc=0
+  # Host ownership of the parked draft: a bare --check would restore it before finalization.
   # shellcheck disable=SC2086
-  run_deliver --check $ITEMS || _chk_rc=$?
+  run_deliver --host-batch --check $ITEMS || _chk_rc=$?
   if [ "$_chk_rc" -ne 0 ]; then
     die "container --check failed (exit $_chk_rc)"
   fi

@@ -592,6 +592,28 @@ verify_item() {{
             self.assertTrue(draft.exists())
             self.assertNotIn("### 001-first", draft.read_text())
 
+    def test_end_of_run_resume_replaces_stale_draft(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            delivery_pr = """
+DELIVERY_PACE=end-of-run
+INTEGRATION_BRANCH=main
+deliver_run() { :; }
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery_pr)
+            draft = repo / ".sdd-lite/specs/release-main/pr.md"
+            r1 = subprocess.run(["sh", str(HOST_DELIVER), "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertTrue(draft.exists())
+
+            # Resumed run with a different explicit request must replace the stale draft, not keep it
+            r2 = subprocess.run(["sh", str(HOST_DELIVER), "002-second"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertNotIn("DRAFT_NOT_FINALIZED", r2.stdout + r2.stderr)
+            content = draft.read_text()
+            self.assertNotIn("### 001-first", content)
+            self.assertEqual(content.count("### 002-second"), 1)
+
 
 class HostEndOfRunDraftTests(unittest.TestCase):
     def test_full_batch_legacy_pr_partial_retry_and_failures(self):
