@@ -541,6 +541,58 @@ class LocalReleaseDraftTests(unittest.TestCase):
             self.assertEqual(draft.read_text(), "user edited draft\n")
 
 
+class ResumedDraftTests(unittest.TestCase):
+    def test_resumed_draft_with_available_and_unavailable_proof(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            calls_log = tmp / "calls.log"
+            delivery_sh = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  printf 'deliver:%s\\n' "$1" >> "{calls_log}"
+}}
+verify_item() {{
+  printf 'verify:%s\\n' "$1" >> "{calls_log}"
+}}
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery_sh)
+            # 1. Deliver 001-first
+            r1 = subprocess.run(["sh", str(HOST_DELIVER), "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            draft = repo / ".sdd-lite/specs/release-main/pr.md"
+            self.assertTrue(draft.exists())
+
+            # 2. Resume with different explicit request (001-first 002-second) -> includes each once
+            r2 = subprocess.run(["sh", str(HOST_DELIVER), "001-first", "002-second:001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            content2 = draft.read_text()
+            self.assertEqual(content2.count("### 001-first"), 1)
+            self.assertEqual(content2.count("### 002-second"), 1)
+            self.assertEqual(calls_log.read_text().splitlines(), ["deliver:001-first", "verify:001-first", "deliver:002-second", "verify:002-second"])
+
+            # 3. Explicit request for 002-second alone -> replaces draft with only 002-second
+            r3 = subprocess.run(["sh", str(HOST_DELIVER), "002-second"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+            content3 = draft.read_text()
+            self.assertNotIn("### 001-first", content3)
+            self.assertEqual(content3.count("### 002-second"), 1)
+
+            # 4. Unavailable proof for 001-first -> suppresses draft without repeating hook or changing delivery marker
+            git_dir = pathlib.Path(git(repo, "rev-parse", "--git-path", "sdd-lite-release-draft/release-main"))
+            if not git_dir.is_absolute():
+                git_dir = repo / git_dir
+            (git_dir / "items" / "001-first.json").unlink()
+            calls_before = calls_log.read_text()
+            r4 = subprocess.run(["sh", str(HOST_DELIVER), "001-first", "002-second"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+            self.assertIn("DRAFT_NOT_FINALIZED", r4.stdout + r4.stderr)
+            self.assertEqual(calls_log.read_text(), calls_before)
+            # Parked draft for 002-second was restored (not replaced)
+            self.assertTrue(draft.exists())
+            self.assertNotIn("### 001-first", draft.read_text())
+
+
 class HostEndOfRunDraftTests(unittest.TestCase):
     def test_full_batch_legacy_pr_partial_retry_and_failures(self):
         with tempfile.TemporaryDirectory() as td:

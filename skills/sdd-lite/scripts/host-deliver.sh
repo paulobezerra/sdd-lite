@@ -454,7 +454,9 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
 
   if [ "$_batch_rc" -eq 0 ]; then
     # shellcheck disable=SC2086
-    run_deliver --finalize-host-draft end-of-run $ITEMS
+    if ! run_deliver --finalize-host-draft end-of-run $ITEMS; then
+      log "DRAFT_NOT_FINALIZED: proof unavailable or destination conflict"
+    fi
   fi
 
   log "HOST_FINISHED (container exit $_batch_rc)"
@@ -545,7 +547,9 @@ done
 
 if [ -z "$BLOCKED" ]; then
   # shellcheck disable=SC2086
-  run_deliver --finalize-host-draft per-feature $ITEMS
+  if ! run_deliver --finalize-host-draft per-feature $ITEMS; then
+    log "DRAFT_NOT_FINALIZED: proof unavailable or destination conflict"
+  fi
 fi
 
 log "HOST_FINISHED blocked: ${BLOCKED:-none}"
