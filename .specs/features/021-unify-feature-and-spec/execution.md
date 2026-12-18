@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-08 — Review unified specs (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-05, S021-08; T021-08
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 09a3ff5
+- **Changed paths:** `skills/sdd-lite/commands/review.md`, `skills/sdd-lite/templates/review.md`, `skills/sdd-lite/guidelines/review.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Manual trace checked unified completed and correction cases, stable findings, gate evidence and preservation of approved inputs. T021-07 recorded SUCCESS.
+- **Decisions:** D-09 — Use Spec and Plan links as the Review source pair. Basis: S021-05 and T021-08. Reason: the unified Spec contains the product and technical contract. Alternatives: retaining a retired Feature link.
+- **Task review:** orchestrator; passed, zero correction rounds; gate rerun and paths reviewed
+- **Upstream deficiency:** None
+- **Limits:** Manual trace validates documented procedure, not an end-to-end agent run.
+- **Remaining work / next step:** None.
+
 ## T021-07 — Code from the unified plan (attempt 1)
 
 - **Kind:** feature task
