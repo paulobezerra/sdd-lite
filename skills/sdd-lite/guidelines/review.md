@@ -19,4 +19,6 @@ Audit every `D-NN`, Upstream deficiency, and skipped or capped task review in `e
 
 ## PR draft evidence invariants
 
+During unattended Autopilot Review, record the changes, check results and open issues in `review.md` for the runner to commit; never create or update a per-spec `pr.md`, irrespective of the manual preference. Preserve an existing draft.
+
 When the saved **Spec PR drafts** or preserved legacy **Feature PR drafts** preference is enabled, manual spec Review owns `pr.md` beside `review.md` (using [the PR template](../templates/pr.md) in the configured artifact language). A disabled, unresolved or missing value leaves any existing draft untouched; conflicting saved values require clarification. Never claim an aggregate gate passed because separate focused checks passed after it failed, never imply local simulations proved external behavior, and never treat the draft as approval, commit, push, or remote PR creation.

@@ -89,6 +89,9 @@ elif "code all" in prompt:
 elif "review" in prompt:
     head = git("rev-parse", "HEAD")
     (folder / "review.md").write_text(f"# REVIEW — {item}\n\n**Status:** complete\n\nAudited `{head}`.\n")
+    context = pathlib.Path(".sdd-lite/project-context.md")
+    if context.exists() and "**Spec PR drafts:** enabled" in context.read_text() and "unattended" not in prompt.lower():
+        (folder / "pr.md").write_text("manual draft\n")
 
 print(json.dumps({"result": "ok"}))
 """
@@ -329,6 +332,22 @@ verify_item() {{
             self.assertNotEqual(blocked.returncode, 0, blocked.stdout + blocked.stderr)
             clean = subprocess.run(["sh", str(HOST_DELIVER), "--check", "002-new"], cwd=repo, env=env, capture_output=True, text=True)
             self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+
+class UnattendedReviewTests(unittest.TestCase):
+    def test_review_policy_and_committed_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, repo, _, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+            (repo / ".sdd-lite").mkdir()
+            (repo / ".sdd-lite/project-context.md").write_text("**Spec PR drafts:** enabled\n")
+            git(repo, "add", ".sdd-lite/project-context.md")
+            git(repo, "commit", "-qm", "enable manual drafts")
+            git(repo, "push", "-q", "origin", "main")
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-summary"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            folder = ".sdd-lite/specs/001-summary"
+            self.assertIn("**Status:** complete", git(repo, "show", f"spec/001-summary:{folder}/review.md"))
+            self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", f"spec/001-summary:{folder}/pr.md"], cwd=repo, capture_output=True).returncode, 0)
 
 
 class DeliverySimulationTests(unittest.TestCase):
