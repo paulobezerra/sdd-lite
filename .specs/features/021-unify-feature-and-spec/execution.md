@@ -15,6 +15,21 @@
 - **Limits:** Other command procedures and public documentation still reflect legacy flow until their later planned tasks.
 - **Remaining work / next step:** None.
 
+## T021-03 — Restart a legacy backlog item and register its replacement (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-02, S021-05; T021-03
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 787e6f1
+- **Changed paths:** `skills/sdd-lite/commands/spec.md`, `skills/sdd-lite/guidelines/workflow.md`, `skills/sdd-lite/templates/spec.md`, `skills/sdd-lite/templates/project-context.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed; temporary Git fixture traced branch-only committed source, isolated seed, interrupted handoff and separate integration mapping while preserving refs. Manually traced backlink, ambiguous matches and conflicting or existing mapping. Verified T021-02 success and commit.
+- **Decisions:** D-03 — Represent replacement registration as a context table with full seed SHA and readiness. Basis: S021-05 and T021-03. Reason: explicit one-to-one records are inspectable and retryable. Alternatives: implicit branch naming.
+- **Task review:** orchestrator; passed, zero correction rounds; repository gate rerun and commit paths reviewed
+- **Upstream deficiency:** None
+- **Limits:** The fixture exercises Git primitives and the documented handoff; it is not an end-to-end agent execution.
+- **Remaining work / next step:** None.
+
 ## T021-02 — Make Init migration recoverable (attempt 1)
 
 - **Kind:** feature task
