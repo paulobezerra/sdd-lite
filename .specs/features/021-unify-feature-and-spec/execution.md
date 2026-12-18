@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-12 — Honor the manual PR draft preference (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-05, S021-06; T021-12
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 4337ed8
+- **Changed paths:** `skills/sdd-lite/commands/review.md`, `skills/sdd-lite/templates/pr.md`, `skills/sdd-lite/guidelines/review.md`
+- **Checks and results:** Manual fixture traced migrated enabled and disabled legacy preference values, draft location and preservation; checked conflicting and unresolved instructions and `git diff --check`. T021-02 and T021-08 recorded SUCCESS.
+- **Decisions:** D-14 — Accept both current and legacy manual PR preference labels and stop draft creation on conflicting values. Basis: S021-05 and T021-12. Reason: migration preserves the preference and avoids guessing if duplicate settings disagree. Alternatives: recognizing only the new label.
+- **Task review:** orchestrator; passed, zero correction rounds; preference and draft location reviewed
+- **Upstream deficiency:** None
+- **Limits:** The fixture checks documented behavior; it is not an interactive Review agent invocation.
+- **Remaining work / next step:** None.
+
 ## T021-29 — Move Refine POC paths to the unified layout (attempt 1)
 
 - **Kind:** feature task
