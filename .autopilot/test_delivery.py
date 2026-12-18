@@ -465,6 +465,81 @@ class LocalReleaseDraftTests(unittest.TestCase):
             self.assertEqual(host_call.returncode, 0, host_call.stdout + host_call.stderr)
             self.assertFalse(draft.exists())
 
+    def test_owned_draft_park_restore_replace_and_conflicts(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            origin, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+            env["PATH"] = f"{env['FAKE_BIN']}:{env['PATH']}"
+            private = run / "private.git"
+            run.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(private)], check=True)
+            subprocess.run(["git", "remote", "set-url", "origin", str(private)], cwd=repo, check=True)
+            subprocess.run(["git", "push", "-q", "-u", "origin", "main"], cwd=repo, check=True)
+
+            # 1. Create owned draft on first local run
+            ok1 = subprocess.run(["python3", str(DELIVER_PY), "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(ok1.returncode, 0, ok1.stdout + ok1.stderr)
+            draft = repo / ".sdd-lite/specs/release-main/pr.md"
+            first_bytes = draft.read_bytes()
+
+            # 2. Standalone --check parks and restores untouched owned draft
+            chk = subprocess.run(["python3", str(DELIVER_PY), "--check", "001-first", "002-second"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            self.assertTrue(draft.exists())
+            self.assertEqual(draft.read_bytes(), first_bytes)
+
+            # 3. Failed second run restores the parked owned draft
+            fail_env = {**env, "FAKE_BLOCK_ITEM": "002-second"}
+            fail2 = subprocess.run(["python3", str(DELIVER_PY), "001-first", "002-second"], cwd=repo, env=fail_env, capture_output=True, text=True)
+            self.assertNotEqual(fail2.returncode, 0)
+            self.assertTrue(draft.exists())
+            self.assertEqual(draft.read_bytes(), first_bytes)
+
+            # 4. Mode switch: host-deliver.sh --check parks and restores the owned draft
+            subprocess.run(["git", "remote", "set-url", "origin", str(origin)], cwd=repo, check=True)
+            host_chk = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(host_chk.returncode, 0, host_chk.stdout + host_chk.stderr)
+            self.assertTrue(draft.exists())
+            self.assertEqual(draft.read_bytes(), first_bytes)
+
+            # 5. Subsequent successful local run replaces untouched owned draft
+            subprocess.run(["git", "remote", "set-url", "origin", str(private)], cwd=repo, check=True)
+            ok2 = subprocess.run(["python3", str(DELIVER_PY), "001-first", "002-second"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(ok2.returncode, 0, ok2.stdout + ok2.stderr)
+            self.assertTrue(draft.exists())
+            second_bytes = draft.read_bytes()
+            self.assertNotEqual(first_bytes, second_bytes)
+            self.assertIn("002-second", second_bytes.decode("utf-8"))
+
+            # 6. Interruption reconciliation: pending_sha256 matches dest -> still recognized and replaced
+            git_dir = pathlib.Path(subprocess.run(["git", "rev-parse", "--git-path", "sdd-lite-release-draft/release-main"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip())
+            if not git_dir.is_absolute():
+                git_dir = repo / git_dir
+            receipt_file = git_dir / "receipt.json"
+            receipt = json.loads(receipt_file.read_text())
+            receipt["pending_sha256"] = receipt["sha256"]
+            receipt["sha256"] = "0" * 64
+            receipt_file.write_text(json.dumps(receipt))
+            chk_reconcile = subprocess.run(["python3", str(DELIVER_PY), "--check", "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(chk_reconcile.returncode, 0, chk_reconcile.stdout + chk_reconcile.stderr)
+            self.assertEqual(draft.read_bytes(), second_bytes)
+
+            # 7. Edited draft is preserved and blocks dirty-tree check
+            draft.write_text("user edited draft\n")
+            edited = subprocess.run(["python3", str(DELIVER_PY), "--check", "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(edited.returncode, 0)
+            self.assertEqual(draft.read_text(), "user edited draft\n")
+
+            # 8. Tracked draft is preserved and blocks finalization
+            subprocess.run(["git", "switch", "-q", "main"], cwd=repo, check=True)
+            subprocess.run(["git", "merge", "-q", "--ff-only", "origin/main"], cwd=repo, check=True)
+            subprocess.run(["git", "add", str(draft)], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "docs: track draft"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "push", "-q", "origin", "main"], cwd=repo, check=True)
+            tracked = subprocess.run(["python3", str(DELIVER_PY), "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(tracked.returncode, 0)
+            self.assertEqual(draft.read_text(), "user edited draft\n")
+
 
 class ReleaseNameTests(unittest.TestCase):
     def test_branch_validation_normalization_and_length(self):

@@ -5,6 +5,7 @@ Configuration: .autopilot/autopilot.json. Run files: $SDD_RUN (default /workspac
 `origin` is a private bare repository in the run folder; nothing here reaches the user's remote.
 """
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -1028,13 +1029,32 @@ def render_consolidated_draft(entries, mode_label):
     return "\n".join(lines)
 
 
-def write_draft_atomic(dest, content):
+def draft_dest_path():
+    return pathlib.Path(".sdd-lite/specs", RELEASE_SLUG, "pr.md")
+
+
+def draft_meta_dir():
+    git_path = git("rev-parse", "--git-path", f"sdd-lite-release-draft/{RELEASE_SLUG}")
+    return pathlib.Path(git_path)
+
+
+def _is_untracked_regular_file(path):
+    if not os.path.lexists(path) or os.path.islink(path) or not os.path.isfile(path):
+        return False
+    tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", str(path)], capture_output=True)
+    if tracked.returncode == 0:
+        return False
+    porcelain = git("status", "--porcelain", "--", str(path))
+    return porcelain.startswith("?? ")
+
+
+def _write_bytes_atomic(dest, data):
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".pr.", suffix=".tmp", dir=str(dest.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=".sdd.", suffix=".tmp", dir=str(dest.parent))
     tmp_path = pathlib.Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, dest)
@@ -1043,13 +1063,99 @@ def write_draft_atomic(dest, content):
         raise
 
 
-def finalize_local_draft(requested_items):
-    dest = pathlib.Path(".sdd-lite/specs", RELEASE_SLUG, "pr.md")
+def write_draft_atomic(dest, content):
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    _write_bytes_atomic(dest, data)
+
+
+def park_owned_draft():
+    dest = draft_dest_path()
+    meta = draft_meta_dir()
+    receipt_path = meta / "receipt.json"
+    parking_path = meta / "parking.json"
+    parked_path = meta / "parked.md"
+    if parking_path.exists() and parked_path.exists():
+        if not os.path.lexists(dest):
+            return
+        # Reconcile if dest was left behind on an interrupted write while parking still existed.
+    if not os.path.lexists(dest):
+        return
+    if not receipt_path.exists():
+        return
+    try:
+        receipt = json.loads(receipt_path.read_text())
+    except (OSError, ValueError):
+        return
+    if receipt.get("branch") != BASE:
+        return
+    if not _is_untracked_regular_file(dest):
+        return
+    raw = dest.read_bytes()
+    file_hash = hashlib.sha256(raw).hexdigest()
+    expected = receipt.get("sha256")
+    pending = receipt.get("pending_sha256")
+    if file_hash == pending and pending:
+        receipt["sha256"] = pending
+        receipt["pending_sha256"] = None
+        _write_bytes_atomic(receipt_path, json.dumps(receipt).encode("utf-8"))
+    elif file_hash != expected:
+        return
+    _write_bytes_atomic(parked_path, raw)
+    parking = {"dest": str(dest), "sha256": file_hash, "branch": receipt["branch"], "run_id": receipt.get("run_id", "")}
+    _write_bytes_atomic(parking_path, json.dumps(parking).encode("utf-8"))
+    dest.unlink()
+    try:
+        dest.parent.rmdir()
+    except OSError:
+        pass
+
+
+def restore_parked_draft():
+    dest = draft_dest_path()
+    meta = draft_meta_dir()
+    parking_path = meta / "parking.json"
+    parked_path = meta / "parked.md"
+    if not parking_path.exists() or not parked_path.exists():
+        return
+    if os.path.lexists(dest):
+        raise Stop(f"cannot restore parked draft; destination already exists: {dest}")
+    _write_bytes_atomic(dest, parked_path.read_bytes())
+    parking_path.unlink(missing_ok=True)
+    parked_path.unlink(missing_ok=True)
+
+
+def write_owned_draft(content, run_id=None):
+    dest = draft_dest_path()
+    meta = draft_meta_dir()
+    receipt_path = meta / "receipt.json"
+    parking_path = meta / "parking.json"
+    parked_path = meta / "parked.md"
     if os.path.lexists(dest):
         raise Stop(f"release draft destination already exists: {dest}")
+    new_bytes = content.encode("utf-8") if isinstance(content, str) else content
+    new_hash = hashlib.sha256(new_bytes).hexdigest()
+    run_id = run_id or uuid.uuid4().hex
+    prior_sha = ""
+    if receipt_path.exists():
+        try:
+            prior_sha = json.loads(receipt_path.read_text()).get("sha256", "")
+        except (OSError, ValueError):
+            prior_sha = ""
+    meta.mkdir(parents=True, exist_ok=True)
+    pending_receipt = {"branch": BASE, "run_id": run_id, "sha256": prior_sha, "pending_sha256": new_hash}
+    _write_bytes_atomic(receipt_path, json.dumps(pending_receipt).encode("utf-8"))
+    _write_bytes_atomic(dest, new_bytes)
+    final_receipt = {"branch": BASE, "run_id": run_id, "sha256": new_hash, "pending_sha256": None}
+    _write_bytes_atomic(receipt_path, json.dumps(final_receipt).encode("utf-8"))
+    parking_path.unlink(missing_ok=True)
+    parked_path.unlink(missing_ok=True)
+    return dest
+
+
+def finalize_local_draft(requested_items):
     entries = collect_local_draft_evidence(requested_items)
     content = render_consolidated_draft(entries, "direct local")
-    write_draft_atomic(dest, content)
+    dest = write_owned_draft(content)
     log(f"RELEASE_DRAFT {dest}")
 
 
@@ -1107,6 +1213,12 @@ def main():
         return cmd_mark_delivered(argv[1:])
     if argv and argv[0] == "--delivered-list":
         return cmd_delivered_list(argv[1:])
+    if argv and argv[0] == "--draft-park":
+        park_owned_draft()
+        return 0
+    if argv and argv[0] == "--draft-restore":
+        restore_parked_draft()
+        return 0
     host_batch = "--host-batch" in argv
     defer_integrate = "--defer-integrate" in argv
     arguments = [argument for argument in argv if argument not in ("--check", "--defer-integrate", "--host-batch")]
@@ -1119,47 +1231,62 @@ def main():
             verify_seed(item, replacement, seed)
         for need in needs:
             replacement_for(need)
+    park_owned_draft()
     problems = prepare(items)
     if problems or "--check" in sys.argv:
+        if not host_batch and not defer_integrate:
+            restore_parked_draft()
         log("CHECK " + ("; ".join(problems) or "OK"))
         return bool(problems)
-    if git("status", "--porcelain"):
-        branch = git("branch", "--show-current")
-        checkpoint(next(item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch))
-    began, blocked = time.time(), []
-    log(f"STARTED {', '.join(items)}")
-    for item, needs in items.items():
-        if delivered(item) or (host_batch and privately_ready(item)):
-            log(f"{item}: already delivered or privately ready")
-            continue
-        if set(needs) & set(blocked):
-            log(f"{item}: skipped, depends on {', '.join(set(needs) & set(blocked))}")
-            blocked.append(item)
-            continue
-        if any(not delivered(need) and not (host_batch and privately_ready(need)) for need in needs):
-            blocked.append(item)
-            log(f"{item}: skipped, missing dependency")
-            continue
-        totals = {"start": time.time()}
-        log(f"{item}: start")
-        try:
-            deliver(item, totals, defer_integrate=defer_integrate, host_batch=host_batch)
-            result = "DELIVERED"
-        except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
-            blocked.append(item)
-            result = f"BLOCKED: {excerpt(error)}"
-            if git("branch", "--show-current").startswith(f"spec/{replacement_for(item)[0][:3]}-"):
-                checkpoint(item)
-            elif git("status", "--porcelain"):
-                raise Stop(f"{result}; it left uncommitted changes outside its spec branch")
-        log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
-    if not blocked and not host_batch and not defer_integrate:
-        finalize_local_draft(list(items))
-    log(f"FINISHED in {(time.time() - began) / 60:.1f} min, blocked: {', '.join(blocked) or 'none'}")
-    return bool(blocked)
+    try:
+        if git("status", "--porcelain"):
+            branch = git("branch", "--show-current")
+            checkpoint(next(item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch))
+        began, blocked = time.time(), []
+        log(f"STARTED {', '.join(items)}")
+        for item, needs in items.items():
+            if delivered(item) or (host_batch and privately_ready(item)):
+                log(f"{item}: already delivered or privately ready")
+                continue
+            if set(needs) & set(blocked):
+                log(f"{item}: skipped, depends on {', '.join(set(needs) & set(blocked))}")
+                blocked.append(item)
+                continue
+            if any(not delivered(need) and not (host_batch and privately_ready(need)) for need in needs):
+                blocked.append(item)
+                log(f"{item}: skipped, missing dependency")
+                continue
+            totals = {"start": time.time()}
+            log(f"{item}: start")
+            try:
+                deliver(item, totals, defer_integrate=defer_integrate, host_batch=host_batch)
+                result = "DELIVERED"
+            except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
+                blocked.append(item)
+                result = f"BLOCKED: {excerpt(error)}"
+                if git("branch", "--show-current").startswith(f"spec/{replacement_for(item)[0][:3]}-"):
+                    checkpoint(item)
+                elif git("status", "--porcelain"):
+                    raise Stop(f"{result}; it left uncommitted changes outside its spec branch")
+            log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
+        if not blocked and not host_batch and not defer_integrate:
+            finalize_local_draft(list(items))
+        elif not host_batch and not defer_integrate:
+            restore_parked_draft()
+        log(f"FINISHED in {(time.time() - began) / 60:.1f} min, blocked: {', '.join(blocked) or 'none'}")
+        return bool(blocked)
+    except BaseException:
+        if not host_batch and not defer_integrate:
+            try:
+                restore_parked_draft()
+            except Exception as restore_error:
+                log(f"DRAFT_RESTORE_ERROR: {excerpt(restore_error)}")
+        raise
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 2 and sys.argv[1] in ("--draft-park", "--draft-restore"):
+        sys.exit(main())
     RUN.mkdir(parents=True, exist_ok=True)
     with (RUN / "lock").open("w") as lock:
         try:

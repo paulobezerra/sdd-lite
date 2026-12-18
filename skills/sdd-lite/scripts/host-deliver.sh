@@ -68,6 +68,9 @@ PROJECTION_ACTIVE=0
 cleanup() {
   _cleanup_rc=0
   if [ -f "$JOURNAL" ]; then projection_action clear || _cleanup_rc=1; fi
+  if [ -n "${SCRIPT_DIR:-}" ] && [ -f "$SCRIPT_DIR/deliver.py" ]; then
+    python3 "$SCRIPT_DIR/deliver.py" --draft-restore || _cleanup_rc=1
+  fi
   if [ -n "$SUMMARY_FILE" ]; then rm -f -- "$SUMMARY_FILE"; fi
   if [ -n "$PROJECTION_EXCLUDES" ]; then rm -f -- "$PROJECTION_EXCLUDES"; fi
   rm -f -- "$LOCK_DIR/owner"
@@ -251,6 +254,8 @@ PYBRANCH
 then
   die "integration branch declarations must match"
 fi
+
+python3 "$SCRIPT_DIR/deliver.py" --draft-park || die "cannot park owned release draft"
 
 if [ "$DELIVERY_PACE" = "per-feature" ]; then
   command -v deliver_item >/dev/null 2>&1 || die "$DELIVERY_FILE must define deliver_item for per-feature pace"
