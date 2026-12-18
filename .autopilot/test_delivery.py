@@ -54,16 +54,15 @@ def git(*gargs):
 m_num = re.search(r"\b(\d{3})\b", prompt)
 num = m_num.group(1) if m_num else "001"
 branch = git("branch", "--show-current")
-item = branch.removeprefix("feature/") if branch.startswith("feature/") else f"{num}-item"
-folder = pathlib.Path(".specs/features") / item
+item = branch.removeprefix("spec/") if branch.startswith("spec/") else f"{num}-item"
+folder = pathlib.Path(".sdd-lite/specs") / item
 folder.mkdir(parents=True, exist_ok=True)
 
 if os.environ.get("FAKE_BLOCK_ITEM") == item:
     print(json.dumps({"result": "blocked", "is_error": True}))
     sys.exit(1)
 
-if "feature" in prompt and "spec" in prompt and "plan" in prompt:
-    (folder / "feature.md").write_text(f"# FEATURE — {item}\n\n**Status:** proposed\n")
+if "spec" in prompt and "plan" in prompt:
     (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
     (folder / "plan.md").write_text(
         f"# PLAN — {item}\n\n**Status:** proposed\n\n- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n"
@@ -449,6 +448,62 @@ def run_check(env, repo):
     )
 
 
+
+
+class UnifiedAuthorApprovalTests(unittest.TestCase):
+    def test_fake_author_writes_only_proposed_unified_artifacts(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            subprocess.run(["git", "init", "-q", "-b", "spec/001-test"], cwd=repo, check=True)
+            fake = repo / "fake.py"
+            fake.write_text(FAKE_CLAUDE_SCRIPT)
+            result = subprocess.run(["python3", str(fake), "-p", "spec 001 then plan 001"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            folder = repo / ".sdd-lite/specs/001-test"
+            for stage in ("spec", "plan"):
+                self.assertIn("**Status:** proposed", (folder / f"{stage}.md").read_text())
+            self.assertFalse((repo / ".specs").exists())
+
+    def test_approval_is_independent_and_snapshot_rejects_edits(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            script = r"""
+import importlib.util, pathlib
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('runner', __import__('sys').argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+folder = pathlib.Path('.sdd-lite/specs/001-test'); folder.mkdir(parents=True)
+run = pathlib.Path('run'); run.mkdir(); m.RUN = run
+seen = []
+def call(label, prompt, totals, tier, schema=None, avoid=None, **kwargs):
+    seen.append((label, prompt, avoid))
+    if schema:
+        assert avoid == {'author-model'}
+        for stage in ('spec', 'plan'):
+            assert '**Status:** proposed' in (folder / (stage + '.md')).read_text()
+        return {'decision':'approve', 'reason':'', 'mechanical':False}, 'reviewer-model'
+    for stage in ('spec', 'plan'):
+        (folder / (stage + '.md')).write_text('**Status:** proposed\n')
+    return None, 'author-model'
+def git(*args):
+    if args[:2] == ('branch', '--show-current'): return 'spec/001-test'
+    if args[:2] == ('rev-parse', 'HEAD'): return 'head'
+    if args[0] == 'show': return '**Status:** approved'
+    return ''
+with patch.object(m, 'call', call), patch.object(m, 'git', git), patch.object(m, 'commit'), patch.object(m, 'log'):
+    m.plan('001-test', folder, '', {})
+    assert all('**Status:** approved' in (folder / (stage + '.md')).read_text() for stage in ('spec','plan'))
+    m.verify_approved_snapshot(folder, 'head')
+    (folder / 'spec.md').write_text('changed')
+    try: m.verify_approved_snapshot(folder, 'head')
+    except m.Stop as error: assert 'snapshot changed' in str(error)
+    else: raise AssertionError('changed snapshot accepted')
+    assert not pathlib.Path('.specs').exists()
+"""
+            result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 class MigrationEntryGuardTests(unittest.TestCase):
     def test_rejected_layouts_stop_before_side_effects(self):

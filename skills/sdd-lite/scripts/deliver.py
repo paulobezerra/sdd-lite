@@ -442,13 +442,13 @@ def commit(message, paths):
 
 
 def plan(item, folder, rules, totals):
-    number, paths = item[:3], [folder / f"{stage}.md" for stage in ("feature", "spec", "plan")]
-    authors, draft_session, extra = set(), {}, "The three artifacts already exist; complete and revise them. " if paths[0].exists() else ""
+    number, paths = item[:3], [folder / f"{stage}.md" for stage in ("spec", "plan")]
+    authors, draft_session, extra = set(), {}, "The two artifacts already exist; complete and revise them. " if paths[0].exists() else ""
     for attempt in (1, 2, 3):
-        _, author = call(f"{number} feature+spec+plan",
+        _, author = call(f"{number} spec+plan",
                          f"{{skill}} feature {number}, then spec {number}, then plan {number}\n\n{rules}"
-                         "This is the skill's autopilot run: in this one session follow the three command files in order and write feature.md, spec.md and plan.md. "
-                         "One approver judges the three together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
+                         "This is the skill's autopilot run: in this one session follow the two command files in order and write spec.md and plan.md. "
+                         "One approver judges both together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
                          totals, "top" if attempt == 3 else CONFIG.get("author_row", "strong"), session_state=draft_session)
         authors.add(author)
         authors.update(totals.get("authors", set()))
@@ -456,12 +456,14 @@ def plan(item, folder, rules, totals):
         if missing:
             raise Stop(f"not created: {', '.join(missing)}")
         written = {path: path.read_text() for path in paths}
+        if any(status(path) != "proposed" for path in paths):
+            raise Stop("author must leave spec and plan proposed")
         judged_head, judged_branch = git("rev-parse", "HEAD"), git("branch", "--show-current")
         try:
             answer, _ = call(f"{number} approver",
-                         f"You are the independent approver. Read feature.md, spec.md and plan.md in {folder}, item {number} of the project backlog, .specs/project-context.md, .specs/implementation.md and the files the plan touches. Do not edit anything. "
-                         "Approve if the three are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
-                         "The three are still proposed because you approve them together; this is not a defect. "
+                         f"You are the independent approver. Read spec.md and plan.md in {folder}, item {number} of the project backlog, .sdd-lite/project-context.md, .sdd-lite/implementation.md and the files the plan touches. Do not edit anything. "
+                         "Approve if both are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
+                         "Both are still proposed because you approve them together; this is not a defect. "
                          "Set mechanical to true only if the whole plan is repetitive work that needs no judgment, such as renames or boilerplate.",
                          totals, "top", SCHEMA, authors)
         finally:
@@ -474,8 +476,8 @@ def plan(item, folder, rules, totals):
         if answer["decision"] == "approve":
             break
         if answer["decision"] == "block" or attempt == 3:
-            raise Stop("feature, spec and plan not approved")
-        extra = "The three artifacts already exist; revise them as the approver asked: " + reason
+            raise Stop("spec and plan not approved")
+        extra = "The two artifacts already exist; revise them as the approver asked: " + reason
     if answer["mechanical"]:
         (RUN / f"{number}.mechanical").touch()
     for path, text in written.items():
@@ -483,11 +485,18 @@ def plan(item, folder, rules, totals):
         if not count:
             raise Stop(f"{path} has no Status")
         path.write_text(text)
-    if not git("branch", "--show-current").startswith(f"feature/{number}"):
-        raise Stop("the feature branch was not created")
-    commit(f"docs({number}): approve feature, spec and plan", paths)
+    if not git("branch", "--show-current").startswith(f"spec/{number}"):
+        raise Stop("the spec branch was not created")
+    commit(f"docs({number}): approve spec and plan", paths)
     (RUN / f"{number}.approval").write_text(git("rev-parse", "HEAD"))
     (RUN / f"{number}.owner").write_text(json.dumps({"branch": git("branch", "--show-current"), "head": git("rev-parse", "HEAD")}))
+
+
+def verify_approved_snapshot(folder, approval):
+    for stage in ("spec", "plan"):
+        path = folder / f"{stage}.md"
+        if git("show", f"{approval}:{path}") != path.read_text().strip():
+            raise Stop("approved snapshot changed")
 
 
 def deliver(item, totals, defer_integrate=False):
@@ -520,10 +529,7 @@ def deliver(item, totals, defer_integrate=False):
         plan(item, folder, rules, totals)
     elif not is_ancestor(approval.read_text().strip(), "HEAD"):
         raise Stop("approved snapshot is not an ancestor")
-    for stage in ("feature", "spec", "plan"):
-        path = folder / f"{stage}.md"
-        if git("show", f"{approval.read_text().strip()}:{path}") != path.read_text().strip():
-            raise Stop("approved snapshot changed")
+    verify_approved_snapshot(folder, approval.read_text().strip())
     for attempt in (1, 2):
         if not pending_tasks(folder):
             break
@@ -575,10 +581,7 @@ def deliver(item, totals, defer_integrate=False):
         state, failure = status(folder / "review.md"), gate()
         if state == "complete" and re.search(r"(?i)\*\*Status:\*\*\s*(?:open|pending|corrections pending)\b", review_path.read_text().split("## Findings", 1)[-1]):
             raise Stop("complete review has open findings")
-        for stage in ("feature", "spec", "plan"):
-            path = folder / f"{stage}.md"
-            if git("show", f"{approval.read_text().strip()}:{path}") != path.read_text().strip():
-                raise Stop("approved snapshot changed")
+        verify_approved_snapshot(folder, approval.read_text().strip())
         if git("status", "--porcelain"):
             raise Stop("quality gate changed the worktree")
         log(f"  review {state}; quality gate: {failure or 'OK'}")
