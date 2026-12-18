@@ -299,3 +299,18 @@
 - **Upstream deficiency:** None
 - **Limits:** Existing legacy hook path projections are scoped to later tasks T021-30 and T021-31.
 - **Remaining work / next step:** None.
+
+## T021-31 — Project legacy inputs for installed hooks (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-31
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 4733b83
+- **Changed paths:** `skills/sdd-lite/scripts/host-deliver.sh`, `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/commands/autopilot.md`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed 23 tests. Focused `LegacyProjectionTests` passed five cases: helper suspension and restoration, direct runner guard, staged-path exclusion, different-log concurrent lock contention, operator-confirmed stale unlock and cleanup, verifier exit, changed projection preservation and unrelated collision. The mapped per-item fixture separately verified exact committed Review bytes under the original ID. `python3 .autopilot/check.py`, shell syntax and `git diff --check` passed. The complete run preceded final journal symlink rejection, empty-state cleanup and an added direct-guard assertion; the changed behavior was checked by focused tests.
+- **Decisions:** D-21 — Use a canonical-checkout-derived host lock with separate owner and content-hash journal; suspend only owned projections for guarded helpers. Basis: S021-06, S021-07 and T021-31. Reason: allows safe interruption recovery and prevents concurrent runs from removing live inputs. Alternatives: host-log-scoped locks or trusting file names. D-22 — Add a temporary Git excludes file that retains existing exclusions while preventing ordinary hook staging of projections. Basis: S021-06. Reason: projections must stay outside the index. Alternatives: checking only after the hook.
+- **Task review:** orchestrator; passed, zero correction rounds; full 23-test gate rerun and projection lifecycle reviewed
+- **Upstream deficiency:** None
+- **Limits:** POSIX host shell invokes Python 3 for journal validation; project quality tooling already requires Python 3. The full gate must be rerun against the final commit by the reviewer.
+- **Remaining work / next step:** None.
