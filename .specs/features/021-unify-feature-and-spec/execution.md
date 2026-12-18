@@ -404,3 +404,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-19 — Finalize after verified end-of-run host delivery (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-19
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 1184367
+- **Changed paths:** `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 29 tests including `HostEndOfRunDraftTests.test_full_batch_legacy_pr_partial_retry_and_failures` (verifying partial batch suppression, resumed full-batch finalization, legacy PR with untouched `origin/main`, and `verify_run` failure suppression). `sh -n skills/sdd-lite/scripts/host-deliver.sh` and `git diff --check` passed.
+- **Decisions:** D-28 — Record `end-of-run` batch proof per delivered item after `deliver_run` and optional `verify_run` succeed, and invoke `--finalize-host-draft end-of-run` only when the full requested batch exits 0. Basis: S021-06, S021-07 and T021-19. Reason: reuses the shared proof/draft pipeline and suppresses drafts on partial batches or hook failures. Alternatives: finalizing after partial batches.
+- **Task review:** none (orchestrator, user-authorized); passed, zero correction rounds; full 29-test gate, shell syntax, and commit diff reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
