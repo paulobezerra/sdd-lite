@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-11 — Refine mapped replacement readiness (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-03, S021-05; T021-11
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 5c2e991
+- **Changed paths:** `skills/sdd-lite/commands/refine.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Manual trace covered historical ready/feature created, pending and ready overlays, invalid or missing mappings, verified markers and preserved local/PR preferences. T021-03 and T021-10 recorded SUCCESS.
+- **Decisions:** D-12 — Apply existing pending/ready instructions to mapping overlays for migrated originals. Basis: S021-05 and T021-11. Reason: retain the historical entry byte for byte while keeping ordinary readiness checks. Alternatives: rewriting the original status.
+- **Task review:** orchestrator; passed, zero correction rounds; gate rerun and overlay contract reviewed
+- **Upstream deficiency:** None
+- **Limits:** Manual trace validates documented procedure, not a live agent run.
+- **Remaining work / next step:** None.
+
 ## T021-10 — Update backlog intake and status wording (attempt 1)
 
 - **Kind:** feature task
