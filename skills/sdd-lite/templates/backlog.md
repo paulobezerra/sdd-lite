@@ -2,9 +2,9 @@
 
 **Updated:** YYYY-MM-DD · **Artifact language:** <language>
 
-Feature intake for SDD Lite. Start a feature with `$sdd-lite feature <ID>`; the need and intended outcome provide its initial context. Backlog status does not grant approval.
+Spec intake for SDD Lite. Start a spec with `$sdd-lite spec <ID>`; the need and intended outcome provide its initial context. Backlog status does not grant approval. Spec intake, unattended authoring and retries preserve existing backlog statuses.
 
-**Item statuses:** `pending` → `ready` → `feature created` → `delivered`
+**Item statuses:** `pending` → `ready` → `spec created` → `delivered`
 
 ## Items
 
