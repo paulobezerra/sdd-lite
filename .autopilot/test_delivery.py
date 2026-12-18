@@ -227,6 +227,59 @@ class MappedReplacementTests(unittest.TestCase):
             self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
             self.assertIn("already delivered", retry.stdout)
 
+    def test_mapped_per_item_records_original_only_after_verification(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            events = tmp / "hooks.log"
+            delivery = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  test "$1" = 001-old && test "$2" = spec/003-new || return 1
+  git checkout -q main
+  git merge -q --no-ff "$2" -m "deliver original"
+  git push -q origin main
+  printf 'deliver:%s:%s\n' "$1" "$2" >> "{events}"
+}}
+verify_item() {{
+  test "$1" = 001-old && test "$2" = spec/003-new || return 1
+  test ! -e "{tmp}/run/v2-001-old--003-new.delivered" || return 1
+  git merge-base --is-ancestor "$3" main || return 1
+  printf 'verify:%s:%s\n' "$1" "$2" >> "{events}"
+}}
+"""
+            origin, repo, run, _, env = setup_project(tmp, delivery)
+            (repo / ".sdd-lite").mkdir()
+            (repo / ".sdd-lite/project-context.md").write_text("# migrated context\n")
+            git(repo, "add", ".sdd-lite/project-context.md")
+            git(repo, "commit", "-qm", "migrated context")
+            git(repo, "switch", "-q", "-c", "feature/001-old")
+            legacy = repo / ".specs/features/001-old/feature.md"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text("# legacy\n")
+            git(repo, "add", str(legacy.relative_to(repo)))
+            git(repo, "commit", "-qm", "legacy")
+            git(repo, "switch", "-q", "main")
+            git(repo, "switch", "-q", "-c", "spec/003-new")
+            spec = repo / ".sdd-lite/specs/003-new/spec.md"
+            spec.parent.mkdir(parents=True)
+            spec.write_text("# new\n\n**Status:** proposed\n\n**Original backlog ID:** 001-old\n")
+            git(repo, "add", str(spec.relative_to(repo)))
+            git(repo, "commit", "-qm", "seed")
+            seed = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-q", "main")
+            context = repo / ".sdd-lite/project-context.md"
+            context.write_text("## Legacy replacement mappings\n\n| Original backlog ID | Replacement spec ID | Seed commit | Readiness |\n|---|---|---|---|\n" + f"| 001-old | 003-new | {seed} | ready |\n")
+            git(repo, "add", str(context.relative_to(repo)))
+            git(repo, "commit", "-qm", "register")
+            git(repo, "push", "-q", str(origin), "main")
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-old"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(events.read_text().splitlines(), ["deliver:001-old:spec/003-new", "verify:001-old:spec/003-new"])
+            self.assertTrue((run / "v2-001-old--003-new.delivered").exists())
+            self.assertFalse((run / "001.delivered").exists())
+            self.assertIn("DELIVERED_AND_VERIFIED 001-old (spec/003-new)", result.stdout)
+
     def test_failed_batch_hook_does_not_mark_host_delivery(self):
         with tempfile.TemporaryDirectory() as td:
             _, repo, run, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { return 1; }\n")
