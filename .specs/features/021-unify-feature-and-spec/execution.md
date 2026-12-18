@@ -359,3 +359,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-17 — Render the first successful direct local draft (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-17
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 868f765
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 26 tests including `LocalReleaseDraftTests.test_first_success_creates_untracked_draft_and_handles_failures` (verifying untracked draft creation on first local success, untouched public integration, no draft on failed item, refusal on existing destination, refusal on missing evidence, and no local draft in host modes). `git diff --check` passed.
+- **Decisions:** D-25 — Extract shared `render_consolidated_draft` and `write_draft_atomic` helpers in `deliver.py`, triggered only in direct local mode (`not host_batch and not defer_integrate`) when no items are blocked. Basis: S021-06, S021-07 and T021-17. Reason: keeps host mode separate and provides a reusable renderer for host finalization tasks. Alternatives: duplicating draft formatting per mode.
+- **Task review:** none (orchestrator, user-authorized); passed, zero correction rounds; full 26-test gate and commit diff reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
