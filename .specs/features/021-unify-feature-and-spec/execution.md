@@ -419,3 +419,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-20 — Use existing evidence when rendering resumed drafts (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-20
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 481669f
+- **Changed paths:** `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 31 tests. Focused `ResumedDraftTests.test_resumed_draft_with_available_and_unavailable_proof` failed before the fix at the resumed `002-second` request: the container `--check` restored the parked draft, so finalization reported `release draft destination already exists` and the stale `001-first` draft remained. It passes after the fix, including the reused-proof resume, the explicit-request replacement and the unavailable-proof suppression with unchanged hook calls. Reverting the single fix line failed that test again. `python3 .autopilot/check.py` (16 files, 9 commands), `sh -n skills/sdd-lite/scripts/host-deliver.sh` and `git diff --check` passed.
+- **Decisions:** D-29 — Pass `--host-batch` with the host container `--check` so the parked release draft remains owned by the host run until finalization. Basis: S021-06, S021-07 and T021-20. Reason: a bare check restored the parked draft before the host finalized the resumed draft; the flag already marks host ownership and skips that restore. Alternatives: re-parking the draft immediately before finalization, or changing the check restore rule in `deliver.py`.
+- **Task review:** orchestrator; passed, zero correction rounds; full 31-test gate, the reverted-fix run, check.py, shell syntax, and the commit diff reviewed
+- **Upstream deficiency:** None
+- **Limits:** The added end-of-run resume test characterizes replacement of a stale draft and passes with or without the fix, because the end-of-run `--host-batch` call re-parks the draft at startup; the per-feature case is the regression guard. The run used the local test harness and fake delivery hooks, not a real container or remote.
+- **Remaining work / next step:** None.
