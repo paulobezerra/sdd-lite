@@ -1,12 +1,12 @@
 # POC-NN — <slug>
 
-**Feature:** NNN-name · **Status:** proposed | authorized | declined | concluded · **Date:** YYYY-MM-DD
+**Source:** <spec ID or backlog item full ID> · **Status:** proposed | authorized | declined | concluded · **Date:** YYYY-MM-DD
 
 <Follow the SDD Lite POC policy (`guidelines/poc.md`). Never write secret values or user data here.>
 
 ## Question and decision driver
 
-<the single question to answer and the Spec decision it feeds>
+<the single question to answer and the Spec or Refine decision it feeds>
 
 ## Cost-benefit analysis and go/no-go
 
@@ -62,9 +62,9 @@
 
 <what becomes easier or harder>
 
-## Spec impact
+## Decision impact
 
-<requirement IDs or sections changed by the decision>
+<Spec requirement IDs or backlog decision affected>
 
 ## Code location and runs history
 
