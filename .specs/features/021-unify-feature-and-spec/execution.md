@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-13 — Draft and jointly approve unified unattended artifacts (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-05, S021-07; T021-13
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** e94d9db
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/commands/autopilot.md`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py UnifiedAuthorApprovalTests` failed before changes and passed afterward (2 tests): fake author creates only proposed unified artifacts; independent approver excludes author model and changed approved snapshot is rejected. `git diff --check` passed. T021-03, T021-05 and T021-07 recorded SUCCESS.
+- **Decisions:** D-15 — Share a snapshot verification helper for Code and post-Review checks. Basis: S021-07 and T021-13. Reason: both boundaries validate the same approved Spec and Plan. Alternatives: duplicate loops.
+- **Task review:** orchestrator; passed, zero correction rounds; focused gate rerun and paths reviewed
+- **Upstream deficiency:** None
+- **Limits:** Ordinary runner paths and the full suite remain deferred to T021-14 as planned.
+- **Remaining work / next step:** None.
+
 ## T021-12 — Honor the manual PR draft preference (attempt 1)
 
 - **Kind:** feature task
