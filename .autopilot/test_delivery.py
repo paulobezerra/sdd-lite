@@ -364,6 +364,38 @@ class UnattendedReviewTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", f"spec/001-summary:{folder}/pr.md"], cwd=repo, capture_output=True).returncode, 0)
 
 
+class ReleaseNameTests(unittest.TestCase):
+    def test_branch_validation_normalization_and_length(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            script = r"""
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location('runner', sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+assert m.release_slug('release/v2.0') == 'release-v2.0'
+assert m.release_slug('Topic/HELLO_world') == 'release-topic-hello_world'
+assert len(m.release_slug('a' * 92)) == 100
+for value in ('', 'bad..name', '-bad', '@{-1}', 'release/é', 'a' * 93):
+    try:
+        m.release_slug(value)
+    except m.Stop:
+        pass
+    else:
+        raise AssertionError('accepted invalid branch or slug: ' + repr(value))
+"""
+            result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "bad..name", "gate": "true", "models": {}, "reserves": {}}))
+            run = repo / "run"
+            invalid = subprocess.run(["python3", str(DELIVER_PY), "--check", "001-test"], cwd=repo, env={**os.environ, "SDD_RUN": str(run)}, capture_output=True, text=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("valid Git branch", invalid.stderr)
+            self.assertFalse(run.exists())
+
+
 class LegacyProjectionTests(unittest.TestCase):
     def test_concurrent_contender_and_stale_lock_recovery(self):
         with tempfile.TemporaryDirectory() as td:

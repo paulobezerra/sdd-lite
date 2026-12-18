@@ -52,6 +52,25 @@ class Stop(Exception):
     pass
 
 
+def release_slug(branch):
+    """Return the stable release draft folder name for a valid Git branch."""
+    if not isinstance(branch, str) or not branch or subprocess.run(
+        ["git", "check-ref-format", "--branch", branch], capture_output=True
+    ).returncode or subprocess.run(
+        ["git", "check-ref-format", "refs/heads/" + branch], capture_output=True
+    ).returncode:
+        raise Stop("integration_branch must be a valid Git branch")
+    name = branch.removeprefix("release/").lower()
+    name = re.sub(r"[^a-z0-9._-]+", "-", name).strip(".-")
+    slug = "release-" + name
+    if not name or len(slug) > 100:
+        raise Stop("integration_branch yields an empty or overlong release draft name")
+    return slug
+
+
+RELEASE_SLUG = release_slug(BASE)
+
+
 def redact(text):
     for key in API_KEYS:
         value = os.environ.get(key)
