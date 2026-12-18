@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-06 — Plan from one approved spec (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-01, S021-05; T021-06
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 5f31b55
+- **Changed paths:** `skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/templates/plan.md`, `skills/sdd-lite/guidelines/workflow.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Manual consistency trace checked proposed manual, approved unready and approved ready cases, plus proposed Autopilot joint draft and independent approval before Code. T021-01 and T021-04 recorded SUCCESS.
+- **Decisions:** D-07 — Repeat the full readiness check even when Spec status is approved. Basis: T021-06 and S021-05. Reason: an approved but unready contract cannot safely drive tasks. Alternatives: trusting status alone.
+- **Task review:** orchestrator; passed, zero correction rounds; gate rerun and contract reviewed
+- **Upstream deficiency:** None
+- **Limits:** Checks trace written procedures; no end-to-end interactive agent execution.
+- **Remaining work / next step:** None.
+
 ## T021-05 — Guard direct runner entry (attempt 1)
 
 - **Kind:** feature task
