@@ -364,6 +364,53 @@ class UnattendedReviewTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", f"spec/001-summary:{folder}/pr.md"], cwd=repo, capture_output=True).returncode, 0)
 
 
+class HostBranchAgreementTests(unittest.TestCase):
+    def test_mismatch_stops_before_preflight_or_container(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            hook_spy, git_spy, container_spy = tmp / "hook", tmp / "fetch", tmp / "container"
+            delivery = f"""
+DELIVERY_PACE=end-of-run
+INTEGRATION_BRANCH=other
+check_delivery() {{ touch "{hook_spy}"; }}
+deliver_run() {{ touch "{hook_spy}"; }}
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery)
+            spy_bin = tmp / "spy-bin"
+            spy_bin.mkdir()
+            real_git = shutil.which("git")
+            (spy_bin / "git").write_text(f'#!/bin/sh\nif [ "$1" = fetch ]; then touch "{git_spy}"; fi\nexec "{real_git}" "$@"\n')
+            (spy_bin / "git").chmod(0o755)
+            container = tmp / "container-spy.sh"
+            container.write_text(f'#!/bin/sh\ntouch "{container_spy}"\nexit 0\n')
+            container.chmod(0o755)
+            env.update({"PATH": f"{spy_bin}:{env['PATH']}", "SDD_DELIVER_CMD": str(container)})
+            rejected = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+            self.assertIn("integration branch", (rejected.stdout + rejected.stderr).lower())
+            self.assertFalse(hook_spy.exists())
+            self.assertFalse(git_spy.exists())
+            self.assertFalse(container_spy.exists())
+            hook_file = repo / ".autopilot/delivery.sh"
+            hook_file.write_text(hook_file.read_text().replace("INTEGRATION_BRANCH=other", "INTEGRATION_BRANCH=main"))
+            matched = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(matched.returncode, 0, matched.stdout + matched.stderr)
+            self.assertTrue(hook_spy.exists())
+            self.assertTrue(git_spy.exists())
+            self.assertTrue(container_spy.exists())
+            for spy in (hook_spy, git_spy, container_spy):
+                spy.unlink()
+            hook_file.write_text(hook_file.read_text().replace("INTEGRATION_BRANCH=main", "INTEGRATION_BRANCH=bad..name"))
+            config_path = repo / ".autopilot/autopilot.json"
+            config = json.loads(config_path.read_text())
+            config["integration_branch"] = "bad..name"
+            config_path.write_text(json.dumps(config))
+            invalid = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("integration branch", (invalid.stdout + invalid.stderr).lower())
+            self.assertFalse(any(spy.exists() for spy in (hook_spy, git_spy, container_spy)))
+
+
 class ReleaseNameTests(unittest.TestCase):
     def test_branch_validation_normalization_and_length(self):
         with tempfile.TemporaryDirectory() as td:

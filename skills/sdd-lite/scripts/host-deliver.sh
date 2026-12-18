@@ -233,6 +233,25 @@ esac
 
 [ -n "${INTEGRATION_BRANCH:-}" ] || die "INTEGRATION_BRANCH must be non-empty in $DELIVERY_FILE"
 
+# Load the same branch validator as the runner before hooks, fetches or container work.
+SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
+if ! python3 - "$SCRIPT_DIR/deliver.py" "$INTEGRATION_BRANCH" <<'PYBRANCH'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+try:
+    spec = importlib.util.spec_from_file_location("sdd_lite_runner", sys.argv[1])
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    if runner.BASE != sys.argv[2]:
+        raise ValueError("host integration branch differs from JSON integration_branch")
+except (Exception, SystemExit) as error:
+    print(f"integration branch validation failed: {error}", file=sys.stderr)
+    sys.exit(1)
+PYBRANCH
+then
+  die "integration branch declarations must match"
+fi
+
 if [ "$DELIVERY_PACE" = "per-feature" ]; then
   command -v deliver_item >/dev/null 2>&1 || die "$DELIVERY_FILE must define deliver_item for per-feature pace"
   command -v verify_item >/dev/null 2>&1 || die "$DELIVERY_FILE must define verify_item for per-feature pace"
