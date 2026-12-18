@@ -254,3 +254,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-24 — Resolve mapped replacements in unattended delivery (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-05, S021-07; T021-24
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** c365cbd, 664ebec
+- **Changed paths:** `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 15 tests; focused `MappedReplacementTests` initially failed for unregistered branch-only legacy intake, then passed four cases covering retained and migrated history, pending mapping, changed seed rejection, distinct old approval, fresh approval and retry, dependent private readiness and failed batch hook. Mapped per-item fixture `python3 .autopilot/test_delivery.py MappedReplacementTests.test_mapped_per_item_records_original_only_after_verification` passed: hooks receive the original ID and replacement branch, verify the reviewed head and absence of a delivery marker before verification, and the marker is written afterward. `git diff --check` and Python compile passed.
+- **Decisions:** D-17 — Namespace mapped v2 state by both original and replacement IDs, and store batch private readiness separately from host-delivered markers. Basis: S021-05, S021-07 and T021-24. Reason: prevents legacy checkpoint reuse and lets batch dependents proceed without claiming host delivery. Alternatives: reusing numeric legacy markers. D-18 — Recognize historical completion only with a complete committed Review, integrated delivery marker and ancestry. Basis: S021-05. Reason: an intake alone does not establish completion. Alternatives: trusting status alone.
+- **Task review:** orchestrator; passed after one correction round; full 16-test gate rerun and changes reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
