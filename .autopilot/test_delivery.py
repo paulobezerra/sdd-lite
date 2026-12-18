@@ -1,13 +1,17 @@
 """Dual-project delivery simulation and security verification suite for SDD Lite."""
 import functools
+import hashlib
 import http.server
 import json
 import os
 import pathlib
 import shlex
+import shutil
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 
@@ -239,6 +243,8 @@ DELIVERY_PACE=per-feature
 INTEGRATION_BRANCH=main
 deliver_item() {{
   test "$1" = 001-old && test "$2" = spec/003-new || return 1
+  test -f .specs/features/001-old/pr.md || return 1
+  git show "$3:.sdd-lite/specs/003-new/review.md" | cmp - .specs/features/001-old/review.md || return 1
   grep -F "$3" "$SDD_LITE_DELIVERY_SUMMARY" >/dev/null || return 1
   test "$(stat -c %a "$SDD_LITE_DELIVERY_SUMMARY")" = 400 || return 1
   printf '%s' "$SDD_LITE_DELIVERY_SUMMARY" > "{tmp}/per-item-summary-path"
@@ -356,6 +362,117 @@ class UnattendedReviewTests(unittest.TestCase):
             folder = ".sdd-lite/specs/001-summary"
             self.assertIn("**Status:** complete", git(repo, "show", f"spec/001-summary:{folder}/review.md"))
             self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", f"spec/001-summary:{folder}/pr.md"], cwd=repo, capture_output=True).returncode, 0)
+
+
+class LegacyProjectionTests(unittest.TestCase):
+    def test_concurrent_contender_and_stale_lock_recovery(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            ready = tmp / "hook-ready"
+            delivery = f"""
+DELIVERY_PACE=end-of-run
+INTEGRATION_BRANCH=main
+deliver_run() {{
+  test -f .specs/features/001-test/pr.md || return 1
+  touch "{ready}"
+  while :; do sleep 1; done
+}}
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery)
+            proc = subprocess.Popen(["sh", str(HOST_DELIVER), "001-test"], cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 30
+                while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.1)
+                self.assertTrue(ready.exists(), "delivery hook did not start")
+                projected = repo / ".specs/features/001-test/review.md"
+                original = projected.read_bytes()
+                other = {**env, "SDD_HOST_RUN": str(tmp / "other-host-log")}
+                contender = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=other, capture_output=True, text=True)
+                self.assertNotEqual(contender.returncode, 0)
+                self.assertIn("another host delivery run", contender.stderr)
+                self.assertEqual(projected.read_bytes(), original)
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=10)
+                stale = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=other, capture_output=True, text=True)
+                self.assertNotEqual(stale.returncode, 0)
+                self.assertIn("stopped", stale.stderr)
+                state = pathlib.Path("/tmp") / ("sdd-lite-checkout-" + hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:12])
+                (state / "lock.d/owner").unlink()
+                (state / "lock.d").rmdir()
+                recovered = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=other, capture_output=True, text=True)
+                self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+                self.assertFalse((repo / ".specs").exists())
+                self.assertFalse((state / "projections.json").exists())
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait(timeout=10)
+                proc.communicate(timeout=10)
+
+    def test_verifier_exit_cleans_owned_inputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, repo, run, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=per-feature\nINTEGRATION_BRANCH=main\ndeliver_item() { :; }\nverify_item() { test -f .specs/features/$1/review.md || return 1; exit 0; }\n")
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((repo / ".specs").exists())
+            self.assertFalse((run / "001.delivered").exists())
+
+    def test_edited_projection_is_preserved_with_journal(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            delivery = "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { printf edited > .specs/features/001-test/pr.md; }\n"
+            _, repo, _, _, env = setup_project(tmp, delivery)
+            state = pathlib.Path("/tmp") / ("sdd-lite-checkout-" + hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:12])
+            try:
+                result = subprocess.run(["sh", str(HOST_DELIVER), "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((repo / ".specs/features/001-test/pr.md").read_text(), "edited")
+                self.assertTrue((state / "projections.json").exists())
+                retry = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertNotEqual(retry.returncode, 0)
+                self.assertEqual((repo / ".specs/features/001-test/pr.md").read_text(), "edited")
+            finally:
+                shutil.rmtree(state, ignore_errors=True)
+
+    def test_unrelated_legacy_root_is_never_removed(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, repo, _, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+            (repo / ".sdd-lite").mkdir()
+            (repo / ".specs").mkdir()
+            sentinel = repo / ".specs/unrelated"
+            sentinel.write_text("keep")
+            result = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(sentinel.read_text(), "keep")
+
+    def test_hook_can_read_legacy_inputs_across_guarded_helper(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            seen = tmp / "seen.txt"
+            delivery = f"""
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {{
+  test -f .specs/features/$1/pr.md && test -f .specs/features/$1/review.md || return 1
+  cat .specs/features/$1/pr.md .specs/features/$1/review.md > "{seen}"
+  git add -A || return 1
+  test -z "$(git diff --cached --name-only -- .specs)" || return 1
+  if python3 "$DELIVER_PY" --check "$1" > "{tmp}/direct-guard" 2>&1; then return 1; fi
+  grep -q "Layout collision" "{tmp}/direct-guard" || return 1
+  run_deliver --ready-info "$1" >/dev/null || return 1
+  test -f .specs/features/$1/pr.md && test -f .specs/features/$1/review.md || return 1
+  git checkout -q main
+  git merge -q --no-ff "$2" -m delivered
+  git push -q origin main
+}}
+verify_item() {{ test -f .specs/features/$1/review.md; }}
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery)
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("**Status:** complete", seen.read_text())
+            self.assertFalse((repo / ".specs").exists())
 
 
 class DeliverySummaryTests(unittest.TestCase):

@@ -915,7 +915,7 @@ def cmd_mark_delivered(args):
     return 0
 
 
-def cmd_delivery_summary(args):
+def delivery_sections(args):
     if not args:
         raise Stop("delivery summary needs at least one item")
     sections = []
@@ -934,8 +934,19 @@ def cmd_delivery_summary(args):
             raise Stop(f"{item}: committed complete Review is missing")
         if git("log", "-1", "--format=%H", head, "--", review_path) != head:
             raise Stop(f"{item}: branch advanced after Review")
-        sections.append(f"## {item}\n\nBranch: `{branch}`\nReviewed commit: `{head}`\n\n{review.rstrip()}\n")
-    print("# Delivery summary\n\n" + "\n".join(sections))
+        summary = f"## {item}\n\nBranch: `{branch}`\nReviewed commit: `{head}`\n\n{review.rstrip()}\n"
+        sections.append({"item": item, "review": review, "pr": "# Delivery summary\n\n" + summary})
+    return sections
+
+
+def cmd_delivery_summary(args):
+    sections = delivery_sections(args)
+    print("# Delivery summary\n\n" + "\n".join(section["pr"].removeprefix("# Delivery summary\n\n") for section in sections))
+    return 0
+
+
+def cmd_projection_data(args):
+    print(json.dumps(delivery_sections(args)))
     return 0
 
 
@@ -968,6 +979,8 @@ def cmd_delivered_list(args):
 
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--projection-data":
+        return cmd_projection_data(argv[1:])
     if argv and argv[0] == "--delivery-summary":
         return cmd_delivery_summary(argv[1:])
     if argv and argv[0] == "--mark-batch-delivered":
