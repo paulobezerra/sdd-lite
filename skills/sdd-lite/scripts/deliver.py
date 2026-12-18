@@ -1159,6 +1159,120 @@ def finalize_local_draft(requested_items):
     log(f"RELEASE_DRAFT {dest}")
 
 
+def _verified_review_at_head(item, expected_branch=None, expected_head=None):
+    replacement, _ = replacement_for(item)
+    branch = f"spec/{replacement}"
+    if expected_branch and branch != expected_branch:
+        raise Stop(f"{item}: branch mismatch ({branch} != {expected_branch})")
+    head = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+    if expected_head and head != expected_head:
+        raise Stop(f"{item}: reviewed head mismatch ({head[:7]} != {expected_head[:7]})")
+    review_path = f".sdd-lite/specs/{replacement}/review.md"
+    review = tree_file(head, review_path)
+    if not review or not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+        raise Stop(f"{item}: committed complete Review is missing")
+    if git("log", "-1", "--format=%H", head, "--", review_path) != head:
+        raise Stop(f"{item}: branch advanced after Review")
+    return replacement, branch, head, review.rstrip()
+
+
+def _parse_verifier_evidence(evidence_path, item=None, branch=None, head=None):
+    if not evidence_path:
+        return None, None
+    path = pathlib.Path(evidence_path)
+    if not path.exists():
+        return None, None
+    raw = path.read_text().strip()
+    if not raw:
+        return None, None
+    data = json.loads(raw)
+    if item and data.get("item") and data["item"] != item:
+        raise Stop(f"{item}: verifier evidence item mismatch")
+    if branch and data.get("branch") and data["branch"] != branch:
+        raise Stop(f"{item}: verifier evidence branch mismatch")
+    if head and data.get("head") and data["head"] != head:
+        raise Stop(f"{item}: verifier evidence head mismatch")
+    v_ref = data.get("ref")
+    v_sha = data.get("sha")
+    if not v_ref or not v_sha or not re.fullmatch(r"[0-9a-f]{40}", str(v_sha)):
+        raise Stop(f"{item or 'batch'}: invalid verifier evidence ref/sha")
+    return str(v_ref), str(v_sha)
+
+
+def record_host_proof(mode, items_spec, branch, head, deliver_hook, verify_hook, evidence_path=None):
+    meta = draft_meta_dir() / "items"
+    meta.mkdir(parents=True, exist_ok=True)
+    item_list = [arg.partition(":")[0] for arg in items_spec if arg]
+    v_ref, v_sha = _parse_verifier_evidence(
+        evidence_path,
+        item=item_list[0] if len(item_list) == 1 else None,
+        branch=branch if len(item_list) == 1 else None,
+        head=head if len(item_list) == 1 else None,
+    )
+    for item in item_list:
+        replacement, item_branch, item_head, _ = _verified_review_at_head(
+            item,
+            expected_branch=branch if len(item_list) == 1 else None,
+            expected_head=head if len(item_list) == 1 else None,
+        )
+        record = {
+            "item": item,
+            "replacement": replacement if replacement != item else None,
+            "branch": item_branch,
+            "head": item_head,
+            "mode": mode,
+            "deliver_hook": deliver_hook,
+            "verify_hook": verify_hook or None,
+            "batch_items": item_list,
+            "batch_last_branch": branch,
+            "batch_last_head": head,
+            "verified_ref": v_ref,
+            "verified_sha": v_sha,
+        }
+        _write_bytes_atomic(meta / f"{item}.json", json.dumps(record).encode("utf-8"))
+
+
+def finalize_host_draft(mode, requested_items):
+    meta = draft_meta_dir() / "items"
+    entries = []
+    seen = set()
+    for arg in requested_items:
+        item = arg.partition(":")[0]
+        if item in seen:
+            continue
+        seen.add(item)
+        if not delivered(item):
+            raise Stop(f"{item}: missing host delivery marker")
+        proof_file = meta / f"{item}.json"
+        if not proof_file.exists():
+            raise Stop(f"{item}: missing verified host hook proof")
+        proof = json.loads(proof_file.read_text())
+        replacement, branch, head, review = _verified_review_at_head(
+            item,
+            expected_branch=proof.get("branch"),
+            expected_head=proof.get("head"),
+        )
+        hooks = f"`{proof['deliver_hook']}` succeeded"
+        if proof.get("verify_hook"):
+            hooks += f"; `{proof['verify_hook']}` succeeded"
+        else:
+            hooks += "; no separate verifier configured"
+        if proof.get("verified_ref") and proof.get("verified_sha"):
+            hooks += f"; verified `{proof['verified_ref']}` at `{proof['verified_sha']}`"
+        entries.append({
+            "item": item,
+            "replacement": replacement if replacement != item else None,
+            "branch": branch,
+            "head": head,
+            "review_result": "complete",
+            "review": review,
+            "evidence": f"host {mode}; {hooks}",
+        })
+    content = render_consolidated_draft(entries, f"host {mode}")
+    dest = write_owned_draft(content)
+    log(f"RELEASE_DRAFT {dest}")
+
+
 def cmd_delivery_summary(args):
     sections = delivery_sections(args)
     print("# Delivery summary\n\n" + "\n".join(section["pr"].removeprefix("# Delivery summary\n\n") for section in sections))
@@ -1218,6 +1332,14 @@ def main():
         return 0
     if argv and argv[0] == "--draft-restore":
         restore_parked_draft()
+        return 0
+    if argv and argv[0] == "--record-host-proof":
+        # --record-host-proof <mode> <branch> <head> <deliver_hook> <verify_hook> <evidence_file> <item>...
+        mode, branch, head, d_hook, v_hook, ev_file = argv[1:7]
+        record_host_proof(mode, argv[7:], branch, head, d_hook, v_hook, ev_file)
+        return 0
+    if argv and argv[0] == "--finalize-host-draft":
+        finalize_host_draft(argv[1], argv[2:])
         return 0
     host_batch = "--host-batch" in argv
     defer_integrate = "--defer-integrate" in argv
@@ -1285,7 +1407,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2 and sys.argv[1] in ("--draft-park", "--draft-restore"):
+    if len(sys.argv) >= 2 and sys.argv[1] in ("--draft-park", "--draft-restore"):
         sys.exit(main())
     RUN.mkdir(parents=True, exist_ok=True)
     with (RUN / "lock").open("w") as lock:

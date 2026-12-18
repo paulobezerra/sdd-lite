@@ -513,7 +513,9 @@ for _spec in $ITEMS; do
   fi
 
   verify_summary
-  if ! verify_item "$_item" "$_branch" "$_head"; then
+  _ev_file=$(mktemp "$HOST_RUN/verified-evidence.XXXXXXXX") || die "cannot create verifier evidence file"
+  if ! SDD_LITE_VERIFIED_EVIDENCE="$_ev_file" verify_item "$_item" "$_branch" "$_head"; then
+    rm -f -- "$_ev_file"
     call_on_failure "$_item" "$_branch" "verify" "verify_item failed"
     die "DELIVERY_FAILED $_item (verify_item)"
   fi
@@ -522,8 +524,15 @@ for _spec in $ITEMS; do
   clear_summary
   fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
   run_deliver --mark-delivered "$_item" "$_head"
+  run_deliver --record-host-proof per-feature "$_branch" "$_head" deliver_item verify_item "$_ev_file" "$_item"
+  rm -f -- "$_ev_file"
   log "DELIVERED_AND_VERIFIED $_item ($_branch)"
 done
+
+if [ -z "$BLOCKED" ]; then
+  # shellcheck disable=SC2086
+  run_deliver --finalize-host-draft per-feature $ITEMS
+fi
 
 log "HOST_FINISHED blocked: ${BLOCKED:-none}"
 if [ -n "$BLOCKED" ]; then

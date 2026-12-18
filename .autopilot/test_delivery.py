@@ -541,6 +541,80 @@ class LocalReleaseDraftTests(unittest.TestCase):
             self.assertEqual(draft.read_text(), "user edited draft\n")
 
 
+class HostPerItemDraftTests(unittest.TestCase):
+    def test_exit_only_and_verifier_bound_sha_and_failures(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            # 1. Exit-only verifier + advancement of origin/main between verify_item and fetch_origin
+            # Must NOT claim the later SHA as verified integration SHA.
+            delivery_exit_only = """
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {
+  git checkout -q main
+  git merge -q --no-ff "$2" -m "merge $1"
+  git push -q origin main
+}
+verify_item() {
+  # Advance origin/main from another clone after verify_item succeeds (exit-only)
+  true
+}
+"""
+            origin, repo, _, _, env = setup_project(tmp / "c1", delivery_exit_only)
+            # Advance origin/main inside verify_item by cloning to a side repo
+            side = tmp / "side"
+            subprocess.run(["git", "clone", "-q", str(origin), str(side)], check=True)
+            subprocess.run(["git", "config", "user.email", "side@example.com"], cwd=side, check=True)
+            subprocess.run(["git", "config", "user.name", "Side"], cwd=side, check=True)
+            (side / "side.txt").write_text("unrelated\n")
+            subprocess.run(["git", "add", "side.txt"], cwd=side, check=True)
+            subprocess.run(["git", "commit", "-qm", "side advance"], cwd=side, check=True)
+            subprocess.run(["git", "push", "-q", "origin", "main"], cwd=side, check=True)
+            side_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=side, check=True, capture_output=True, text=True).stdout.strip()
+
+            res = subprocess.run(["sh", str(HOST_DELIVER), "001-alpha"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            draft = repo / ".sdd-lite/specs/release-main/pr.md"
+            self.assertTrue(draft.exists())
+            content = draft.read_text()
+            self.assertIn("deliver_item", content)
+            self.assertIn("verify_item", content)
+            self.assertNotIn(side_sha, content)
+            self.assertNotIn("verified `refs/", content)
+
+            # 2. Verifier-bound ref + SHA (squash/unchanged integration)
+            delivery_bound = """
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() {
+  # Squash onto origin/main without changing branch ref or leave unchanged
+  :
+}
+verify_item() {
+  sha=$(git rev-parse HEAD)
+  printf '{"ref":"refs/heads/main","sha":"%s","item":"%s","branch":"%s","head":"%s"}' "$sha" "$1" "$2" "$3" > "$SDD_LITE_VERIFIED_EVIDENCE"
+}
+"""
+            _, repo2, _, _, env2 = setup_project(tmp / "c2", delivery_bound)
+            res2 = subprocess.run(["sh", str(HOST_DELIVER), "001-beta"], cwd=repo2, env=env2, capture_output=True, text=True)
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            draft2 = repo2 / ".sdd-lite/specs/release-main/pr.md"
+            self.assertTrue(draft2.exists())
+            self.assertIn("verified `refs/heads/main`", draft2.read_text())
+
+            # 3. Failed verify_item suppresses finalization
+            delivery_fail = """
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() { :; }
+verify_item() { return 1; }
+"""
+            _, repo3, _, _, env3 = setup_project(tmp / "c3", delivery_fail)
+            res3 = subprocess.run(["sh", str(HOST_DELIVER), "001-gamma"], cwd=repo3, env=env3, capture_output=True, text=True)
+            self.assertNotEqual(res3.returncode, 0)
+            self.assertFalse((repo3 / ".sdd-lite/specs/release-main/pr.md").exists())
+
+
 class ReleaseNameTests(unittest.TestCase):
     def test_branch_validation_normalization_and_length(self):
         with tempfile.TemporaryDirectory() as td:
@@ -758,7 +832,10 @@ verify_item() {{
             )
             beta_text = (prod / "current" / "app" / "002-beta.txt").read_text()
             self.assertIn("prior=001-alpha.txt", beta_text)
-            self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout.strip(), "")
+            self.assertEqual(
+                subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=repo, capture_output=True, text=True).stdout.strip(),
+                "?? .sdd-lite/specs/release-main/pr.md",
+            )
 
     def test_failure_rollback_and_stop(self):
         with tempfile.TemporaryDirectory() as td:
