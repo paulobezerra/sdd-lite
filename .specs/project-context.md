@@ -46,21 +46,25 @@ Decided by the owner on 2026-12-18 for the current release (replacing PR-to-`mai
 
 ## Agent routing policy
 
-Decided by the owner on 2026-12-18 (offline `opencode` #1 for Code; `sonnet` fast-equivalent for Spec/Plan/Review; `sonnet` medium-equivalent for independent Approval; zero expensive top-tier models):
+Decided by the owner on 2026-12-18 (layered execution: offline `opencode` #1 for Code workers; `sonnet` fast-equivalent for Spec/Plan/Review and wave retry; `sonnet` medium-equivalent for independent Approval; zero expensive top-tier models):
 
-- **Principle:** Agent support must be generic and adaptable per project (no hardcoded CLIs). Selection balances **task demand**, **agent capability**, **remaining quota percentage** (respecting reserves and 5-hour window pacing), and **financial cost**.
-- **5-hour window quota protection:** Code runs **task by task** (never draining a single cloud CLI across dozens of tasks in one session). Cloud CLIs rotate dynamically toward the CLI with the largest free margin above its reserve and enforce a rolling hourly consumption cap (`max_quota_per_hour: 12%` → max ~60% over 5h, plus in-session reserve checks every 60s) so no CLI is ever drained to 0% in 1 hour. Never use expensive top-tier models (`GPT-6.3 Astra`, `Opus 5.5`, `Gemini 4 Carbon`).
-- **Configured CLIs and nodes:**
-  - `opencode` (offline Ollama on host, `ornith-1.5:9b`; $0 cost, unlimited quota, exempt from pacing): **priority #1 for Code**.
-  - `agy` (reserve 15%): `gemini-4-hydrogen-low` (Code fallback), `gemini-4-hydrogen-medium` (Spec/Plan/Review), `gemini-4-neon-medium` (Approver).
-  - `claude` (reserve 35%): `haiku` (Code fallback), `sonnet --effort low` (Spec/Plan/Review), `sonnet` (Approver).
-  - `codex` (reserve 15%): `gpt-6-luna` (Code fallback), `gpt-6.1-terra` (Spec/Plan/Review), `gpt-6.2-sol` (Approver).
-- **Active routing table in `.autopilot/autopilot.json`:**
+- **Principle:** Agent support must be generic and adaptable per project (no hardcoded CLIs and no hidden hardcoded limits). Selection balances **task demand**, **agent capability**, **5-hour window quota pacing** (respecting reserves), and **financial cost**.
+- **Layered execution & anti-bloat planning:**
+  - `plan` must stay proportional to scope and group independent tasks (no mutual dependency or overlapping write paths) into **real execution waves**—never splitting simple/Markdown edits into 30 artificial single-task waves. The independent approver rejects bloated or over-engineered plans.
+  - **Code runs wave by wave in two layers:** the Python runner dispatches each wave's tasks to cheap workers (`opencode` offline $0 first, then cloud `cheap` fallbacks) at $0 orchestration cost; it escalates to wave coordination/retry (`sonnet` fast-equivalent) only if cheap workers fail a task/wave.
+- **5-hour window quota pacing (spend up to 100% of usable quota across the 5h window, never burning 100% in 1h and sitting idle for 4h):**
+  - Usable budget per 5h window = `100% - reserve` (`codex: 85%`, `agy: 85%`, `claude: 65%`).
+  - When a CLI reports its real `resets_at` timestamp (e.g., Codex `rate_limits`), hourly allowance is dynamic: `(remaining - reserve) / max(1, hours_until_reset)` (pacing early in the window and releasing remaining usable quota cleanly before reset).
+  - When `resets_at` is unavailable (`agy`, `claude`), rolling hourly allowance is `(100 - reserve) / 5` (`agy: 17%/h`, `claude: 13%/h`).
+  - Cloud CLIs rotate to the eligible CLI with the largest free margin above reserve and check quota every 60s during cloud sessions. No hidden `SESSION_QUOTA` penalty is added on top of `reserve`.
+  - `opencode` offline ($0) has unlimited quota and is exempt from pacing.
+- **No arbitrary kill-switches:** `item_minutes: 0` and `call_minutes: 0` disable fatal time cutoffs by default (timeouts apply only if explicitly configured > 0; stall detection handles real hangs/drops). Attempt counts and cooldowns are configurable, never hidden constants. Never use expensive top-tier models (`GPT-6.3 Astra`, `Opus 5.5`, `Gemini 4 Carbon`).
+- **Configured CLIs and active routing table in `.autopilot/autopilot.json`:**
 
-  | Role / Runner key | Capability level | 1st (priority) | Cloud rotation (largest free margin above reserve, <=12%/h) |
+  | Layer / Runner key | Capability level | 1st (priority) | Cloud rotation (largest free margin above reserve, 5h window pacing) |
   |---|---|---|---|
-  | **Code** (`cheap` / `medium`, task-by-task) | Offline / Cheap | `opencode` (`ollama/ornith-1.5:9b`, $0) | `agy` (`gemini-4-hydrogen-low`), `claude` (`haiku`), `codex` (`gpt-6-luna`) |
-  | **Spec, Plan & Review** (`strong` / `author_row`) | `sonnet` fast / low-effort equivalent | — (cloud balanced) | `agy` (`gemini-4-hydrogen-medium`), `claude` (`sonnet --effort low`), `codex` (`gpt-6.1-terra`) |
+  | **Code worker** (`cheap` / `medium`, per wave) | Offline / Cheap | `opencode` (`ollama/ornith-1.5:9b`, $0) | `agy` (`gemini-4-hydrogen-low`), `claude` (`haiku`), `codex` (`gpt-6-luna`) |
+  | **Spec, Plan, Review & wave retry** (`strong` / `author_row`) | `sonnet` fast / low-effort equivalent | — (cloud balanced) | `agy` (`gemini-4-hydrogen-medium`), `claude` (`sonnet --effort low`), `codex` (`gpt-6.1-terra`) |
   | **Approver** (`top`, ceiling) | `sonnet` medium equivalent | — (cloud balanced) | `agy` (`gemini-4-neon-medium`), `claude` (`sonnet`), `codex` (`gpt-6.2-sol`) |
 
 ## Conventions

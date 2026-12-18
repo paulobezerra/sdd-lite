@@ -2,9 +2,13 @@
   "integration_branch": "release/v2.0",
   "gate": "python3 .autopilot/check.py",
   "author_row": "strong",
-  "item_minutes": 1440,
-  "call_minutes": 1440,
-  "max_quota_per_hour": 12,
+  "item_minutes": 0,
+  "call_minutes": 0,
+  "window_hours": 5,
+  "plan_attempts": 3,
+  "code_attempts": 3,
+  "review_attempts": 2,
+  "cooldown_minutes": 15,
   "models": {
     "top": [["agy", "gemini-4-neon-medium"], ["claude", "sonnet"], ["codex", "gpt-6.2-sol"]],
     "strong": [["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"], ["codex", "gpt-6.1-terra"]],
@@ -12,5 +16,5 @@
     "cheap": [["opencode", "ollama/ornith-1.5:9b"], ["agy", "gemini-4-hydrogen-low"], ["claude", "haiku"], ["codex", "gpt-6-luna"]]
   },
   "reserves": {"opencode": 0, "agy": 15, "claude": 35, "codex": 15},
-  "session_quota": {"top": 2, "strong": 5, "medium": 5, "cheap": 2}
+  "session_quota": {"top": 0, "strong": 0, "medium": 0, "cheap": 0}
 }
