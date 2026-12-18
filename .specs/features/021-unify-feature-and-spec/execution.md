@@ -314,3 +314,18 @@
 - **Upstream deficiency:** None
 - **Limits:** POSIX host shell invokes Python 3 for journal validation; project quality tooling already requires Python 3. The full gate must be rerun against the final commit by the reviewer.
 - **Remaining work / next step:** None.
+
+## T021-16 — Derive the release draft name (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-16
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** ac049c8
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed 24 tests. Focused `ReleaseNameTests` failed before implementation and passed after, covering `release/v2.0`, normalization, invalid Git refs and shorthand, empty normalized names, 100-character boundary, and invalid JSON branch rejection before run setup. `git diff --check` passed.
+- **Decisions:** D-23 — Apply the 100-character limit to the complete `release-` folder slug. Basis: S021-07 and T021-16. Reason: the slug is the complete generated draft name and must meet its stated length limit. Alternatives: limiting only the suffix.
+- **Task review:** orchestrator; passed, zero correction rounds; full 24-test gate rerun and normalization reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
