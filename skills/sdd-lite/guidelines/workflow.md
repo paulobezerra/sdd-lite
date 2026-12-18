@@ -20,6 +20,10 @@ Paths here are relative to this skill; project artifacts live under `.specs/` in
   - `feature`, `spec`, `plan`, `bug`, `review`: only their stage-owned artifact(s) in `.specs/features/` or `.specs/bugs/` (`spec` also owns `pocs/` and local `poc/NNN-POC-NN-slug` branches; feature `review` also owns optional `pr.md`; `bug` clarifications update only `bug.md`).
   - `code`: implementation files in approved task scope and only the workflow folder's `execution.md` among SDD artifacts.
 
+### Backlog legacy replacement registration
+
+For an unfinished migrated backlog item, Spec uses the original full backlog ID for selection and the free replacement ID for the new Spec and branch. Discovery inspects migrated folders and committed retained `feature/` refs, rejects ambiguity, and preserves old records. Spec commits the proposed replacement Spec alone on its branch, then commits only the one-to-one mapping, pinned seed SHA and `pending` readiness in integration project context. This is the narrow Spec stage write exception; it does not authorize merging the seed, changing the backlog, or bringing forward legacy approval. The matching seed and row can be reused idempotently; mismatches and unsaved work stop. Refine alone updates readiness after its checks. The original entry and ID remain the source for dependencies and delivery evidence.
+
 ## Stage gates, context, and exceptions
 
 - **Approval and readiness gates:** Require the previous artifact's `Status: approved` before `Spec`, `Plan`, and the first `Code` task. `Spec` cannot become `approved` while "Open product questions" is not `None`, a business/scope/technology decision is unresolved, "Credentials, permissions, and access" is incomplete, or a POC lacks its record, go/no-go, or result decision. `bug.md` cannot become `approved` while "Open decisions" is not `None`, a decision is unresolved, or required credentials/permissions are unnamed in Fix. Code tasks do not require per-task approval; they follow Plan order/dependencies (or legacy sequential order) with prerequisites verified in `execution.md`, code, diff, and checks.

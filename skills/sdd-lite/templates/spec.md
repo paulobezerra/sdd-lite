@@ -4,6 +4,10 @@
 
 **Branch:** `spec/NNN-name` <effective local branch>
 
+**Original backlog ID:** <full ID for a backlog-derived legacy replacement; omit otherwise>
+
+**Legacy source:** <migrated folder, retained branch ref and source commit for a restart; omit otherwise>
+
 ## Objective
 
 <problem or opportunity, desired outcome and value>
