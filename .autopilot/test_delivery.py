@@ -63,6 +63,7 @@ if os.environ.get("FAKE_BLOCK_ITEM") == item:
     sys.exit(1)
 
 if "spec" in prompt and "plan" in prompt:
+    assert not re.search(r"\bfeature\s+\d{3}", prompt), "retired feature command in author prompt"
     (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
     (folder / "plan.md").write_text(
         f"# PLAN — {item}\n\n**Status:** proposed\n\n- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n"

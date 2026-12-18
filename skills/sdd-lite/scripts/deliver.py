@@ -446,7 +446,7 @@ def plan(item, folder, rules, totals):
     authors, draft_session, extra = set(), {}, "The two artifacts already exist; complete and revise them. " if paths[0].exists() else ""
     for attempt in (1, 2, 3):
         _, author = call(f"{number} spec+plan",
-                         f"{{skill}} feature {number}, then spec {number}, then plan {number}\n\n{rules}"
+                         f"{{skill}} spec {number}, then plan {number}\n\n{rules}"
                          "This is the skill's autopilot run: in this one session follow the two command files in order and write spec.md and plan.md. "
                          "One approver judges both together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
                          totals, "top" if attempt == 3 else CONFIG.get("author_row", "strong"), session_state=draft_session)
@@ -865,7 +865,7 @@ def main():
             if git("branch", "--show-current").startswith(f"spec/{item[:3]}-"):
                 checkpoint(item)
             elif git("status", "--porcelain"):
-                raise Stop(f"{result}; it left uncommitted changes outside its feature branch")
+                raise Stop(f"{result}; it left uncommitted changes outside its spec branch")
         log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
     log(f"FINISHED in {(time.time() - began) / 60:.1f} min, blocked: {', '.join(blocked) or 'none'}")
     return bool(blocked)
