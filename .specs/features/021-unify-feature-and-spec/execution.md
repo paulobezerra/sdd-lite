@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-10 — Update backlog intake and status wording (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-02, S021-05; T021-10
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 9d81423
+- **Changed paths:** `skills/sdd-lite/commands/backlog.md`, `skills/sdd-lite/templates/backlog.md`
+- **Checks and results:** Manual fixture and consistency review traced a new pending entry, Spec intake and the `spec created` legend; compared item 020 bytes before/after live wording replacement and verified intake/retry no-write instructions. `git diff --check` passed. T021-02 recorded SUCCESS.
+- **Decisions:** D-11 — State explicitly that the legend does not authorize intake status writes. Basis: S021-02 and T021-10. Reason: preserve current entries and unattended retries. Alternatives: treating the legend as an automatic transition.
+- **Task review:** orchestrator; passed, zero correction rounds; wording and no-status-write consistency checks rerun
+- **Upstream deficiency:** None
+- **Limits:** The fixture exercises representative backlog bytes and instruction consistency, not an interactive agent run.
+- **Remaining work / next step:** None.
+
 ## T021-09 — Preserve the separate bug flow (attempt 1)
 
 - **Kind:** feature task
