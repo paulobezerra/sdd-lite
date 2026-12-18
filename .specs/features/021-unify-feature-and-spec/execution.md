@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-28 — Restart a standalone legacy feature (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-02, S021-05; T021-28
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** c76978b
+- **Changed paths:** `skills/sdd-lite/commands/spec.md`, `skills/sdd-lite/templates/spec.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Temporary Git fixture traced a committed standalone source retained on a branch and numeric ambiguity; manually traced absent backlog identity, fresh approval and no mapping. T021-03 is recorded SUCCESS and commit 787e6f1 exists.
+- **Decisions:** D-04 — Record standalone legacy ID and source ref/commit in the same optional source field used for restarts. Basis: S021-05 and T021-28. Reason: preserves provenance without inventing a backlog identity. Alternatives: a separate standalone-only artifact.
+- **Task review:** orchestrator; passed, zero correction rounds; gate rerun and diff reviewed
+- **Upstream deficiency:** None
+- **Limits:** The Git fixture exercises source discovery primitives, not an end-to-end agent invocation.
+- **Remaining work / next step:** None.
+
 ## T021-01 — Unify spec intake and retire feature dispatch (attempt 1)
 
 - **Kind:** feature task
