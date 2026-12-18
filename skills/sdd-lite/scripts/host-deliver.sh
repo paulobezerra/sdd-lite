@@ -57,7 +57,9 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   exit 1
 fi
 
+SUMMARY_FILE=""
 cleanup() {
+  if [ -n "$SUMMARY_FILE" ]; then rm -f -- "$SUMMARY_FILE"; fi
   rmdir "$LOCK_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
@@ -130,6 +132,27 @@ run_deliver() {
   eval "$DELIVER_CMD \"\$@\"" || _rc=$?
   verify_delivery_hash
   return "$_rc"
+}
+
+prepare_summary() {
+  SUMMARY_FILE=$(mktemp "$HOST_RUN/summary.XXXXXXXX") || die "cannot create delivery summary"
+  # run_deliver resolves the exact item and reviewed commits from committed Review files.
+  run_deliver --delivery-summary "$@" > "$SUMMARY_FILE" || die "cannot prepare delivery summary"
+  chmod 400 "$SUMMARY_FILE" || die "cannot protect delivery summary"
+  SUMMARY_HASH=$(hash_file "$SUMMARY_FILE")
+  SDD_LITE_DELIVERY_SUMMARY="$(cd "$(dirname "$SUMMARY_FILE")" && pwd -P)/$(basename "$SUMMARY_FILE")"
+  export SDD_LITE_DELIVERY_SUMMARY
+}
+
+verify_summary() {
+  [ -f "$SUMMARY_FILE" ] && [ "$(hash_file "$SUMMARY_FILE")" = "$SUMMARY_HASH" ] || die "delivery summary changed during hook"
+}
+
+clear_summary() {
+  verify_summary
+  rm -f -- "$SUMMARY_FILE"
+  SUMMARY_FILE=""
+  unset SDD_LITE_DELIVERY_SUMMARY
 }
 
 has_origin() {
@@ -211,16 +234,20 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
   fi
 
   if [ -n "$_delivered_items" ]; then
+    # shellcheck disable=SC2086
+    prepare_summary $_delivered_items
     if ! deliver_run "$_delivered_items" "$_last_branch"; then
       call_on_failure "run" "$_last_branch" "deliver" "deliver_run failed"
       die "DELIVERY_FAILED (deliver_run)"
     fi
+    verify_summary
     if command -v verify_run >/dev/null 2>&1; then
       if ! verify_run "$_delivered_items" "$_last_branch"; then
         call_on_failure "run" "$_last_branch" "verify" "verify_run failed"
         die "DELIVERY_FAILED (verify_run)"
       fi
     fi
+    clear_summary
     # Mark only the items whose batch hook and optional verifier succeeded.
     # shellcheck disable=SC2086
     run_deliver --mark-batch-delivered $_delivered_items || die "could not record host delivery"
@@ -288,16 +315,19 @@ for _spec in $ITEMS; do
   _branch=${_ready_info%% *}
   _head=${_ready_info#* }
 
+  prepare_summary "$_item=$_head"
   if ! deliver_item "$_item" "$_branch" "$_head"; then
     call_on_failure "$_item" "$_branch" "deliver" "deliver_item failed"
     die "DELIVERY_FAILED $_item (deliver_item)"
   fi
 
+  verify_summary
   if ! verify_item "$_item" "$_branch" "$_head"; then
     call_on_failure "$_item" "$_branch" "verify" "verify_item failed"
     die "DELIVERY_FAILED $_item (verify_item)"
   fi
 
+  clear_summary
   fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
   run_deliver --mark-delivered "$_item" "$_head"
   log "DELIVERED_AND_VERIFIED $_item ($_branch)"

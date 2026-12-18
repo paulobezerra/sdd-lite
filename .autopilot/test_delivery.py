@@ -239,6 +239,9 @@ DELIVERY_PACE=per-feature
 INTEGRATION_BRANCH=main
 deliver_item() {{
   test "$1" = 001-old && test "$2" = spec/003-new || return 1
+  grep -F "$3" "$SDD_LITE_DELIVERY_SUMMARY" >/dev/null || return 1
+  test "$(stat -c %a "$SDD_LITE_DELIVERY_SUMMARY")" = 400 || return 1
+  printf '%s' "$SDD_LITE_DELIVERY_SUMMARY" > "{tmp}/per-item-summary-path"
   git checkout -q main
   git merge -q --no-ff "$2" -m "deliver original"
   git push -q origin main
@@ -246,6 +249,7 @@ deliver_item() {{
 }}
 verify_item() {{
   test "$1" = 001-old && test "$2" = spec/003-new || return 1
+  test "$SDD_LITE_DELIVERY_SUMMARY" = "$(cat "{tmp}/per-item-summary-path")" || return 1
   test ! -e "{tmp}/run/v2-001-old--003-new.delivered" || return 1
   git merge-base --is-ancestor "$3" main || return 1
   printf 'verify:%s:%s\n' "$1" "$2" >> "{events}"
@@ -282,16 +286,20 @@ verify_item() {{
             self.assertTrue((run / "v2-001-old--003-new.delivered").exists())
             self.assertFalse((run / "001.delivered").exists())
             self.assertIn("DELIVERED_AND_VERIFIED 001-old (spec/003-new)", result.stdout)
+            self.assertFalse(pathlib.Path((tmp / "per-item-summary-path").read_text()).exists())
 
     def test_failed_batch_hook_does_not_mark_host_delivery(self):
         with tempfile.TemporaryDirectory() as td:
-            _, repo, run, _, env = setup_project(pathlib.Path(td), "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { return 1; }\n")
+            tmp = pathlib.Path(td)
+            delivery = f'DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() {{ printf "%s" "$SDD_LITE_DELIVERY_SUMMARY" > "{tmp}/failed-summary-path"; return 1; }}\n'
+            _, repo, run, _, env = setup_project(tmp, delivery)
             result = subprocess.run(["sh", str(HOST_DELIVER), "001-a", "002-b:001-a"], cwd=repo, env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((run / "001.private-ready").exists())
             self.assertTrue((run / "002.private-ready").exists())
             self.assertFalse((run / "001.delivered").exists())
             self.assertFalse((run / "002.delivered").exists())
+            self.assertFalse(pathlib.Path((tmp / "failed-summary-path").read_text()).exists())
 
     def test_verified_integrated_legacy_completion_is_not_restarted(self):
         with tempfile.TemporaryDirectory() as td:
@@ -348,6 +356,42 @@ class UnattendedReviewTests(unittest.TestCase):
             folder = ".sdd-lite/specs/001-summary"
             self.assertIn("**Status:** complete", git(repo, "show", f"spec/001-summary:{folder}/review.md"))
             self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", f"spec/001-summary:{folder}/pr.md"], cwd=repo, capture_output=True).returncode, 0)
+
+
+class DeliverySummaryTests(unittest.TestCase):
+    def test_ordered_committed_summary_is_temporary_hook_input(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            captured = tmp / "summary.md"
+            path_log = tmp / "path.txt"
+            delivery = f"""
+DELIVERY_PACE=end-of-run
+INTEGRATION_BRANCH=main
+deliver_run() {{
+  test "$1" = "001-first 002-second" && test "$2" = "spec/002-second" || return 1
+  case "$SDD_LITE_DELIVERY_SUMMARY" in /*) ;; *) return 1 ;; esac
+  test -f "$SDD_LITE_DELIVERY_SUMMARY" || return 1
+  cp "$SDD_LITE_DELIVERY_SUMMARY" "{captured}"
+  printf '%s' "$SDD_LITE_DELIVERY_SUMMARY" > "{path_log}"
+}}
+"""
+            _, repo, _, _, env = setup_project(tmp, delivery)
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-first", "002-second:001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            summary = captured.read_text()
+            self.assertLess(summary.index("001-first"), summary.index("002-second"))
+            for item in ("001-first", "002-second"):
+                head = git(repo, "rev-parse", f"spec/{item}")
+                self.assertIn(head, summary)
+                self.assertIn(git(repo, "show", f"{head}:.sdd-lite/specs/{item}/review.md"), summary)
+            self.assertFalse(pathlib.Path(path_log.read_text()).exists())
+            git(repo, "switch", "-q", "spec/001-first")
+            (repo / "late-change.txt").write_text("changed after Review\n")
+            git(repo, "add", "late-change.txt")
+            git(repo, "commit", "-qm", "change after review")
+            rejected = subprocess.run(["python3", str(tmp / "container_deliver.py"), "--delivery-summary", "001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+            self.assertIn("advanced after Review", rejected.stdout + rejected.stderr)
 
 
 class DeliverySimulationTests(unittest.TestCase):

@@ -915,6 +915,30 @@ def cmd_mark_delivered(args):
     return 0
 
 
+def cmd_delivery_summary(args):
+    if not args:
+        raise Stop("delivery summary needs at least one item")
+    sections = []
+    for argument in args:
+        item, separator, expected_head = argument.partition("=")
+        replacement, _ = replacement_for(item)
+        branch = f"spec/{replacement}"
+        head = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+        if separator and head != git("rev-parse", "--verify", f"{expected_head}^{{commit}}"):
+            raise Stop(f"{item}: reviewed head changed before hook")
+        if not separator and not (delivered(item) or privately_ready(item)):
+            raise Stop(f"{item}: missing reviewed delivery evidence")
+        review_path = f".sdd-lite/specs/{replacement}/review.md"
+        review = tree_file(head, review_path)
+        if not review or not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+            raise Stop(f"{item}: committed complete Review is missing")
+        if git("log", "-1", "--format=%H", head, "--", review_path) != head:
+            raise Stop(f"{item}: branch advanced after Review")
+        sections.append(f"## {item}\n\nBranch: `{branch}`\nReviewed commit: `{head}`\n\n{review.rstrip()}\n")
+    print("# Delivery summary\n\n" + "\n".join(sections))
+    return 0
+
+
 def cmd_delivered_list(args):
     import functools
     entries = []
@@ -944,6 +968,8 @@ def cmd_delivered_list(args):
 
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--delivery-summary":
+        return cmd_delivery_summary(argv[1:])
     if argv and argv[0] == "--mark-batch-delivered":
         return cmd_mark_batch_delivered(argv[1:])
     if argv and argv[0] == "--is-delivered":

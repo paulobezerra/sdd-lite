@@ -24,6 +24,7 @@
    ```
 
    Rows list `[CLI, model]` (`codex`, `claude`, `agy`) by preference; `reserves` is untouched quota %. `top` must exclude `strong` models (authors never approve their own work). Optional: `author_row` (`strong`), `item_minutes` (`30`), `call_minutes` (`20`), `session_quota` (`{"top": 5, "strong": 20, "medium": 15, "cheap": 5}`).
+Before each delivery hook and its verifier, the host exports `SDD_LITE_DELIVERY_SUMMARY`, an absolute read-only temporary Markdown file containing committed Review summaries and reviewed heads in the exact hook item order. Generated PR hooks use this file as their body input without changing hook arguments, publication scope, or timing. The file is removed after the hook and verifier.
 3. On the host, fetch the integration branch, then preflight without AI:
    `sh "$SDD_SKILL/scripts/host-deliver.sh" --check 001-name 002-name:001-name` (`ITEM[:DEPENDS_ON,...]`). Direct `docker compose -f .autopilot/compose.yml exec -T agent python3 /skill/scripts/deliver.py --check ...` remains supported for legacy `local` runs without `.autopilot/delivery.sh`. Fix any reported issues.
 4. Run the same `host-deliver.sh` command detached on the host (without `--check`), redirecting output to a host logbook outside the repo (or follow the host logbook under `${TMPDIR:-/tmp}/sdd-lite-host-*/logbook.md` and the container logbook via `docker compose -f .autopilot/compose.yml exec -T agent tail -f /workspace/run/logbook.md`). Tell the user not to edit the project during the run.
