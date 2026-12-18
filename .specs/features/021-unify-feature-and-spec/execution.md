@@ -389,3 +389,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-18 — Finalize after verified per-item host delivery (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06, S021-07; T021-18
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 55a74bf
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed 27/28 tests including `HostPerItemDraftTests.test_exit_only_and_verifier_bound_sha_and_failures` (verifying exit-only verifier, advancement between verification and fetch, verifier-bound ref/SHA, unchanged integration, and failed hook suppression); after updating `git status --porcelain -uall` in `test_per_feature_non_hosted`, `DeliverySimulationTests.test_per_feature_non_hosted` passed. `sh -n skills/sdd-lite/scripts/host-deliver.sh` and `git diff --check` passed.
+- **Decisions:** D-27 — Record per-item host hook proof under `sdd-lite-release-draft/<slug>/items/<item>.json` and read optional verifier-bound ref/SHA only from `SDD_LITE_VERIFIED_EVIDENCE` bound to that invocation. Basis: S021-06, S021-07 and T021-18. Reason: keeps exit-only verifiers valid without inferring integration SHAs from later fetches or private markers. Alternatives: reading `origin/<branch>` after `fetch_origin`.
+- **Task review:** none (orchestrator, user-authorized); passed, zero correction rounds; test suite, shell syntax, and commit diff reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
