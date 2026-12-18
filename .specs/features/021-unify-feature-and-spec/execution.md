@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-09 — Preserve the separate bug flow (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-02, S021-03, S021-05; T021-09
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 6051472
+- **Changed paths:** `skills/sdd-lite/commands/bug.md`, `skills/sdd-lite/templates/bug.md`
+- **Checks and results:** `python3 .autopilot/check.py` and `git diff --check` passed. Manual trace checked pinpoint bug path and fix branch, contract-change routing to Spec, and existing Code/Review/workflow short-flow references. T021-08 recorded SUCCESS.
+- **Decisions:** D-10 — Include the required agent parameter in the Bug command’s Code example. Basis: T021-09 and existing Code parameter contract. Reason: the short-flow example must be actionable. Alternatives: leaving an incomplete invocation.
+- **Task review:** orchestrator; passed, zero correction rounds; gate rerun and paths reviewed
+- **Upstream deficiency:** None
+- **Limits:** Manual trace checks instructions, not an interactive agent run.
+- **Remaining work / next step:** None.
+
 ## T021-08 — Review unified specs (attempt 1)
 
 - **Kind:** feature task
