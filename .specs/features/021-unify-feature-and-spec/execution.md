@@ -269,3 +269,18 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-15 — Suppress unattended per-spec PR drafts (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-06; T021-15
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** 424e518
+- **Changed paths:** `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/commands/review.md`, `skills/sdd-lite/guidelines/review.md`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py UnattendedReviewTests` passed, confirming a committed Review and no per-spec draft with the manual preference enabled. The initial policy fixture failed before the instruction change. `python3 .autopilot/check.py` and `git diff --check` passed. Manual trace covered enabled, disabled and legacy manual preference labels and the unattended override.
+- **Decisions:** D-19 — Place the unattended delivery summary in `review.md`, which the existing runner commits. Basis: S021-06 and T021-15. Reason: supplies committed evidence without a per-spec draft. Alternatives: separate summary file.
+- **Task review:** orchestrator; passed, zero correction rounds; focused fixture and repository gate rerun, instructions reviewed
+- **Upstream deficiency:** None
+- **Limits:** Manual preference cases were traced through written procedures rather than an interactive Review agent session. Removed passing policy-string assertions after using them as the pre-change error-detecting check; retained the runner behavior fixture.
+- **Remaining work / next step:** None.
