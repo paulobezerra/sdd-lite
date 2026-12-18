@@ -430,8 +430,13 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
       die "DELIVERY_FAILED (deliver_run)"
     fi
     verify_summary
+    _ev_file=""
+    _verify_hook=""
     if command -v verify_run >/dev/null 2>&1; then
-      if ! verify_run "$_delivered_items" "$_last_branch"; then
+      _ev_file=$(mktemp "$HOST_RUN/verified-evidence.XXXXXXXX") || die "cannot create verifier evidence file"
+      _verify_hook="verify_run"
+      if ! SDD_LITE_VERIFIED_EVIDENCE="$_ev_file" verify_run "$_delivered_items" "$_last_branch"; then
+        rm -f -- "$_ev_file"
         call_on_failure "run" "$_last_branch" "verify" "verify_run failed"
         die "DELIVERY_FAILED (verify_run)"
       fi
@@ -441,6 +446,15 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
     # Mark only the items whose batch hook and optional verifier succeeded.
     # shellcheck disable=SC2086
     run_deliver --mark-batch-delivered $_delivered_items || die "could not record host delivery"
+    _last_head=$(git rev-parse --verify "refs/heads/${_last_branch}^{commit}")
+    # shellcheck disable=SC2086
+    run_deliver --record-host-proof end-of-run "$_last_branch" "$_last_head" deliver_run "$_verify_hook" "$_ev_file" $_delivered_items
+    [ -z "$_ev_file" ] || rm -f -- "$_ev_file"
+  fi
+
+  if [ "$_batch_rc" -eq 0 ]; then
+    # shellcheck disable=SC2086
+    run_deliver --finalize-host-draft end-of-run $ITEMS
   fi
 
   log "HOST_FINISHED (container exit $_batch_rc)"

@@ -541,6 +541,55 @@ class LocalReleaseDraftTests(unittest.TestCase):
             self.assertEqual(draft.read_text(), "user edited draft\n")
 
 
+class HostEndOfRunDraftTests(unittest.TestCase):
+    def test_full_batch_legacy_pr_partial_retry_and_failures(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            # 1. Partial batch then retry -> only full completion creates draft; legacy PR keeps origin/main untouched
+            seen_pr = tmp / "seen_pr.txt"
+            delivery_pr = f"""
+DELIVERY_PACE=end-of-run
+INTEGRATION_BRANCH=main
+deliver_run() {{
+  for item in $1; do
+    test -f ".specs/features/$item/pr.md" || return 1
+    test -f ".specs/features/$item/review.md" || return 1
+    cat ".specs/features/$item/pr.md" >> "{seen_pr}"
+  done
+}}
+"""
+            origin, repo, _, _, env = setup_project(tmp / "b1", delivery_pr)
+            public_before = git(repo, "rev-parse", "origin/main")
+            partial_env = {**env, "FAKE_BLOCK_ITEM": "002-second"}
+            partial = subprocess.run(["sh", str(HOST_DELIVER), "001-first", "002-second:001-first"], cwd=repo, env=partial_env, capture_output=True, text=True)
+            self.assertNotEqual(partial.returncode, 0)
+            draft = repo / ".sdd-lite/specs/release-main/pr.md"
+            self.assertFalse(draft.exists())
+
+            # Retry completes 002-second and finalizes consolidated draft with both items
+            resumed = subprocess.run(["sh", str(HOST_DELIVER), "001-first", "002-second:001-first"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+            self.assertTrue(draft.exists())
+            content = draft.read_text()
+            self.assertIn("001-first", content)
+            self.assertIn("002-second", content)
+            self.assertIn("deliver_run", content)
+            self.assertIn("no separate verifier configured", content)
+            self.assertEqual(git(repo, "rev-parse", "origin/main"), public_before)
+
+            # 2. verify_run failure suppresses finalization
+            delivery_vfail = """
+DELIVERY_PACE=end-of-run
+INTEGRATION_BRANCH=main
+deliver_run() { :; }
+verify_run() { return 1; }
+"""
+            _, repo2, _, _, env2 = setup_project(tmp / "b2", delivery_vfail)
+            vfail = subprocess.run(["sh", str(HOST_DELIVER), "001-only"], cwd=repo2, env=env2, capture_output=True, text=True)
+            self.assertNotEqual(vfail.returncode, 0)
+            self.assertFalse((repo2 / ".sdd-lite/specs/release-main/pr.md").exists())
+
+
 class HostPerItemDraftTests(unittest.TestCase):
     def test_exit_only_and_verifier_bound_sha_and_failures(self):
         with tempfile.TemporaryDirectory() as td:
