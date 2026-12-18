@@ -329,3 +329,33 @@
 - **Upstream deficiency:** None
 - **Limits:** None.
 - **Remaining work / next step:** None.
+
+## T021-30 — Enforce host integration branch agreement (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-07; T021-30
+- **Status:** PENDING
+- **Agent:** worker
+- **Commit:** none
+- **Changed paths:** none
+- **Checks and results:** not yet run
+- **Decisions:** None
+- **Task review:** pending
+- **Upstream deficiency:** None
+- **Limits:** Interrupted
+- **Remaining work / next step:** Implement and review T021-30.
+
+## T021-30 — Enforce host integration branch agreement (attempt 2)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-07; T021-30
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 94838f0
+- **Changed paths:** `skills/sdd-lite/scripts/host-deliver.sh`, `skills/sdd-lite/commands/autopilot.md`, `.autopilot/test_delivery.py`
+- **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 25 tests including `HostBranchAgreementTests.test_mismatch_stops_before_preflight_or_container` (verifying mismatch and invalid branch names stop before hook, fetch, and container spies, and matching declarations proceed). `python3 .autopilot/check.py` (16 files, 9 commands), `sh -n skills/sdd-lite/scripts/host-deliver.sh`, and `git diff --check` passed.
+- **Decisions:** D-24 — Validate `INTEGRATION_BRANCH` in `host-deliver.sh` via `deliver.py`'s module-level `BASE` validator immediately after sourcing `.autopilot/delivery.sh`. Basis: S021-07 and T021-30. Reason: reuses the runner's exact branch validation and fails before any hooks, fetches, or container work. Alternatives: duplicating branch regex rules in POSIX shell.
+- **Task review:** none (orchestrator, user-authorized); passed, zero correction rounds; full 25-test gate, check.py, shell syntax, and commit diff reviewed
+- **Upstream deficiency:** None
+- **Limits:** None.
+- **Remaining work / next step:** None.
