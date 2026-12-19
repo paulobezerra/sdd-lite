@@ -149,3 +149,29 @@
 - **Remaining work / next step:** None for T022-04. The next steps are the independent Review of 022, the refine probes for each configured CLI before any unattended run, and the post-022 cutover described in T022-03.
 
 **Task review:** orchestrator self-review (`agent=none`). Changed paths match the commit and stay within the declared write paths (`execution.md` aside). The task gate was re-run in this session: routing 53 OK, waves 27 OK, delivery 43 OK, `check.py` OK, exit 0. Decisions are implementation-level and match the acceptance criteria. Reviewer: orchestrator; outcome: pass; correction rounds: 0.
+
+## R-01, R-02, R-03, R-04, P-01, P-02 — Review correction batch (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task:** R-01, R-02, R-03, R-04, P-01, P-02 · T022-01, T022-02, T022-04
+- **Status:** SUCCESS
+- **Agent:** worker
+- **Commit:** a753522 (`fix(R-01): correct review findings R-01..R-04, P-01, P-02`)
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/waves.py`, `.autopilot/test_delivery.py`
+- **Checks and results:**
+  - `python3 .autopilot/check.py` → OK: 16 files, 9 commands, exit 0.
+  - `python3 .autopilot/test_routing.py` → Ran 53 tests, OK.
+  - `python3 .autopilot/test_waves.py` → Ran 27 tests, OK.
+  - `python3 .autopilot/test_delivery.py` → Ran 50 tests, OK (`GenericRunnerTests`: 13 tests, OK).
+  - `python3 -m py_compile` of `deliver.py`, `waves.py` and `test_delivery.py` → OK. `git diff --check` → OK.
+- **Decisions:**
+  - D-01 — Quota is re-read during an active call every `quota_poll_seconds`. Each sample goes through `update_quota`, which charges only a drop against the newest sample and ignores older samples. A reserve, allowance or unreadable reading terminates the call as a quota failure, so the graph cools the CLI down and reroutes or waits. Basis: S022-03, R-01. Alternatives: check only after exit (rejected by R-01).
+  - D-02 — Quota failures have no switch cap. They end in cooldown, escalation, or a wait for reset, and the call stops only on the item limit or on the configured attempts for non-quota failures. Basis: S022-02, S022-03, P-01, R-03.
+  - D-03 — Each worker is based on the HEAD at dispatch, which is the integrated HEAD of the previous wave. Integration runs after the wave's workers finish, so siblings share one base. A worker is verified only if its commit descends from that base, its committed execution entry for its own task is SUCCESS with a commit inside the worker history, and its checks record the task gate commands and a pass result. Basis: S022-04, R-02, P-02.
+  - D-04 — The item deadline is enforced during active calls. Disabled limits (0) never trigger, and quota waits are excluded through `totals["waited"]`. Basis: S022-03, R-04.
+  - D-05 — A failed session is cleared before any retry. A failure with no usable edge retries in a fresh session. Non-quota failures count toward the configured `tries` and raise a stop at exhaustion. Basis: S022-02, R-03.
+  - D-06 — Test-first was not followed for this batch. The interrupted worker's partial fixes were already in the tree when this pass began, so the new tests were added against working code and were not seen failing first. The timing tests use real time with wide margins (a deadline 61 seconds in the past, a 5-second sleep), and the quota is deterministic.
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None for this correction batch. The Review re-audit is recorded separately.
+- **Task review:** worker self-check; all six findings addressed in one batch, four suites pass, changed paths within the stated set. Reviewer: worker; outcome: pass; correction rounds: 0.
