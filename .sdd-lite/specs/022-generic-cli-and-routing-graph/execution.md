@@ -65,3 +65,44 @@
 - **Remaining work / next step:** None for T022-02. T022-04 consumes `waves.load_plan`, `run_plan`, and `EvidenceLog` and supplies the workers, integrator, and redaction.
 
 **Task review:** orchestrator self-review (`agent=none`). The committed paths match the declared write paths. The task gate was re-run in this session: 27 tests OK. Decisions are implementation-level and match the acceptance criteria. Reviewer: orchestrator; outcome: pass; correction rounds: 0.
+
+## T022-03 — Generic configuration and workflow guidance (attempt 1)
+
+- **Kind:** spec task
+- **Requirements / task:** S022-01, S022-02, S022-03, S022-05, S022-06 · T022-03
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** d4f5e30 (`feat(T022-03): add generic routing configuration and guidance`)
+- **Changed paths:** `.autopilot/autopilot.v2.json`, `skills/sdd-lite/commands/refine.md`, `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/commands/code.md`, `skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/templates/plan.md`, `README.md`, `docs/index.html`
+- **Checks and results:**
+  - `python3 .autopilot/check.py` → `OK: 16 files, 9 commands`, exit 0 (gate).
+  - Configuration validation: `routing.load_config_file('.autopilot/autopilot.v2.json')` loads (4 CLIs, 10 nodes); `build_invocation` expands the codex fresh call with `--output-schema` to a run-dir file, and the claude resume call with `--resume <session>` and `--effort low` spliced from node `args`.
+  - Quota probes against samples: claude `Current session 20% used` and `week (all models) 60% used` → 40 (minimum remaining); agy `Gemini Models … 55%` and `… 30%` → 30; codex probe run with a fake `HOME` holding a `rate_limits` JSONL record → two windows, parsed to 60 with the tightest reset; no data → unreadable (`None`).
+  - `python3 .autopilot/test_routing.py` → 53 tests OK; `python3 .autopilot/test_waves.py` → 27 tests OK (regression; neither file changed).
+  - Test-first: not applicable as code tests. For this docs/config task the error-detecting check is the strict loader plus the quota probes above; the loader is the same one the runner uses.
+  - Manual review: the diff was read for JSON escaping (`\\d` in the claude/agy/codex regexes), stale `model table` and tier wording (only legacy migration notes remain), and that `.autopilot/autopilot.json` is byte-identical to the pre-022 file.
+  - Test deletions: none.
+- **Decisions:**
+  - D-01 — The strong Claude node (`sonnet` with `args` `["--effort", "low"]`) and the approver Claude node (`sonnet`) share the model string `sonnet`. Basis: S022-02 independence, which compares the model string, and the fact that `{model}` is passed to the CLI as-is, so a distinct string would change the CLI argument. Reason: the effort difference is carried by `args`; when an author used `sonnet`, the approver excludes that node and picks another compatible node. Alternatives: a distinct model string (it would be sent to the CLI and break it).
+  - D-02 — Stage defaults `spec`/`plan`/`review` 3, `approver` 4, `code` 2, `retry` 3; weights `quota 1.0`, `cost 1.0`, `overprovision 0.5`. Basis: S022-02 and the Plan layers (cheap/medium Code, strong authors, top approver). Reason: an eligible offline `cost 0` node (unlimited quota, score 1.0) outscores any paid node, since paid scores are at most 0 at the same capability.
+  - D-03 — Node mapping from the old rows: `medium`/`cheap` → capability-2 nodes; `strong` → capability-3 nodes; `top` → capability-4 nodes; models unchanged. Basis: S022-06 (existing intended model set). Alternatives: one node per row entry with a row label (rejected; the contract has no row concept).
+  - D-04 — Reserves: claude 35, agy 15, codex 15 (old `reserves`); opencode is `"unlimited"`, so its old reserve 0 is not needed. Basis: S022-03.
+  - D-05 — Quota probes: claude `claude -p /usage` (regex on `used`) and agy `agy usage` (regex on `remaining`) as before. Codex has no known usage command, so its existing rate-limit JSONL read is carried by an inline `python3 -I -c` probe that prints `remaining`/`resets_at` lines; without data it prints nothing, which fails closed. Basis: S022-01 (argv probe, no provider branches; fail closed). Alternatives: a repository script (outside this task's write paths) or `unlimited` (no pacing).
+  - D-06 — Output parsers: claude reply `result`, session `session_id`; agy reply `result`, session `conversation_id`; codex NDJSON reply `item.text`, session `thread_id`, event `type`/`item.type`; opencode NDJSON reply `part.text`, event `type`. The old agy `structured_output` fallback is not expressible with one reply path and is dropped. Basis: S022-01 (`json_path`). The exact opencode, agy and codex field names are not verified here (see Limits).
+  - D-07 — Session handling: fresh claude calls pass no session id (the runner passes `None`), and the session id comes from output `session_id`; the old generated uuid is not reproducible in the generic contract. Basis: S022-01 (missing session means fresh retry, not guessed state).
+  - D-08 — opencode declares no `resume_command`, so a resume request is refused and the runner retries in a fresh session. Basis: S022-01/02. Reason: the POC did not test resume, so no resume path is guessed.
+  - D-09 — Codex `-o answer.txt` is replaced by the NDJSON `item.text` reply; `model_reasoning_effort="medium"` stays a literal argv element. Basis: S022-01 (the runner owns output files; no run-dir placeholder exists).
+  - D-10 — `strip_env` lists the five API-key variables for every CLI, as the old `clean_env` did. Basis: S022-01 (redaction of stripped values) and the existing credential boundary.
+  - D-11 — opencode `env` carries `OPENCODE_CONFIG_CONTENT` with `limit.context 65536`, `limit.output 8192` and `compaction.auto false`, as in POC-01 attempt 2. `host_bridge` is `.autopilot/.ollama/host.sock` → `127.0.0.1:11434` with health `/api/tags`, the socket and endpoint `delivery.sh` already uses. Basis: S022-06.
+  - D-12 — Operational values are written explicitly, equal to the current `autopilot.json` where it has one (`item_minutes`/`call_minutes` 0, attempts 3/3/2, `cooldown_minutes` 15, `window_hours` 5) and to the schema defaults otherwise. Basis: S022-03 (explicit intervals; disabled limits by default).
+  - D-13 — Escalation edges go from the offline node to the cheap paid nodes in order, then up one capability tier within the same CLI family, ending at the top nodes. Basis: S022-02 (ordered escalation; no cycles).
+  - D-14 — `refine`, `autopilot`, `code`, `plan` and the template describe the contract that T022-04's runner implements (validation before dispatch, legacy-key rejection, layered waves, optional `Complexity`, logbook progress). Basis: S022-05. Reason: the instructions must agree with the interface, which this task fixes; runtime behavior follows in T022-04.
+  - D-15 — Post-022 cutover is documented in `autopilot.md` (step 5) and `README.md` (upgrade step 4): at `BOOTSTRAP_PAUSE after 022`, replace `.autopilot/autopilot.json` with `.autopilot/autopilot.v2.json`. The cutover itself is not performed here. Basis: S022-06.
+- **Upstream deficiency:** None
+- **Limits:**
+  - No live CLI, quota, Ollama or paid calls were made; the configuration is validated by the loader and the probes run on samples, so provider field names are unverified. The refine per-CLI probe must confirm: the opencode `part.text` reply path and the absence of resume; the agy `result` and `conversation_id` fields; the codex `item.text`/`thread_id` fields and that `codex exec resume` accepts `--output-schema` (schema args are appended to resume calls too); the claude `result`/`session_id` fields; and the codex inline quota probe against the real session format.
+  - `.autopilot/autopilot.json` is kept for pre-022 delivery, so the v2 file is not used by any runner yet; the loader and the guidance describe the T022-04 interface.
+  - The `opencode` node is documented for the offline case but has not been run through the bridge in this task.
+- **Remaining work / next step:** None for T022-03. T022-04 consumes `routing.load_config_file` and must make the runner read `autopilot.json`/`autopilot.v2.json` through it; the refine probes above remain before any unattended run.
+
+**Task review:** orchestrator self-review (`agent=none`). Changed paths match the commit and stay within the declared write paths. The task gate was re-run in this session: `check.py` OK, exit 0. Decisions are implementation-level and match the acceptance criteria. Reviewer: orchestrator; outcome: pass; correction rounds: 0.
