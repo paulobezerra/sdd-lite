@@ -45,7 +45,7 @@ Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> .
 | `init` | Creates/refreshes the project context and implementation conventions (interview, analysis or refresh mode) and migrates `.specs/` to `.sdd-lite/` | `.sdd-lite/project-context.md`, `.sdd-lite/implementation.md`, enabled backlog (default `.sdd-lite/backlog.md`) |
 | `backlog` | Turns a prompt, short intention, or Markdown file into ordered spec items with need, outcome, user decisions, agent proposals, and open points. A valid write enables an unresolved backlog preference; a saved disabled choice stops it | Configured project backlog; unresolved preference in `.sdd-lite/project-context.md` |
 | `autopilot` | Delivers ready items unattended to the project's Definition of Done (`end-of-run` or `per-feature` pace; production credentials stay on the host) | Spec branches, `.autopilot/delivery.sh`, logbooks |
-| `refine` | Studies current delivery, settles Definition of Done and delivery means with the owner, and prepares the isolated environment, CLIs, and model table | configured backlog, Init artifacts, `.autopilot/`, optional backlog POCs |
+| `refine` | Studies current delivery, settles Definition of Done and delivery means with the owner, and prepares the isolated environment, CLIs, and agent routing configuration | configured backlog, Init artifacts, `.autopilot/`, optional backlog POCs |
 | `spec` | Defines the product need and technical contract, creates `spec/NNN-name`, and presents complete option cards and a viability matrix (or evidence for a single viable option). A readiness gate blocks approval while decisions are open or credentials, permissions and access are undefined. A POC is a last resort, authorized and decided by you | `.sdd-lite/specs/NNN-name/spec.md`, optional `…/pocs/POC-NN-slug.md` |
 | `plan` | Splits the spec into vertical tasks (`TNNN-XX`) with write paths and execution waves | `…/plan.md` |
 | `bug` | Triage, root cause and a regression-test task (`BNNN-XX`); creates `fix/NNN-name`; does not fix. `bug.md` cannot be approved with open decisions or unnamed credentials | `.sdd-lite/bugs/NNN-name/bug.md` |
@@ -116,6 +116,7 @@ When bootstrapping `release/v2.0` from v1:
 1. Deliver and verify `021-unify-feature-and-spec` under v1 until the host pauses with `BOOTSTRAP_PAUSE after 021-unify-feature-and-spec` (`021` keeps the legacy `.specs/` tree and item `020` on its branch for v1 compatibility).
 2. Switch to v2, run `$sdd-lite init` to migrate `.specs/` to `.sdd-lite/`, and commit and push the migration on `release/v2.0` before running `022`.
 3. Resume `$sdd-lite autopilot` to import the verified `021` checkpoint and continue with `022+`.
+4. At `BOOTSTRAP_PAUSE after 022`, replace `.autopilot/autopilot.json` with `.autopilot/autopilot.v2.json` (the new runner rejects the legacy `models`, `reserves`, `author_row` and `session_quota` keys), commit it on `release/v2.0`, and resume `$sdd-lite autopilot`.
 
 ## License
 
@@ -125,4 +126,4 @@ SDD Lite is available under the [MIT License](./LICENSE).
 
 GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
 
-Run `$sdd-lite autopilot` after refinement to deliver ready items to the project's Definition of Done (`end-of-run` or `per-feature` pace, keeping production credentials strictly on the host). See [autopilot](skills/sdd-lite/commands/autopilot.md). Manual workflows do not require Docker.
+Run `$sdd-lite autopilot` after refinement to deliver ready items to the project's Definition of Done (`end-of-run` or `per-feature` pace, keeping production credentials strictly on the host). Agents are generic: each `clis` entry is an argv template with its own output parser and quota probe, and an offline local model (for example Ollama through `opencode`) is a zero-cost node whose host service and context settings `refine` probes before use. See [autopilot](skills/sdd-lite/commands/autopilot.md). Manual workflows do not require Docker.
