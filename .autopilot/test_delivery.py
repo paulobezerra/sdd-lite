@@ -1443,6 +1443,79 @@ class BootstrapCheckpointTests(unittest.TestCase):
                 self.assertFalse((ctx["run"] / "021.bootstrap").exists())
 
 
+class BootstrapPauseTests(unittest.TestCase):
+    """A 022-style verifier marks the item and exits from inside the hook (S021-07, T021-27)."""
+
+    PAUSE_HOOK = """
+DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=main
+deliver_item() { :; }
+verify_item() {
+  case "$1" in
+    001-alpha)
+      run_deliver --mark-delivered "$1" "$3" || return 1
+      %s
+      exit 0 ;;
+  esac
+}
+"""
+
+    def host(self, repo, env, *args):
+        return subprocess.run(["sh", str(HOST_DELIVER), *args], cwd=repo, env=env, capture_output=True, text=True)
+
+    def test_verifier_mark_and_exit_pauses_then_resumes(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, run, host_run, env = setup_project(tmp, self.PAUSE_HOOK % "")
+            first = self.host(repo, env, "001-alpha", "002-beta")
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            host_log = (host_run / "logbook.md").read_text()
+            container_log = (run / "logbook.md").read_text()
+            self.assertEqual(host_log.count("BOOTSTRAP_PAUSE after 001-alpha:"), 1)
+            self.assertNotIn("002-beta", host_log)
+            self.assertNotIn("HOST_FINISHED", host_log)
+            self.assertEqual(container_log.count("001-alpha: MARKED_DELIVERED"), 1)
+            self.assertNotIn("RELEASE_DRAFT", container_log)
+            self.assertFalse((repo / ".sdd-lite/specs/release-main/pr.md").exists())
+            self.assertFalse((repo / ".specs").exists())
+            state = pathlib.Path("/tmp") / ("sdd-lite-checkout-" + hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:12])
+            self.assertFalse((state / "projections.json").exists())
+
+            # Resume: the verified item is already delivered, is not marked again, and the run continues.
+            resumed = self.host(repo, env, "001-alpha", "002-beta")
+            self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+            self.assertIn("001-alpha: already delivered", (host_run / "logbook.md").read_text())
+            container_log = (run / "logbook.md").read_text()
+            self.assertEqual(container_log.count("001-alpha: MARKED_DELIVERED"), 1)
+            self.assertIn("002-beta: MARKED_DELIVERED", container_log)
+            self.assertEqual((host_run / "logbook.md").read_text().count("BOOTSTRAP_PAUSE"), 1)
+
+    def test_termination_after_mark_is_not_reported_as_pause(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, run, host_run, env = setup_project(tmp, self.PAUSE_HOOK % "kill -TERM $$")
+            result = self.host(repo, env, "001-alpha")
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            host_log = (host_run / "logbook.md").read_text()
+            self.assertNotIn("BOOTSTRAP_PAUSE", host_log)
+            self.assertIn("INTERRUPTED after verified mark of 001-alpha", host_log)
+            self.assertFalse((repo / ".sdd-lite/specs/release-main/pr.md").exists())
+            self.assertFalse((repo / ".specs").exists())
+
+    def test_pause_with_edited_projection_preserves_journal(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            hook = self.PAUSE_HOOK % "printf edited > .specs/features/001-alpha/review.md"
+            _, repo, run, host_run, env = setup_project(tmp, hook)
+            result = self.host(repo, env, "001-alpha")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("preserve", result.stderr)
+            self.assertIn("BOOTSTRAP_PAUSE after 001-alpha:", (host_run / "logbook.md").read_text())
+            self.assertEqual((repo / ".specs/features/001-alpha/review.md").read_text(), "edited")
+            state = pathlib.Path("/tmp") / ("sdd-lite-checkout-" + hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:12])
+            self.assertTrue((state / "projections.json").exists())
+            shutil.rmtree(state, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

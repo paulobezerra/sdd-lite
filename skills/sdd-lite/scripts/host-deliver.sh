@@ -65,8 +65,19 @@ printf 'pid=%s run=%s checkout=%s\n' "$$" "$RUN_ID" "$CHECKOUT" > "$LOCK_DIR/own
 SUMMARY_FILE=""
 PROJECTION_EXCLUDES=""
 PROJECTION_ACTIVE=0
+# Item whose verified mark the container accepted and whose host proof is not yet recorded (T021-27).
+MARK_PENDING_ITEM=""
 cleanup() {
+  _cleanup_status=$?
   _cleanup_rc=0
+  if [ -n "$MARK_PENDING_ITEM" ]; then
+    # A verifier that marks and exits 0 pauses the run; any other exit is an interruption.
+    if [ "$_cleanup_status" -eq 0 ]; then
+      log "BOOTSTRAP_PAUSE after $MARK_PENDING_ITEM: verifier exited after its verified mark; draft finalization skipped, next run resumes with it"
+    else
+      log "INTERRUPTED after verified mark of $MARK_PENDING_ITEM (exit $_cleanup_status); next run resumes with it"
+    fi
+  fi
   if [ -f "$JOURNAL" ]; then projection_action clear || _cleanup_rc=1; fi
   if [ -n "${SCRIPT_DIR:-}" ] && [ -f "$SCRIPT_DIR/deliver.py" ]; then
     python3 "$SCRIPT_DIR/deliver.py" --draft-restore || _cleanup_rc=1
@@ -78,7 +89,9 @@ cleanup() {
   rmdir "$STATE_DIR" 2>/dev/null || true
   if [ "$_cleanup_rc" -ne 0 ]; then printf '%s\n' "projection cleanup failed; preserve $JOURNAL and resolve the collision" >&2; return 1; fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 log() {
   _ts=$(date '+%H:%M:%S' 2>/dev/null || printf '00:00:00')
@@ -285,6 +298,7 @@ run_deliver() {
   eval "$DELIVER_CMD \"\$@\"" || _rc=$?
   if [ "$PROJECTION_ACTIVE" -eq 1 ]; then projection_action resume || die "cannot restore projections"; fi
   verify_delivery_hash
+  if [ "$_rc" -eq 0 ] && [ "$1" = "--mark-delivered" ]; then MARK_PENDING_ITEM=$2; fi
   return "$_rc"
 }
 
@@ -579,6 +593,7 @@ for _spec in $ITEMS; do
   run_deliver --mark-delivered "$_item" "$_head"
   run_deliver --record-host-proof per-feature "$_branch" "$_head" deliver_item verify_item "$_ev_file" "$_item"
   rm -f -- "$_ev_file"
+  MARK_PENDING_ITEM=""
   log "DELIVERED_AND_VERIFIED $_item ($_branch)"
 done
 
