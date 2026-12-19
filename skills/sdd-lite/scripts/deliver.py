@@ -47,6 +47,8 @@ API_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_
 SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}},
           "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
 EXHAUSTED = {}
+BOOTSTRAP_ITEM = "021-unify-feature-and-spec"  # the v1 release bootstrap item, imported before selection (S021-07)
+BOOTSTRAP_BRANCH = f"feature/{BOOTSTRAP_ITEM}"
 
 
 class Stop(Exception):
@@ -415,6 +417,13 @@ def tree_file(ref, path):
     return result.stdout if result.returncode == 0 else None
 
 
+def review_complete(review):
+    """A Review is complete when its status says so and no finding remains open."""
+    if not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+        return False
+    return not re.search(r"(?i)\*\*Status:\*\*\s*(?:open|pending|corrections pending)\b", review.split("## Findings", 1)[-1])
+
+
 def historical_completion(item, ref, legacy_id):
     """A committed complete review plus an integrated delivery marker proves old work."""
     marker = RUN / f"{item[:3]}.delivered"
@@ -424,10 +433,7 @@ def historical_completion(item, ref, legacy_id):
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or not is_ancestor(sha, f"refs/heads/{BASE}"):
         return False
     root = ".sdd-lite/specs" if ref == f"refs/heads/{BASE}" else ".specs/features"
-    review = tree_file(ref, f"{root}/{legacy_id}/review.md") or ""
-    if not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
-        return False
-    if re.search(r"(?i)\*\*Status:\*\*\s*(?:open|pending|corrections pending)\b", review.split("## Findings", 1)[-1]):
+    if not review_complete(tree_file(ref, f"{root}/{legacy_id}/review.md") or ""):
         return False
     return ref == f"refs/heads/{BASE}" or is_ancestor(ref, sha)
 
@@ -1311,8 +1317,90 @@ def cmd_delivered_list(args):
     return 0
 
 
+# Release bootstrap: v1 delivered 021 and paused before v2 selection (S021-07).
+
+def bootstrap_checkpoint_present():
+    return (RUN / f"{BOOTSTRAP_ITEM[:3]}.delivered").exists() or bootstrap_record().exists()
+
+
+def bootstrap_record():
+    return RUN / f"{BOOTSTRAP_ITEM[:3]}.bootstrap"
+
+
+def committed_migration(ref):
+    """The committed Init migration has the new layout and neither the legacy root nor the marker."""
+    if tree_file(ref, ".sdd-lite/project-context.md") is None or tree_file(ref, ".sdd-lite-migration.json") is not None:
+        return False
+    return not git("ls-tree", "-r", "--name-only", ref, "--", ".specs").strip()
+
+
+def bootstrap_proof():
+    """Validate the v1 checkpoint against the marker, the reviewed branch and the public release; return its record."""
+    item, marker = BOOTSTRAP_ITEM, RUN / f"{BOOTSTRAP_ITEM[:3]}.delivered"
+    marked = marker.read_text().strip() if marker.is_file() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", marked):
+        raise Stop(f"{item}: v1 delivery marker is missing or invalid")
+    if not private_has_base() or not is_private_ancestor(marked):
+        raise Stop(f"{item}: v1 marked commit is not reachable from private {BASE}")
+    reviewed = git("rev-parse", "--verify", f"refs/heads/{BOOTSTRAP_BRANCH}^{{commit}}")
+    if not is_ancestor(reviewed, marked):
+        raise Stop(f"{item}: reviewed {BOOTSTRAP_BRANCH} head is not in the v1 marked history")
+    if not review_complete(tree_file(reviewed, f".specs/features/{item}/review.md") or ""):
+        raise Stop(f"{item}: v1 Review on {BOOTSTRAP_BRANCH} is missing or incomplete")
+    public = subprocess.run(["git", "rev-parse", "--verify", f"refs/remotes/origin/{BASE}^{{commit}}"], capture_output=True, text=True)
+    if public.returncode:
+        raise Stop(f"{item}: fetched public {BASE} is missing; the host preflight must fetch origin")
+    public = public.stdout.strip()
+    if not is_ancestor(marked, public):
+        raise Stop(f"{item}: v1 marked commit is not in fetched public {BASE}")
+    for ref in (f"refs/heads/{BASE}", f"refs/remotes/origin/{BASE}"):
+        if not committed_migration(ref):
+            raise Stop(f"{item}: {ref} lacks the committed Init migration")
+    return {"item": item, "branch": BOOTSTRAP_BRANCH, "reviewed": reviewed, "marked": marked, "public": public}
+
+
+def cmd_bootstrap_import(args):
+    """Host preflight: the host passes the counts and branch of its v1 logbook lines, the container verifies the rest."""
+    if len(args) != 3:
+        print("usage: deliver.py --bootstrap-import DELIVERED_LINES PAUSE_LINES BRANCH", file=sys.stderr)
+        return 1
+    delivered_lines, pause_lines, branch = args
+    if not bootstrap_checkpoint_present() and delivered_lines == "0" and pause_lines == "0":
+        print("bootstrap: no v1 checkpoint for 021")
+        return 0
+    try:
+        if (delivered_lines, pause_lines, branch) != ("1", "1", BOOTSTRAP_BRANCH):
+            raise Stop(f"host logbook needs one DELIVERED_AND_VERIFIED and one BOOTSTRAP_PAUSE line for {BOOTSTRAP_ITEM} on {BOOTSTRAP_BRANCH}")
+        proof = bootstrap_proof()
+    except Stop as error:
+        print(f"bootstrap: {error}", file=sys.stderr)
+        return 1
+    bootstrap_record().write_text(json.dumps(proof, sort_keys=True))
+    log(f"{BOOTSTRAP_ITEM}: BOOTSTRAP_IMPORTED (marked {proof['marked'][:7]}, reviewed {proof['reviewed'][:7]})")
+    print(f"bootstrap: imported verified v1 delivery of {BOOTSTRAP_ITEM}")
+    return 0
+
+
+def bootstrap_guard():
+    """Before selection, a present v1 checkpoint needs its imported record, which must still match."""
+    if not bootstrap_checkpoint_present():
+        return
+    keys = ("item", "branch", "reviewed", "marked")
+    try:
+        recorded = json.loads(bootstrap_record().read_text())
+    except (OSError, ValueError):
+        recorded = {}
+    if not recorded:
+        raise Stop(f"{BOOTSTRAP_ITEM}: v1 bootstrap checkpoint is not imported; run sh \"$SDD_SKILL/scripts/host-deliver.sh\" --bootstrap-import on the host first")
+    current = bootstrap_proof()
+    if any(recorded.get(key) != current[key] for key in keys):
+        raise Stop(f"{BOOTSTRAP_ITEM}: imported v1 proof changed; rerun the host bootstrap preflight")
+
+
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--bootstrap-import":
+        return cmd_bootstrap_import(argv[1:])
     if argv and argv[0] == "--projection-data":
         return cmd_projection_data(argv[1:])
     if argv and argv[0] == "--delivery-summary":
@@ -1347,6 +1435,7 @@ def main():
     items = {name: [need for need in needs.split(",") if need] for name, _, needs in (argument.partition(":") for argument in arguments)}
     if not items:
         raise Stop("no items given")
+    bootstrap_guard()
     for item, needs in items.items():
         replacement, seed = replacement_for(item)
         if seed and not state_path(item, "owner").exists() and not state_path(item, "delivered").exists():

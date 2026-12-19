@@ -200,16 +200,24 @@ if [ -e .specs ] || [ -L .specs ]; then
 fi
 
 CHECK_ONLY=0
+BOOTSTRAP_ONLY=0
 ITEMS=""
 for _arg in "$@"; do
   if [ "$_arg" = "--check" ]; then
     CHECK_ONLY=1
+  elif [ "$_arg" = "--bootstrap-import" ]; then
+    BOOTSTRAP_ONLY=1
   else
     ITEMS="${ITEMS:+$ITEMS }$_arg"
   fi
 done
 
-if [ -z "$ITEMS" ]; then
+if [ "$BOOTSTRAP_ONLY" -eq 1 ]; then
+  if [ "$CHECK_ONLY" -eq 1 ] || [ -n "$ITEMS" ]; then
+    printf '%s\n' "usage: host-deliver.sh --bootstrap-import (alone)" >&2
+    exit 1
+  fi
+elif [ -z "$ITEMS" ]; then
   printf '%s\n' "usage: host-deliver.sh [--check] ITEM[:DEPENDS_ON,...] ..." >&2
   exit 1
 fi
@@ -365,7 +373,30 @@ is_in_list() {
   esac
 }
 
+# Release bootstrap (S021-07): import the v1 021 checkpoint from the host logbook before any selection.
+# The host fetches public origin and passes only counts and the branch; the container verifies the marker,
+# private history, the reviewed branch and the committed migration, then records the import.
+BOOTSTRAP_ITEM="021-unify-feature-and-spec"
+BOOTSTRAP_BRANCH="feature/$BOOTSTRAP_ITEM"
+
+bootstrap_import() {
+  _bs_delivered=$(grep -F "DELIVERED_AND_VERIFIED $BOOTSTRAP_ITEM (" "$LOG" 2>/dev/null || true)
+  _bs_paused=$(grep -F "BOOTSTRAP_PAUSE after $BOOTSTRAP_ITEM:" "$LOG" 2>/dev/null || true)
+  _bs_count=$(printf '%s' "$_bs_delivered" | grep -c . || true)
+  _bs_pause_count=$(printf '%s' "$_bs_paused" | grep -c . || true)
+  _bs_branch="-"
+  if [ "$_bs_count" = 1 ]; then
+    _bs_branch=$(printf '%s\n' "$_bs_delivered" | sed -n "s/.*DELIVERED_AND_VERIFIED $BOOTSTRAP_ITEM (\([^)]*\)).*/\1/p")
+    [ -n "$_bs_branch" ] || _bs_branch="-"
+  fi
+  fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
+  if ! run_deliver --bootstrap-import "$_bs_count" "$_bs_pause_count" "$_bs_branch"; then
+    die "v1 bootstrap checkpoint for $BOOTSTRAP_ITEM was not imported; resolve the diagnostic above before selection"
+  fi
+}
+
 run_preflight() {
+  bootstrap_import
   if command -v check_delivery >/dev/null 2>&1; then
     check_delivery || die "check_delivery failed"
   fi
@@ -386,6 +417,11 @@ run_preflight() {
   fi
   log "HOST_CHECK OK"
 }
+
+if [ "$BOOTSTRAP_ONLY" -eq 1 ]; then
+  bootstrap_import
+  exit 0
+fi
 
 run_preflight
 

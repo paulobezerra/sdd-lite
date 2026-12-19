@@ -1292,5 +1292,157 @@ class MigrationEntryGuardTests(unittest.TestCase):
                     self.assertFalse((repo / "git-ran").exists())
                     self.assertFalse((repo / "hook-ran").exists())
 
+BOOTSTRAP_ITEM = "021-unify-feature-and-spec"
+BOOTSTRAP_BRANCH = f"feature/{BOOTSTRAP_ITEM}"
+BOOTSTRAP_HOOK = """DELIVERY_PACE=per-feature
+INTEGRATION_BRANCH=release/v2.0
+deliver_item() { :; }
+verify_item() { :; }
+"""
+
+
+def run_git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def build_v1_checkpoint(tmp: pathlib.Path, migrate_origin=True):
+    """Seed the real v1 019-style release bootstrap evidence for 021: reviewed branch, integrated marker,
+    host logbook lines, private history, and a committed Init migration on local and public release."""
+    _, repo, run, host_run, env = setup_project(tmp, BOOTSTRAP_HOOK)
+    run.mkdir(exist_ok=True)
+    host_run.mkdir(exist_ok=True)
+    config_path = repo / ".autopilot" / "autopilot.json"
+    config = json.loads(config_path.read_text())
+    config["integration_branch"] = "release/v2.0"
+    config_path.write_text(json.dumps(config))
+    run_git(repo, "commit", "-qam", "chore: release configuration")
+    run_git(repo, "push", "-q", "origin", "main")
+
+    feature_dir = repo / ".specs" / "features" / BOOTSTRAP_ITEM
+    run_git(repo, "checkout", "-q", "-b", BOOTSTRAP_BRANCH, "main")
+    feature_dir.mkdir(parents=True)
+    (feature_dir / "feature.md").write_text("# FEATURE\n\n**Status:** approved\n")
+    (feature_dir / "review.md").write_text("# REVIEW\n\n**Status:** complete\n")
+    run_git(repo, "add", ".specs")
+    run_git(repo, "commit", "-qm", "feat(T021-21): v1 feature")
+    reviewed = run_git(repo, "rev-parse", "HEAD")
+
+    run_git(repo, "checkout", "-q", "-b", "release/v2.0", "main")
+    run_git(repo, "merge", "-q", "--no-ff", "-m", "merge(021): integrate", BOOTSTRAP_BRANCH)
+    marked = run_git(repo, "rev-parse", "HEAD")
+    if not migrate_origin:
+        run_git(repo, "push", "-q", "origin", "release/v2.0")
+
+    migrated = repo / ".sdd-lite" / "specs" / BOOTSTRAP_ITEM
+    migrated.mkdir(parents=True)
+    for name in ("feature.md", "review.md"):
+        (migrated / name).write_bytes((feature_dir / name).read_bytes())
+    (repo / ".sdd-lite" / "project-context.md").write_text("# Project context\n")
+    run_git(repo, "rm", "-r", "-q", ".specs")
+    run_git(repo, "add", ".sdd-lite")
+    run_git(repo, "commit", "-qm", "chore(init): migrate .specs to .sdd-lite")
+    if migrate_origin:
+        run_git(repo, "push", "-q", "origin", "release/v2.0")
+
+    private = run / "private.git"
+    run_git(repo, "init", "-q", "--bare", "-b", "release/v2.0", str(private))
+    run_git(repo, "push", "-q", str(private), "release/v2.0:refs/heads/release/v2.0")
+    (run / "021.delivered").write_text(marked)
+    (host_run / "logbook.md").write_text(
+        f"- 10:00:00 DELIVERED_AND_VERIFIED {BOOTSTRAP_ITEM} ({BOOTSTRAP_BRANCH})\n"
+        f"- 10:00:01 BOOTSTRAP_PAUSE after {BOOTSTRAP_ITEM}: Update installed /skill to release/v2.0.\n"
+    )
+    return {"repo": repo, "run": run, "host_run": host_run, "env": env, "marked": marked, "reviewed": reviewed, "item": BOOTSTRAP_ITEM}
+
+
+class BootstrapCheckpointTests(unittest.TestCase):
+    def host(self, ctx, *args):
+        return subprocess.run(["sh", str(HOST_DELIVER), *args], cwd=ctx["repo"], env=ctx["env"], capture_output=True, text=True)
+
+    def direct(self, ctx, *args):
+        return subprocess.run(["python3", str(DELIVER_PY), *args], cwd=ctx["repo"], env=ctx["env"], capture_output=True, text=True)
+
+    def test_normal_and_direct_entry_skip_021_and_select_022(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = build_v1_checkpoint(pathlib.Path(td))
+            imported = self.host(ctx, "--bootstrap-import")
+            self.assertEqual(imported.returncode, 0, imported.stdout + imported.stderr)
+            self.assertIn("imported verified v1 delivery", imported.stdout)
+            record = json.loads((ctx["run"] / "021.bootstrap").read_text())
+            self.assertEqual((record["marked"], record["reviewed"]), (ctx["marked"], ctx["reviewed"]))
+            self.assertNotEqual(ctx["marked"], ctx["reviewed"])
+
+            again = self.host(ctx, "--bootstrap-import")
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+
+            self.assertEqual(self.direct(ctx, "--is-delivered", ctx["item"]).returncode, 0)
+            self.assertNotEqual(self.direct(ctx, "--is-delivered", "022-next").returncode, 0)
+
+            explicit = self.host(ctx, ctx["item"])
+            self.assertEqual(explicit.returncode, 0, explicit.stdout + explicit.stderr)
+            self.assertNotIn("was not imported", explicit.stdout + explicit.stderr)
+            self.assertIn(f"{ctx['item']}: already delivered", (ctx["host_run"] / "logbook.md").read_text())
+
+            dependent = self.host(ctx, f"022-next:{ctx['item']}")
+            output = dependent.stdout + dependent.stderr
+            self.assertEqual(dependent.returncode, 0, output)
+            self.assertIn("022-next: start", output)
+            self.assertNotIn("missing dependency", output)
+
+            direct = self.direct(ctx, "--check", f"022-next:{ctx['item']}")
+            self.assertNotIn("--bootstrap-import", direct.stdout + direct.stderr)
+
+    def test_direct_entry_without_imported_checkpoint_stops_with_guidance(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = build_v1_checkpoint(pathlib.Path(td))
+            direct = self.direct(ctx, "--check", f"022-next:{ctx['item']}")
+            message = direct.stdout + direct.stderr
+            self.assertNotEqual(direct.returncode, 0)
+            self.assertIn("--bootstrap-import", message)
+            self.assertFalse((ctx["run"] / "021.bootstrap").exists())
+
+    def test_missing_contradictory_or_unmigrated_proof_and_pre_init_stop(self):
+        def drop_delivered_line(ctx):
+            log = ctx["host_run"] / "logbook.md"
+            log.write_text("".join(line for line in log.read_text().splitlines(True) if "DELIVERED_AND_VERIFIED" not in line))
+
+        def contradictory_branch(ctx):
+            log = ctx["host_run"] / "logbook.md"
+            log.write_text(log.read_text().replace(f"({BOOTSTRAP_BRANCH})", "(feature/other)"))
+
+        def missing_marker(ctx):
+            (ctx["run"] / "021.delivered").unlink()
+
+        def marker_outside_private_history(ctx):
+            run_git(ctx["repo"], "checkout", "-q", "-b", "side", "main")
+            run_git(ctx["repo"], "commit", "-q", "--allow-empty", "-m", "side work")
+            side = run_git(ctx["repo"], "rev-parse", "HEAD")
+            run_git(ctx["repo"], "checkout", "-q", "release/v2.0")
+            (ctx["run"] / "021.delivered").write_text(side)
+
+        def pre_init_legacy_root(ctx):
+            # A v1 checkout before Init: the pre-migration commit has .specs and no .sdd-lite.
+            run_git(ctx["repo"], "checkout", "-q", "--detach", ctx["marked"])
+
+        cases = {
+            "missing host line": (drop_delivered_line, {}, "DELIVERED_AND_VERIFIED"),
+            "contradictory branch": (contradictory_branch, {}, "DELIVERED_AND_VERIFIED"),
+            "missing marker": (missing_marker, {}, "marker"),
+            "marker outside private history": (marker_outside_private_history, {}, "private"),
+            "public release without migration": (lambda ctx: None, {"migrate_origin": False}, "Init migration"),
+            "pre-Init legacy root": (pre_init_legacy_root, {}, "init"),
+        }
+        for label, (mutate, options, expected) in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                ctx = build_v1_checkpoint(pathlib.Path(td), **options)
+                mutate(ctx)
+                rejected = self.host(ctx, "--bootstrap-import")
+                message = rejected.stdout + rejected.stderr
+                self.assertNotEqual(rejected.returncode, 0, message)
+                self.assertIn(expected, message)
+                self.assertFalse((ctx["run"] / "021.bootstrap").exists())
+
+
+
 if __name__ == "__main__":
     unittest.main()
