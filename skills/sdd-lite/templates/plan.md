@@ -17,6 +17,7 @@
   - **TDD/characterization:** <test expected to fail before the change; legacy behavior to preserve, if any>.
   - **Gate:** <focused tests and task checks under quality.md; name any broad gate required for this task>.
   - **Dependencies:** <IDs or none>.
+  - **Complexity:** <optional 1–4 capability needed; omit when the Code default fits>.
 
 <Repeat the full format for each task. Do not add tasks for branches, isolated scaffolding, or formatting.>
 
@@ -25,7 +26,7 @@
 - **Wave 1:** <task IDs>.
 - **Wave 2:** <task IDs that depend on earlier waves>.
 
-<Every task appears in exactly one wave. Tasks in a wave have no mutual dependency and no overlapping write paths; otherwise place them in separate waves.>
+<Every task appears in exactly one wave. Tasks in a wave have no mutual dependency and no overlapping write paths; otherwise place them in separate waves. Use the fewest waves that respect dependencies; never make one-task waves for simple sequential edits.>
 
 ## Risks and final verification
 

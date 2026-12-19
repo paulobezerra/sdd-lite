@@ -4,6 +4,7 @@ Usage: deliver.py [--check] ITEM[:DEPENDS_ON,...] ...   (run from the project fo
 Configuration: .autopilot/autopilot.json. Run files: $SDD_RUN (default /workspace/run).
 `origin` is a private bare repository in the run folder; nothing here reaches the user's remote.
 """
+import dataclasses
 import fcntl
 import hashlib
 import json
@@ -11,12 +12,11 @@ import os
 import pathlib
 import re
 import signal
-import socket
-import struct
 import subprocess
 import sys
 import time
 import tempfile
+import threading
 import uuid
 
 def guard_migration_layout():
@@ -33,20 +33,21 @@ def guard_migration_layout():
 
 
 guard_migration_layout()
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import routing  # noqa: E402  (generic CLI contract, graph and quota)
+import waves  # noqa: E402  (plan waves and layered dispatch)
 
 RUN = pathlib.Path(os.environ.get("SDD_RUN", "/workspace/run"))
 PRIVATE, LOG = RUN / "private.git", RUN / "logbook.md"
-CONFIG = json.loads(pathlib.Path(".autopilot/autopilot.json").read_text())
-BASE, GATE, MODELS, RESERVES = (CONFIG[key] for key in ("integration_branch", "gate", "models", "reserves"))
-ITEM_LIMIT, CALL_LIMIT = CONFIG.get("item_minutes", 30) * 60, CONFIG.get("call_minutes", 20) * 60
-SESSION_QUOTA = {"top": 5, "strong": 20, "medium": 15, "cheap": 5, **(CONFIG.get("session_quota") or {})}
-IDLE = 30  # seconds without service data and without a running command: the connection is dead
-SKILL = {"codex": "$sdd-lite", "claude": "/sdd-lite", "agy": "Use the sdd-lite skill: sdd-lite"}
-WORKER = {"codex": "worker", "claude": "general-purpose", "agy": "none"}
+try:
+    CFG = routing.load_config_file(".autopilot/autopilot.json")  # validated before any dispatch; legacy keys are rejected
+except routing.ConfigError as error:
+    print(f"configuration error: {error}", file=sys.stderr)
+    raise SystemExit(1)
+BASE, GATE = CFG.integration_branch, CFG.gate
 API_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
 SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}},
           "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
-EXHAUSTED = {}
 BOOTSTRAP_ITEM = "021-unify-feature-and-spec"  # the v1 release bootstrap item, imported before selection (S021-07)
 BOOTSTRAP_BRANCH = f"feature/{BOOTSTRAP_ITEM}"
 
@@ -75,10 +76,10 @@ RELEASE_SLUG = release_slug(BASE)
 
 
 def redact(text):
-    for key in API_KEYS:
-        value = os.environ.get(key)
-        if value:
-            text = text.replace(value, "[hidden]")
+    secrets = [os.environ[key] for key in API_KEYS if os.environ.get(key)]
+    secrets += [value for cli in CFG.clis.values() for value in routing.secret_values(cli, os.environ)]
+    for value in sorted(set(secrets), key=len, reverse=True):
+        text = text.replace(value, "[hidden]")
     return text
 
 
@@ -87,11 +88,15 @@ def excerpt(text, tail=False):
     return clean[-400:] if tail else clean[:400]
 
 
+LOG_LOCK = threading.Lock()
+
+
 def log(text):
     line = f"- {time.strftime('%H:%M:%S')} {redact(str(text))}"
-    print(line, flush=True)
-    with LOG.open("a", encoding="utf-8") as handle:
-        handle.write(line + "\n")
+    with LOG_LOCK:
+        print(line, flush=True)
+        with LOG.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
 
 
 def git(*args):
@@ -106,307 +111,270 @@ def is_ancestor(older, newer):
     return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], capture_output=True).returncode == 0
 
 
-# Models and quota
+# Scheduling and agent sessions. Every CLI, model, quota and pacing rule comes from the configuration.
 
-def clean_env():
-    return {key: value for key, value in os.environ.items() if key not in API_KEYS}
+SCHED = threading.Lock()  # guards readings, pacing, cooldowns, selection and shared totals
+READINGS: dict[str, routing.QuotaReading | None] = {}
+COOLDOWN: dict[str, float] = {}
+PACER = routing.Pacer(CFG.window_hours)
+QUOTA_WORDS = re.compile(r"(usage|rate|session|weekly|hour) limit|quota|reserve \d+% reached|hourly allowance|RESOURCE_EXHAUSTED|\b429\b", re.I)
 
 
-def quota(cli):
-    """Lowest remaining percentage among the CLI's five-hour and weekly windows; None if unreadable."""
+def item_limit_check(totals):
+    limit = routing.timeout_seconds(CFG.item_minutes)
+    if limit is not None and time.time() - totals["start"] - totals["waited"] > limit:
+        raise Stop("item time limit reached")
+
+
+def read_cli(name):
+    """A fresh quota reading; any failure is an unreadable (None) reading, which fails closed."""
     try:
-        if cli == "codex":
-            files = sorted(pathlib.Path.home().glob(".codex/sessions/**/*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
-            for path in files[:10]:
-                for line in reversed(path.read_text().splitlines()):
-                    if '"rate_limits"' in line:
-                        limits = json.loads(line)["payload"].get("rate_limits") or {}
-                        windows = [w for w in (limits.get("primary"), limits.get("secondary")) if w]
-                        if windows:
-                            return min(100 if w["resets_at"] < time.time() else 100 - w["used_percent"] for w in windows)
+        return routing.read_quota(CFG.clis[name])
+    except Exception as error:  # an unreadable quota blocks selection; it must not crash the run
+        log(f"  quota unreadable for {name}: {excerpt(error)}")
+        return None
+
+
+def snapshot():
+    """Readings for selection: a cooling-down CLI counts as unreadable; a CLI never read is absent."""
+    now = time.time()
+    readings = {}
+    for name in CFG.clis:
+        if COOLDOWN.get(name, 0) > now:
+            readings[name] = None
+        elif name in READINGS:
+            readings[name] = READINGS[name]
+    return readings
+
+
+def choose(level, totals, excluded):
+    """Select a node for this complexity; quota reads and pacing waits happen here, as the graph requires."""
+    while True:
+        with SCHED:
+            now = time.time()
+            choice = routing.select(CFG, level, snapshot(), PACER, now=now, excluded_models=excluded)
+            if choice.needs_reading:
+                for name in choice.needs_reading:
+                    READINGS[name] = read_cli(name)
+                continue
+            if choice.node is not None:
+                return choice.node
+            cooling = any(COOLDOWN.get(name, 0) > now for name in CFG.clis)
+            if not choice.waiting and not cooling:
+                raise Stop(choice.blocked or "no eligible node")
+            reason = "; ".join(choice.reasons) or "cooling down after a quota limit"
+        log(f"  waiting for quota or pacing; checking again in {CFG.quota_poll_seconds:g}s: {reason}")
+        time.sleep(CFG.quota_poll_seconds)
+        with SCHED:
+            totals["waited"] += CFG.quota_poll_seconds
+        item_limit_check(totals)
+
+
+def observe(name):
+    """Re-read the CLI after a call and charge any drop for pacing; returns the new reading."""
+    if CFG.clis[name].quota is None:
+        return None
+    return update_quota(name, read_cli(name))
+
+
+def update_quota(name, reading):
+    """Publish one quota sample and charge only its new drop, even across concurrent calls."""
+    with SCHED:
+        previous = READINGS.get(name)
+        if reading is None:
+            READINGS[name] = None
             return None
-        command = ["claude", "-p", "/usage"] if cli == "claude" else ["agy", "usage"]
-        text = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=90, env=clean_env()).stdout
-        if cli == "claude":
-            return 100 - max(int(n) for n in re.findall(r"^Current (?:session|week \(all models\)): (\d+)% used", text, re.M))
-        return min(int(n) for n in re.findall(r"^Gemini Models.*?(\d+)%", text, re.M))
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return None
+        if previous is None or reading.taken_at >= previous.taken_at:
+            if previous is not None:
+                PACER.observe(name, previous, reading)
+            READINGS[name] = reading
+        return READINGS[name]
 
 
-def choose(tier, totals, avoid):
-    """The role sets the row and the remaining quota sets the CLI; with no quota left, wait for a reset."""
-    row = [tuple(entry) for entry in MODELS[tier] if entry[1] not in avoid and not (entry[0] == "agy" and "claude" in entry[1].lower())]
-    if not row:
-        raise Stop(f"no model in row {tier} besides the author of the artifact")
-    while True:
-        seen = {}
-        for cli, model in row:
-            seen[cli] = 0 if EXHAUSTED.get(cli, 0) > time.time() else quota(cli)
-            if seen[cli] is not None and seen[cli] > RESERVES[cli] + SESSION_QUOTA.get(tier, 0):
-                return cli, model, seen[cli]
-        if all(left is None for left in seen.values()):
-            raise Stop(f"quota unreadable: {', '.join(seen)}")
-        log(f"  no quota above reserve + {SESSION_QUOTA.get(tier, 0)}% {seen}; checking again in 10 minutes")
-        time.sleep(600)
-        totals["start"] += 600
+def describe(reading):
+    if reading is None:
+        return "unreadable"
+    return f"{reading.remaining}%"
 
 
-# Agent sessions
-
-def command_for(cli, model, prompt, schema, session, resume):
-    if cli == "codex":
-        command = ["codex", "exec", *(["resume"] if resume else []), "-m", model, "-c", 'model_reasoning_effort="medium"',
-                   "--dangerously-bypass-approvals-and-sandbox", "--json", "-o", str(RUN / "answer.txt")]
-        if schema and not resume:
-            (RUN / "schema.json").write_text(json.dumps(schema))
-            command += ["--output-schema", str(RUN / "schema.json")]
-        return command + ([session] if resume else []) + [prompt]
-    # A model may carry its effort: "sonnet --effort low".
-    if cli == "claude":
-        command = ["claude", "-p", prompt, "--model", *model.split(), "--permission-mode", "bypassPermissions", "--output-format", "json",
-                   "--resume" if resume else "--session-id", session]
-    else:
-        command = ["agy", *(["--conversation", session] if resume else []), "-p", prompt, "--model", *model.split(), "--dangerously-skip-permissions", "--output-format", "json"]
-    return command + (["--json-schema", json.dumps(schema)] if schema else [])
+def _path(obj, dotted):
+    for segment in dotted.split("."):
+        if not isinstance(obj, dict) or segment not in obj:
+            return None
+        obj = obj[segment]
+    return obj
 
 
-def received(root):
-    """TCP payload received on sockets owned by the CLI process tree, keyed by socket inode."""
-    parents = {}
-    for folder in pathlib.Path("/proc").glob("[0-9]*"):
+def event_pairs(parser, text):
+    """(type, detail) for each JSON event line; a missing detail is reported as unavailable, never invented."""
+    pairs = []
+    if parser.event_type is None:
+        return pairs
+    for line in text.splitlines():
         try:
-            parents[int(folder.name)] = int((folder / "stat").read_text().rsplit(")", 1)[1].split()[1])
-        except (OSError, IndexError, ValueError):
+            item = json.loads(line)
+        except ValueError:
             continue
-    members = {root}
-    while True:
-        expanded = members | {pid for pid, parent in parents.items() if parent in members}
-        if expanded == members:
-            break
-        members = expanded
-    inodes = set()
-    for pid in members:
-        try:
-            for fd in pathlib.Path(f"/proc/{pid}/fd").iterdir():
-                try:
-                    target = os.readlink(fd)
-                    if target.startswith("socket:[") and target.endswith("]"):
-                        inodes.add(int(target[8:-1]))
-                except (OSError, ValueError):
-                    continue
-        except OSError:
-            continue
-    if not inodes:
-        return {}
-    counts = {}
-    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 4) as nl:
-        for family in (socket.AF_INET, socket.AF_INET6):
-            req = struct.pack("=BBBBI48x", family, socket.IPPROTO_TCP, 1 << 1, 0, 1 << 1)
-            hdr = struct.pack("=IHHII", 16 + len(req), 20, 0x301, 1, 0)
-            nl.send(hdr + req)
-            done = False
-            while not done:
-                data = nl.recv(65536)
-                pos = 0
-                while pos + 16 <= len(data):
-                    nlen, ntype, _, _, _ = struct.unpack_from("=IHHII", data, pos)
-                    if nlen < 16 or pos + nlen > len(data):
-                        break
-                    if ntype in (2, 3):
-                        done = True
-                        break
-                    if nlen >= 88:
-                        inode = struct.unpack_from("=I", data, pos + 84)[0]
-                        if inode in inodes:
-                            apos, end = pos + 88, pos + nlen
-                            while apos + 4 <= end:
-                                rlen, rtype = struct.unpack_from("=HH", data, apos)
-                                if rlen < 4 or apos + rlen > end:
-                                    break
-                                if rtype == 2 and rlen >= 140:
-                                    counts[inode] = struct.unpack_from("=Q", data, apos + 132)[0]
-                                apos += (rlen + 3) & ~3
-                    pos += (nlen + 3) & ~3
-    return counts
+        kind = _path(item, parser.event_type) if isinstance(item, dict) else None
+        if isinstance(kind, str) and kind:
+            detail = _path(item, parser.event_detail) if parser.event_detail else None
+            pairs.append((kind, detail if isinstance(detail, str) else None))
+    return pairs
 
 
-def incoming(before, now):
-    return any(count > before.get(socket, 0) for socket, count in now.items())
+def run_invocation(inv, cli_name, name, cwd, label, totals):
+    """Run one argv without a shell. Returns (failure reason or '', output text).
 
+    Stall detection applies only to CLIs whose parser declares event output: their progress is observable.
+    Other CLIs print their reply at the end, so only `call_minutes` bounds them.
+    """
+    events = RUN / f"call-{uuid.uuid4().hex}.out"
+    limit = routing.timeout_seconds(CFG.call_minutes)
+    streaming = inv.parser.event_type is not None
+    began = last = beat = time.time()
+    size, logged, failure = -1, 0, ""
+    last_quota_check = began
+    with events.open("wb") as sink:
+        proc = subprocess.Popen(inv.argv, cwd=cwd, env=inv.env, stdin=subprocess.DEVNULL, stdout=sink,
+                                stderr=subprocess.STDOUT, start_new_session=True)
 
-def running_command(root):
-    """True while the agent has a command (test, build, git) running, read from the process tree."""
-    parents, names = {}, {}
-    for folder in pathlib.Path("/proc").glob("[0-9]*"):
-        try:
-            parents[int(folder.name)] = int((folder / "stat").read_text().rsplit(")", 1)[1].split()[1])
-            names[int(folder.name)] = (folder / "cmdline").read_bytes().split(b"\0")
-        except (OSError, IndexError, ValueError):
-            continue
-    for pid, name in names.items():
-        if pid == root or not name[0] or re.search(rb"codex|claude|agy", b" ".join(name[:2])):
-            continue
-        while pid in parents and pid != root:
-            pid = parents[pid]
-        if pid == root:
-            return True
-    return False
-
-
-def agy_latest():
-    try:
-        run = subprocess.run(["agy", "conversations", "list", "--sort", "age", "--limit", "1"],
-                             capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                             timeout=15, env=clean_env())
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if run.returncode:
-        return None
-    match = re.search(r"(?m)^\s*([0-9a-fA-F]{8}-[0-9a-fA-F-]{27,})\b", run.stdout)
-    return match[1] if match else None
-
-
-def run_agent(name, cli, model, prompt, schema, limit, session_state=None):
-    """Run one session to its end. A dead connection reopens the same session, which keeps its context and work."""
-    events, session, reopened = RUN / "events.txt", (session_state or {}).get("id", str(uuid.uuid4())), 0
-    (RUN / "answer.txt").write_text("")
-    environment = clean_env()
-    agy_before = agy_latest() if cli == "agy" and not (session_state and session_state.get("resume")) else None
-    with events.open("w") as sink:
-        def start(resume):
-            text = "Your connection dropped. Continue from where you stopped; do not repeat finished work." if resume and reopened else prompt
-            return subprocess.Popen(command_for(cli, model, text, schema, session, resume), stdout=sink, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, start_new_session=True, env=environment)
-
-        def stop():
+        def kill():
             try:
-                os.killpg(run.pid, signal.SIGKILL)
+                os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            run.wait()
+            proc.wait()
 
-        run, began, alive = start(bool(session_state and session_state.get("resume"))), time.time(), time.time()
-        before = received(run.pid) if cli == "codex" else None
-        segment = 0
         while True:
-            if run.poll() is not None:
-                if cli != "codex":
-                    break
-                sink.flush()
-                segment_output = events.read_bytes()[segment:].decode("utf-8", errors="replace")
-                terminal = []
-                for line in segment_output.splitlines():
-                    try:
-                        event = json.loads(line)
-                        if event.get("type") in ("turn.completed", "turn.failed"):
-                            terminal.append(event["type"])
-                    except (ValueError, AttributeError):
-                        pass
-                if terminal:
-                    break
-                thread = re.search(r'"thread_id":\s*"([0-9a-f-]+)"', events.read_text())
-                session = thread[1] if thread else (session if session_state and session_state.get("resume") else None)
-                reopened += 1
-                if reopened > 5 or not session or time.time() - began > limit:
-                    return "", "connection lost"
-                segment = events.stat().st_size
-                (RUN / "answer.txt").write_text("")
-                run, alive = start(True), time.time()
-                before = received(run.pid)
-                continue
-            time.sleep(1)
-            if run.poll() is not None:
-                continue
-            if time.time() - began > limit:
-                stop()
-                raise Stop(f"{name}: time limit reached")
-            if cli != "codex":
-                continue
-            now = received(run.pid)
-            if incoming(before, now) or running_command(run.pid):
-                alive = time.time()
-            before = now
-            if time.time() - alive > IDLE:
-                thread = re.search(r'"thread_id":\s*"([0-9a-f-]+)"', events.read_text())
-                session = thread[1] if thread else (session if session_state and session_state.get("resume") else None)
-                stop()
-                reopened += 1
-                if reopened > 5 or not session:
-                    return "", "connection lost"
-                log(f"{name} [{cli} {model}]: no data and no command for {IDLE}s; session reopened ({reopened})")
-                sink.flush()
-                segment = events.stat().st_size
-                (RUN / "answer.txt").write_text("")
-                run, alive = start(True), time.time()
-                before = received(run.pid)
-    output = events.read_bytes()[segment:].decode("utf-8", errors="replace")
-    if session_state is not None and cli != "agy":
-        if cli == "codex":
-            thread = re.search(r'"thread_id":\s*"([0-9a-f-]+)"', events.read_text())
-            if thread:
-                session = thread[1]
-        session_state.update(id=session, resume=True)
-    if cli == "codex":  # finished means the final event arrived, not that the process is gone
-        ends = []
-        for line in output.splitlines():
             try:
-                event = json.loads(line)
-                if event.get("type") in ("turn.completed", "turn.failed"):
-                    ends.append(event["type"])
-            except (ValueError, AttributeError):
-                continue
-        return (RUN / "answer.txt").read_text(), "" if not run.returncode and ends and ends[-1] == "turn.completed" else "connection lost"
+                code = proc.wait(timeout=1)
+                failure = "" if code == 0 else f"exit status {code}"
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            now = time.time()
+            current = events.stat().st_size
+            if current != size:
+                size, last = current, now
+            if streaming:
+                pairs = event_pairs(inv.parser, events.read_text(errors="replace"))
+                for kind, detail in pairs[logged:]:
+                    log(f"  {name} [{label}]: event {kind}: {excerpt(detail) if detail else 'detail unavailable'}")
+                logged = len(pairs)
+            if limit is not None and now - began > limit:
+                kill()
+                failure = f"time limit of {CFG.call_minutes} minutes reached"
+                break
+            try:
+                item_limit_check(totals)
+            except Stop as error:
+                kill()
+                failure = str(error)
+                break
+            if CFG.clis[cli_name].quota is not None and now - last_quota_check >= CFG.quota_poll_seconds:
+                last_quota_check = now
+                reading = update_quota(cli_name, read_cli(cli_name))
+                if reading is None:
+                    kill()
+                    failure = "quota unreadable during active call"
+                    break
+                gate = PACER.check(cli_name, CFG.clis[cli_name], reading, now)
+                if not gate.allowed:
+                    kill()
+                    failure = gate.reason
+                    break
+            if streaming and now - last > CFG.stall_seconds:
+                kill()
+                failure = f"stalled: no output for {CFG.stall_seconds:g}s"
+                break
+            if now - beat >= CFG.heartbeat_seconds:
+                log(f"{name} [{label}]: running {now - began:.0f}s, {size} bytes of output")
+                beat = now
+        text = events.read_text(errors="replace")
+    events.unlink(missing_ok=True)
+    return failure, text
+
+
+def decode_decision(answer):
     try:
-        result = json.loads(output[output.rindex("\n{") if "\n{" in output else output.index("{"):])
+        decision = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
     except ValueError:
-        return "", output or "no output"
-    if session_state is not None and cli == "agy":
-        conversation = result.get("conversation_id") or result.get("session_id")
-        if not conversation and not session_state.get("resume"):
-            latest = agy_latest()
-            conversation = latest if latest and latest != agy_before else None
-        if not conversation and session_state.get("resume"):
-            conversation = session_state.get("id")
-        if not conversation:
-            raise Stop("Antigravity did not report a conversation ID")
-        session_state.update(id=conversation, resume=True)
-    answer = result.get("structured_output") or result.get("result") or result.get("response") or ""
-    return answer if isinstance(answer, str) else json.dumps(answer), output if run.returncode or result.get("is_error") else ""
+        return None
+    if not isinstance(decision, dict) or decision.get("decision") not in ("approve", "revise", "block"):
+        return None
+    return decision
 
 
-def call(name, prompt, totals, tier, schema=None, avoid=(), session_state=None):
-    """Run a session with the row's model and return its answer and the model used."""
+def call(name, prompt, totals, stage, *, complexity=None, schema=None, avoid=(), session_state=None, cwd=None, tries=1):
+    """Run one agent session on a graph node. Failures escalate along configured edges, else retry fresh.
+
+    Returns (answer, model). With `schema`, the answer is the decoded decision object.
+    """
+    level = complexity if complexity is not None else routing.stage_complexity(CFG, stage)
+    excluded, forced, failures = set(avoid), None, 0
     while True:
-        cli, model, before = choose(tier, totals, avoid)
-        left = ITEM_LIMIT - (time.time() - totals["start"])
-        if left < 60:
-            raise Stop("item time limit reached")
-        medium = dict(map(tuple, MODELS["medium"])).get(cli, model)
-        text = prompt.replace("{skill}", SKILL[cli]).replace("{worker}", WORKER[cli]).replace("{medium}", medium)
+        item_limit_check(totals)
+        if forced is not None:
+            node, forced = forced, None
+        else:
+            node = choose(level, totals, excluded)
+        cli = CFG.clis[node.cli]
+        before = READINGS.get(node.cli)
+        resume = session_state.get("id") if session_state and session_state.get("node") == node.id and cli.resume_command else None
+        inv = routing.build_invocation(CFG, node.id, prompt.replace("{skill}", cli.skill_prefix), session=resume, schema=schema, run_dir=RUN)
+        label = f"{node.cli} {node.model}"
+        log(f"{name} [{label}]: start{' (resumed session)' if resume else ''}, complexity {level}")
+        with SCHED:
+            totals["calls"] = totals.get("calls", 0) + 1
+            if session_state is not None:
+                totals.setdefault("authors", set()).add(node.model)
         began = time.time()
-        if session_state is not None and session_state.get("cli") != cli:
-            session_state.clear()
-        if session_state is not None:
-            session_state["cli"] = cli
-            totals.setdefault("authors", set()).add(model)
-        answer, failure = run_agent(name, cli, model, text, schema, min(CALL_LIMIT, left), session_state)
-        log(f"{name} [{cli} {model}]: {time.time() - began:.0f}s, quota {before}% -> {quota(cli)}%")
-        totals["calls"] = totals.get("calls", 0) + 1
-        if failure == "connection lost" or failure and re.search(r"(usage|rate|session|weekly|hour) limit|quota|RESOURCE_EXHAUSTED|\b429\b", failure[-3000:], re.I):
-            log(f"  {cli} unavailable; moving to an equivalent model")
-            EXHAUSTED[cli] = time.time() + 1800
-            continue
-        if failure or not answer.strip():
-            raise Stop(f"{name}: agent call failed: {excerpt(failure or 'empty answer')}")
-        if not schema:
-            return answer, model
         try:
-            answer = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
-            assert answer["decision"] in ("approve", "revise", "block")
-            return answer, model
-        except (ValueError, KeyError, AssertionError):
-            raise Stop(f"{name}: unreadable decision")
+            failure, output = run_invocation(inv, node.cli, name, cwd, label, totals)
+        finally:
+            inv.cleanup()
+        after = observe(node.cli) if cli.quota is not None else None
+        log(f"{name} [{label}]: {time.time() - began:.0f}s, quota {describe(before)} -> {describe(after)}")
+        answer = ""
+        if not failure:
+            try:
+                parsed = routing.parse_output(inv.parser, output)
+                answer = parsed.reply
+                if parsed.session_id and session_state is not None:
+                    session_state.update(node=node.id, id=parsed.session_id)
+            except routing.ParseError as error:
+                failure = f"unreadable output: {error}"
+        if failure and QUOTA_WORDS.search(f"{failure} {output[-3000:]}"):
+            if session_state is not None:
+                session_state.clear()
+            with SCHED:
+                COOLDOWN[node.cli] = time.time() + CFG.cooldown_minutes * 60
+            esc = routing.escalate(CFG, node.id, level, snapshot(), PACER, now=time.time(), excluded_models=excluded)
+            if esc.node is not None:
+                forced = esc.node
+                log(f"  {node.cli} unavailable (quota or limit); cooling down {CFG.cooldown_minutes:g} minutes; escalating to {forced.id}")
+            else:
+                log(f"  {node.cli} unavailable (quota or limit); cooling down {CFG.cooldown_minutes:g} minutes; fresh-session retry ({excerpt(esc.blocked or 'no eligible edge')})")
+            continue
+        if not failure and not answer.strip():
+            failure = "empty answer"
+        decision = decode_decision(answer) if schema and not failure else None
+        if schema and not failure and decision is None:
+            failure = "unreadable decision"
+        if not failure:
+            return (decision if schema else answer), node.model
+        if session_state is not None:
+            session_state.clear()
+        failures += 1
+        if failures >= tries:
+            raise Stop(f"{name}: agent call failed: {excerpt(failure)}")
+        esc = routing.escalate(CFG, node.id, level, snapshot(), PACER, now=time.time(), excluded_models=excluded)
+        if esc.node is not None:
+            forced = esc.node
+            log(f"  escalating from {node.id} to {esc.node.id}")
+        else:
+            log(f"  no usable escalation edge from {node.id} ({excerpt(esc.blocked or 'none')}); retrying in a fresh session")
+
 
 
 # Delivery
@@ -547,7 +515,7 @@ def verify_tasks(folder, approval):
 
 def gate(cwd=None):
     try:
-        run = subprocess.run(GATE, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=CALL_LIMIT, cwd=cwd)
+        run = subprocess.run(GATE, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=routing.timeout_seconds(CFG.call_minutes), cwd=cwd)
     except subprocess.TimeoutExpired:
         return "the quality gate timed out"
     if not run.returncode:
@@ -571,7 +539,7 @@ def plan(item, folder, rules, totals, original=None):
                          f"{{skill}} spec {number}, then plan {number}\n\n{rules}"
                          "This is the skill's autopilot run: in this one session follow the two command files in order and write spec.md and plan.md. "
                          "One approver judges both together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
-                         totals, "top" if attempt == 3 else CONFIG.get("author_row", "strong"), session_state=draft_session)
+                         totals, "plan" if attempt == 1 else "retry", session_state=draft_session, tries=CFG.plan_attempts)
         authors.add(author)
         authors.update(totals.get("authors", set()))
         missing = [str(path) for path in paths if not path.exists()]
@@ -586,8 +554,9 @@ def plan(item, folder, rules, totals, original=None):
                          f"You are the independent approver. Read spec.md and plan.md in {folder}, original item {original} of the project backlog, replacement {item}, .sdd-lite/project-context.md, .sdd-lite/implementation.md and the files the plan touches. Do not edit anything. "
                          "Approve if both are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
                          "Both are still proposed because you approve them together; this is not a defect. "
+                         "Reject an over-engineered plan: more tasks, layers or waves than the item needs, or a wave that is not genuinely parallel (its tasks must have disjoint write paths and no dependency on each other); list each such defect for revision. "
                          "Set mechanical to true only if the whole plan is repetitive work that needs no judgment, such as renames or boilerplate.",
-                         totals, "top", SCHEMA, authors)
+                         totals, "approver", schema=SCHEMA, avoid=authors)
         finally:
             for path, text in written.items():
                 path.write_text(text)
@@ -619,6 +588,125 @@ def verify_approved_snapshot(folder, approval):
         path = folder / f"{stage}.md"
         if git("show", f"{approval}:{path}") != path.read_text().strip():
             raise Stop("approved snapshot changed")
+
+
+class WaveLog:
+    """Wave and task evidence reaches the logbook as it is produced."""
+
+    def append(self, line):
+        log(f"  {line}")
+
+
+def wgit(path, *args):
+    run = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    if run.returncode:
+        raise Stop(f"git {args[0]} failed in {path}: {excerpt(run.stderr or run.stdout or '')}")
+    return run.stdout.strip()
+
+
+def ensure_union_merge():
+    """Parallel workers each append to their item's execution.md; a union merge keeps every appended entry."""
+    attributes = pathlib.Path(git("rev-parse", "--git-path", "info/attributes"))
+    attributes.parent.mkdir(parents=True, exist_ok=True)
+    rule = ".sdd-lite/specs/*/execution.md merge=union"
+    current = attributes.read_text() if attributes.exists() else ""
+    if rule not in current.splitlines():
+        attributes.write_text(current + ("" if not current or current.endswith("\n") else "\n") + rule + "\n")
+
+
+def code_waves(number, folder, rules, totals, approval):
+    """Dispatch the unfinished tasks of the approved Plan in layered waves, one worktree per worker attempt.
+
+    Verified worker commits are merged serially in plan order; a failed integration preserves the
+    attempt's workspace and leaves the other tasks' integrated work in place.
+    """
+    try:
+        plan = waves.load_plan(folder / "plan.md")
+    except waves.WaveError as error:
+        raise Stop(f"plan waves are invalid: {error}")
+    todo = set(pending_tasks(folder))
+    tasks = {task_id: dataclasses.replace(task, dependencies=tuple(dep for dep in task.dependencies if dep in todo))
+             for task_id, task in plan.tasks.items() if task_id in todo}
+    layered = tuple(tuple(task_id for task_id in wave if task_id in todo) for wave in plan.waves)
+    subset = waves.Plan(tasks=tasks, waves=tuple(wave for wave in layered if wave))
+    execution = str(folder / "execution.md")
+    branches = {}
+    root = RUN / "workspaces" / f"{number}-{uuid.uuid4().hex[:8]}"
+    root.mkdir(parents=True)
+    ensure_union_merge()
+
+    def worker(assignment):
+        task, path = assignment.task, assignment.workspace
+        # The prior wave has already integrated before this worker is dispatched.
+        head = git("rev-parse", "HEAD")
+        branch = f"sdd-task/{number}-{task.id}-{uuid.uuid4().hex[:8]}"
+        git("worktree", "add", "-q", "-b", branch, str(path), head)
+        branches[str(path)] = branch
+        prompt = (f"{{skill}} code {task.id} agent=none\n\n{rules}"
+                  f"You are one worker of a wave: implement only {task.id} in this worktree, record its execution entry, "
+                  "commit the work and the entry, then stop.")
+        call(f"{number} {task.id}", prompt, totals, "code", complexity=assignment.complexity, cwd=str(path))
+        if wgit(path, "status", "--porcelain"):
+            return waves.WorkerResult(ok=False, error="uncommitted changes left in the worker workspace")
+        commit = wgit(path, "rev-parse", "HEAD")
+        if commit == head:
+            return waves.WorkerResult(ok=False, error="worker made no commit")
+        if not is_ancestor(head, commit):
+            return waves.WorkerResult(ok=False, error="worker commit is not based on its wave HEAD")
+        evidence = subprocess.run(["git", "show", f"{commit}:{execution}"], capture_output=True, text=True)
+        if evidence.returncode:
+            return waves.WorkerResult(ok=False, error="worker commit has no task evidence")
+        entries = re.split(r"(?m)^#+ (?=T\d+-\d+)", evidence.stdout)
+        task_entries = [entry for entry in entries if re.search(r"(?m)^T\d+-\d+ —", entry)
+                        and re.search(r"(?m)^T" + re.escape(task.id[1:]) + r" —", entry)]
+        if not task_entries:
+            return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
+        task_entry = task_entries[-1]
+        if not re.search(r"(?m)^- \*\*Status:\*\* *`?SUCCESS`? *$", task_entry):
+            return waves.WorkerResult(ok=False, error="latest task evidence is not SUCCESS")
+        commit_match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`? *$", task_entry)
+        if not commit_match:
+            return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
+        task_commit = commit_match[1]
+        if not is_ancestor(head, task_commit) or not is_ancestor(task_commit, commit):
+            return waves.WorkerResult(ok=False, error="task evidence commit is outside the approved worker history")
+        checks = re.search(r"(?ms)^- \*\*Checks and results:\*\*(.*?)(?=^- \*\*|\Z)", task_entry)
+        check_text = checks[1] if checks else ""
+        expected_checks = [check for check in waves.BACKTICKED.findall(task.gate) if " " in check]
+        if not checks or not re.search(r"(?i)(?:pass|\bok\b|exit 0)", check_text) or any(
+            expected not in check_text for expected in expected_checks
+        ):
+            return waves.WorkerResult(ok=False, error="task lacks successful gate evidence")
+        changed = tuple(line for line in wgit(path, "diff", "--name-only", head, commit).splitlines() if line != execution)
+        return waves.WorkerResult(ok=True, commit=commit, changed_paths=changed)
+
+    def integrate(assignment, result):
+        path = str(assignment.workspace)
+        branch = branches.pop(path)
+        try:
+            git("merge", "--no-ff", "--no-edit", "-m", f"merge({assignment.task.id}): integrate worker", branch)
+        except Stop:
+            subprocess.run(["git", "merge", "--abort"], capture_output=True)
+            raise
+        git("worktree", "remove", "--force", path)
+        git("branch", "-D", branch)
+
+    log(f"{number}: {len(tasks)} task(s) in {len(subset.waves)} wave(s): {'; '.join(', '.join(wave) for wave in subset.waves)}")
+    result = waves.run_plan(subset, worker, integrate, CFG.stage_defaults, attempts=CFG.code_attempts,
+                            workspace_root=root, evidence=WaveLog())
+    log(f"{number}: waves {result.status}" + (f" (stopped at wave {result.stopped_at_wave})" if result.stopped_at_wave else ""))
+
+
+def bridge_lines():
+    """Declarative host bridges of the CLIs that the graph uses: socket, host target, health path."""
+    rows = []
+    for name in sorted({node.cli for node in CFG.nodes}):
+        bridge = CFG.clis[name].host_bridge
+        if bridge is not None:
+            row = f"{bridge.socket_path}\t{bridge.host_target}\t{bridge.health_path or '-'}"
+            if row not in rows:
+                rows.append(row)
+    return rows
 
 
 def deliver(item, totals, defer_integrate=False, host_batch=False):
@@ -662,16 +750,8 @@ def deliver(item, totals, defer_integrate=False, host_batch=False):
     elif not is_ancestor(approval.read_text().strip(), "HEAD"):
         raise Stop("approved snapshot is not an ancestor")
     verify_approved_snapshot(folder, approval.read_text().strip())
-    for attempt in (1, 2):
-        if not pending_tasks(folder):
-            break
-        # One task needs no orchestrator, worker or task review: the independent Review follows.
-        direct = len(tasks_of(folder)) == 1
-        tier = "top" if attempt == 2 else "cheap" if state_path(item, "mechanical").exists() else "medium"
-        totals["worker"] = not direct
-        call(f"{number} code", f"{{skill}} code all {number} agent={'none' if direct else '{worker}'}\n\n{rules}Finish every task before ending."
-             + (" The plan has a single task: implement it yourself and skip the separate task review." if direct else ""), totals, tier)
-    totals["worker"] = False
+    if pending_tasks(folder):
+        code_waves(number, folder, rules, totals, approval)
     if not tasks_of(folder):
         raise Stop("plan has no tasks")
     if pending_tasks(folder):
@@ -683,12 +763,11 @@ def deliver(item, totals, defer_integrate=False, host_batch=False):
         before_execution = (folder / "execution.md").read_text()
         review_path = folder / "review.md"
         old_review = review_path.stat().st_mtime_ns if review_path.exists() else None
-        totals["worker"] = True
         call(f"{number} review", f"{{skill}} review {number}\n\n{rules}"
              "Set the review Status yourself, following the skill: complete when no finding or blocking point is open. Cite the audited HEAD commit in review.md after any corrections. "
-             f"If the audit leaves findings, run `{{skill}} code corrections {number} agent={{worker}}` in this same session and then re-audit. Deliver all the findings as one batch: one worker, one check, one commit and one execution entry that lists them. "
-             "If this CLI lets you choose the model of a subagent, use {medium} for that worker unless a finding needs redesign. " + failure,
-             totals, "top" if attempt == 2 else "strong")
+             f"If the audit leaves findings, run `{{skill}} code corrections {number} agent=none` in this same session and then re-audit. Deliver all the findings as one batch: one worker, one check, one commit and one execution entry that lists them. "
+             + failure,
+             totals, "retry" if attempt == 2 else "review", tries=CFG.review_attempts)
         if not review_path.exists() or review_path.stat().st_mtime_ns == old_review:
             raise Stop("review did not update its evidence")
         audited_head = git("rev-parse", "HEAD")
@@ -797,8 +876,8 @@ def prepare(items):
                 problems.append("uncommitted changes are outside the owned item scope")
     if pathlib.Path(git("remote", "get-url", "origin").removeprefix("file://")).resolve() != PRIVATE.resolve():
         problems.append(f"origin does not resolve to {PRIVATE}")
-    for cli in sorted({entry[0] for row in MODELS.values() for entry in row}):
-        if quota(cli) is None:
+    for cli in sorted({node.cli for node in CFG.nodes}):
+        if read_cli(cli) is None:
             problems.append(f"{cli}: quota unreadable; check its login")
     if problems:
         return problems
@@ -1399,6 +1478,10 @@ def bootstrap_guard():
 
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--bridge-config":
+        for row in bridge_lines():
+            print(row)
+        return 0
     if argv and argv[0] == "--bootstrap-import":
         return cmd_bootstrap_import(argv[1:])
     if argv and argv[0] == "--projection-data":
@@ -1467,7 +1550,7 @@ def main():
                 blocked.append(item)
                 log(f"{item}: skipped, missing dependency")
                 continue
-            totals = {"start": time.time()}
+            totals = {"start": time.time(), "waited": 0.0}
             log(f"{item}: start")
             try:
                 deliver(item, totals, defer_integrate=defer_integrate, host_batch=host_batch)
@@ -1496,7 +1579,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] in ("--draft-park", "--draft-restore"):
+    if len(sys.argv) >= 2 and sys.argv[1] in ("--draft-park", "--draft-restore", "--bridge-config"):
         sys.exit(main())
     RUN.mkdir(parents=True, exist_ok=True)
     with (RUN / "lock").open("w") as lock:

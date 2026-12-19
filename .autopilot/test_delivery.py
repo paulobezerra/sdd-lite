@@ -49,7 +49,7 @@ if os.environ.get("FAKE_TAMPER_DELIVERY") == "1":
         sys.exit(int(os.environ["FAKE_TAMPER_EXIT"]))
 
 if has_schema:
-    print(json.dumps({"structured_output": {"decision": "approve", "reason": "ok", "mechanical": True}}))
+    print(json.dumps({"result": json.dumps({"decision": "approve", "reason": "ok", "mechanical": True})}))
     sys.exit(0)
 
 def git(*gargs):
@@ -70,26 +70,49 @@ if "then plan" in prompt:
     assert not re.search(r"\bfeature\s+\d{3}", prompt), "retired feature command in author prompt"
     if not (folder / "spec.md").exists():
         (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
-    (folder / "plan.md").write_text(
-        f"# PLAN — {item}\n\n**Status:** proposed\n\n- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n"
-    )
-elif "code all" in prompt:
+    if os.environ.get("FAKE_TWO_WAVES") == "1":
+        tasks = (
+            f"- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n  - **Dependencies:** None.\n\n"
+            f"- **T{num}-02 — Deliver {item} part two.**\n  - **Write paths:** `app/{item}-b.txt`\n  - **Dependencies:** T{num}-01.\n\n"
+            f"## Execution waves\n\n- **Wave 1:** T{num}-01.\n- **Wave 2:** T{num}-02.\n"
+        )
+    elif os.environ.get("FAKE_TWO_TASKS") == "1":
+        tasks = (
+            f"- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n\n"
+            f"- **T{num}-02 — Deliver {item} part two.**\n  - **Write paths:** `app/{item}-b.txt`\n\n"
+            f"## Execution waves\n\n- **Wave 1:** T{num}-01 and T{num}-02.\n"
+        )
+    else:
+        tasks = (
+            f"- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n\n"
+            f"## Execution waves\n\n- **Wave 1:** T{num}-01.\n"
+        )
+    (folder / "plan.md").write_text(f"# PLAN — {item}\n\n**Status:** proposed\n\n" + tasks)
+elif re.search(r"code (T\d+-\d+) agent=none", prompt):
+    task = re.search(r"code (T\d+-\d+) agent=none", prompt)[1]
+    item = re.search(r"replacement spec ID: (\S+?)\.\s", prompt)[1]
+    worker_folder = pathlib.Path(".sdd-lite/specs") / item
     app_dir = pathlib.Path("app")
     app_dir.mkdir(exist_ok=True)
     # Verify prior delivered item is visible in workspace when present
     prior = sorted(p.name for p in app_dir.glob("*.txt"))
-    (app_dir / f"{item}.txt").write_text(f"item={item}\nprior={','.join(prior)}\n")
-    git("add", f"app/{item}.txt")
-    git("commit", "-m", f"feat(T{num}-01): implement {item}")
+    deliverable = f"{item}.txt" if task.endswith("-01") else f"{item}-b.txt"
+    (app_dir / deliverable).write_text(f"item={item}\nprior={','.join(prior)}\n")
+    git("add", f"app/{deliverable}")
+    git("commit", "-m", f"feat({task}): implement {item}")
     sha = git("rev-parse", "HEAD")
-    (folder / "execution.md").write_text(
-        f"# Code execution record — {item}\n\n"
-        f"## T{num}-01 — Deliver {item} (attempt 1)\n\n"
+    # Each worker appends its own entry; the runner's union merge keeps every entry.
+    entry = worker_folder / "execution.md"
+    existing = entry.read_text() if entry.exists() else f"# Code execution record — {item}\n\n"
+    entry.write_text(
+        existing + f"## {task} — Deliver {item} (attempt 1)\n\n"
         f"- **Status:** SUCCESS\n"
         f"- **Commit:** {sha}\n"
+        + ("" if os.environ.get("FAKE_INVALID_EVIDENCE") == task else "- **Checks and results:** `python3 .autopilot/check.py` → OK\n")
+        + "\n"
     )
-    git("add", str(folder / "execution.md"))
-    git("commit", "-m", f"docs(T{num}-01): record execution")
+    git("add", str(worker_folder / "execution.md"))
+    git("commit", "-m", f"docs({task}): record execution")
 elif "review" in prompt:
     head = git("rev-parse", "HEAD")
     (folder / "review.md").write_text(f"# REVIEW — {item}\n\n**Status:** complete\n\nAudited `{head}`.\n")
@@ -124,6 +147,35 @@ sys.exit(res.returncode)
 """
 
 
+def claude_config(branch, gate, **overrides):
+    """A generic (v2) configuration whose only CLI is the fake Claude; the graph has four capability tiers."""
+    cli = {
+        "command": ["claude", "-p", "{prompt}", "--model", "{model}", "--permission-mode", "bypassPermissions", "--output-format", "json"],
+        "resume_command": ["claude", "-p", "{prompt}", "--model", "{model}", "--resume", "{session}", "--permission-mode", "bypassPermissions", "--output-format", "json"],
+        "schema_args": ["--json-schema", "{schema_json}"],
+        "skill_prefix": "/sdd-lite",
+        "output_parser": {"type": "json_path", "reply": "result", "session_id": "session_id", "event_type": None, "event_detail": None},
+        "quota": {"command": ["claude", "-p", "/usage"], "regex": r"^Current (?:session|week \(all models\)): (?P<used>\d+)% used", "reserve": 10, "timeout_seconds": 30},
+    }
+    nodes = [
+        {"id": "claude-cheap", "cli": "claude", "model": "claude-cheap", "capability": 2, "cost": 0},
+        {"id": "claude-medium", "cli": "claude", "model": "claude-medium", "capability": 3, "cost": 1},
+        {"id": "claude-strong", "cli": "claude", "model": "claude-strong", "capability": 3, "cost": 2},
+        {"id": "claude-top", "cli": "claude", "model": "claude-top", "capability": 4, "cost": 3},
+    ]
+    config = {
+        "integration_branch": branch,
+        "gate": gate,
+        "stage_defaults": {"spec": 3, "plan": 3, "review": 3, "approver": 4, "code": 2, "retry": 3},
+        "scoring_weights": {"quota_weight": 1.0, "cost_weight": 1.0, "overprovision_weight": 0.5},
+        "clis": {"claude": cli},
+        "nodes": nodes,
+        "edges": {node["id"]: [] for node in nodes},
+    }
+    config.update(overrides)
+    return config
+
+
 def setup_project(tmp: pathlib.Path, delivery_sh: str, extra_env=None):
     origin = tmp / "origin.git"
     repo = tmp / "repo"
@@ -138,17 +190,7 @@ def setup_project(tmp: pathlib.Path, delivery_sh: str, extra_env=None):
     subprocess.run(["git", "config", "user.name", "Owner"], cwd=repo, check=True)
 
     (repo / ".autopilot").mkdir()
-    (repo / ".autopilot" / "autopilot.json").write_text(json.dumps({
-        "integration_branch": "main",
-        "gate": "true",
-        "models": {
-            "top": [["claude", "claude-top"]],
-            "strong": [["claude", "claude-strong"]],
-            "medium": [["claude", "claude-medium"]],
-            "cheap": [["claude", "claude-cheap"]],
-        },
-        "reserves": {"claude": 10},
-    }))
+    (repo / ".autopilot" / "autopilot.json").write_text(json.dumps(claude_config("main", "true")))
     (repo / ".autopilot" / "delivery.sh").write_text(delivery_sh)
     (repo / "README.md").write_text("project\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -743,7 +785,7 @@ class ReleaseNameTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = pathlib.Path(td)
             (repo / ".autopilot").mkdir()
-            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("main", "true")))
             script = r"""
 import importlib.util, sys
 sys.dont_write_bytecode = True
@@ -762,7 +804,7 @@ for value in ('', 'bad..name', '-bad', '@{-1}', 'release/é', 'a' * 93):
 """
             result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "bad..name", "gate": "true", "models": {}, "reserves": {}}))
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("bad..name", "true")))
             run = repo / "run"
             invalid = subprocess.run(["python3", str(DELIVER_PY), "--check", "001-test"], cwd=repo, env={**os.environ, "SDD_RUN": str(run)}, capture_output=True, text=True)
             self.assertNotEqual(invalid.returncode, 0)
@@ -1221,7 +1263,7 @@ class UnifiedAuthorApprovalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = pathlib.Path(td)
             (repo / ".autopilot").mkdir()
-            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("main", "true")))
             script = r"""
 import importlib.util, pathlib, sys
 from unittest.mock import patch
@@ -1515,6 +1557,341 @@ verify_item() {
             state = pathlib.Path("/tmp") / ("sdd-lite-checkout-" + hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:12])
             self.assertTrue((state / "projections.json").exists())
             shutil.rmtree(state, ignore_errors=True)
+
+
+def process_alive(pid):
+    try:
+        state = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return False
+    return state != "Z"
+
+
+FAKE_SOCAT_SCRIPT = r"""#!/usr/bin/env python3
+import os
+import pathlib
+import socket
+import sys
+import time
+
+listen = next(arg for arg in sys.argv[1:] if arg.startswith("UNIX-LISTEN:"))
+path = listen[len("UNIX-LISTEN:"):].split(",", 1)[0]
+pathlib.Path(os.environ["FAKE_SOCAT_RECORD"]).write_text(f"{os.getpid()} {path}\n")
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+server.listen(4)
+time.sleep(600)
+"""
+
+
+class GenericRunnerTests(unittest.TestCase):
+    def _runner_fixture(self, tmp, script, **config_updates):
+        repo = pathlib.Path(tmp)
+        (repo / ".autopilot").mkdir(exist_ok=True)
+        fake = repo / "fake_cli.py"
+        fake.write_text(script)
+        config = claude_config("main", "true")
+        config["clis"]["claude"].update({
+            "command": ["python3", str(fake), "{prompt}"], "resume_command": ["python3", str(fake), "resume", "{prompt}", "{session}"],
+            "output_parser": {"type": "json_path", "reply": "result", "session_id": "session_id"},
+            "quota": {"command": ["python3", str(fake), "quota"], "regex": r"remaining (?P<remaining>\d+)",
+                      "reserve": 20, "timeout_seconds": 5},
+        })
+        config.update(config_updates)
+        (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+        return fake
+
+    def test_active_call_stops_on_reserve_and_unreadable_quota_and_enforces_item_deadline(self):
+        script = r'''import json, os, pathlib, sys, time
+mode = os.environ.get("FAKE_MODE", "reserve")
+if sys.argv[-1] == "quota":
+    if mode == "unreadable": print("no quota data")
+    else: print("remaining 15")
+elif sys.argv[-1] == "sleep":
+    time.sleep(5); print(json.dumps({"result":"done"}))
+else:
+    print(json.dumps({"result":"done"}))
+'''
+        for mode, expected in (("reserve", "reserve 20% reached"), ("unreadable", "quota unreadable")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                repo = pathlib.Path(td)
+                self._runner_fixture(repo, script, quota_poll_seconds=0.01)
+                probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True)
+inv=m.routing.build_invocation(m.CFG,"claude-cheap","sleep",run_dir=m.RUN)
+failure, output=m.run_invocation(inv,"claude","probe",None,"claude",{"start":time.time(),"waited":0})
+print(failure)
+'''
+                result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                        env={**os.environ, "SDD_RUN": str(repo / "run"), "FAKE_MODE": mode},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            self._runner_fixture(repo, script, item_minutes=1, quota_poll_seconds=100)
+            probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True); inv=m.routing.build_invocation(m.CFG,"claude-cheap","sleep",run_dir=m.RUN)
+failure, output=m.run_invocation(inv,"claude","probe",None,"claude",{"start":time.time()-61,"waited":0}); print(failure)
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("item time limit reached", result.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            fake = self._runner_fixture(repo, script, quota_poll_seconds=0.01)
+            config = json.loads((repo / ".autopilot/autopilot.json").read_text())
+            config["clis"]["claude"]["quota"] = "unlimited"
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+            probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True); m.read_cli=lambda name: (_ for _ in ()).throw(AssertionError("unlimited quota was read"))
+inv=m.routing.build_invocation(m.CFG,"claude-cheap","quick",run_dir=m.RUN)
+failure, output=m.run_invocation(inv,"claude","probe",None,"claude",{"start":time.time()-10**6,"waited":0})
+assert not failure, failure
+print(output)
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('"result": "done"', result.stdout)
+
+    def test_quota_events_have_no_hidden_switch_cap_and_failed_sessions_retry_fresh(self):
+        script = r'''import json, os, pathlib, sys
+counter=pathlib.Path(os.environ["FAKE_COUNTER"]); trace=pathlib.Path(os.environ["FAKE_TRACE"])
+if sys.argv[-1] == "quota": print("remaining 100")
+else:
+    n=int(counter.read_text())+1 if counter.exists() else 1; counter.write_text(str(n))
+    with trace.open("a") as handle: handle.write(("resume" if "old-session" in sys.argv else "fresh") + "\n")
+    mode=os.environ["FAKE_MODE"]
+    if mode == "quota-events" and n <= 11: print("429 quota"); sys.exit(1)
+    if mode == "retry" and n == 1: print("failed"); sys.exit(1)
+    print(json.dumps({"result":"ok", "session_id":"new-session"}))
+'''
+        for mode in ("quota-events", "retry"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                repo = pathlib.Path(td)
+                self._runner_fixture(repo, script, cooldown_minutes=0)
+                probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True)
+(m.RUN/"logbook.md").touch()
+state={"node":"claude-medium","id":"old-session"} if __import__("os").environ["FAKE_MODE"]=="retry" else {}
+answer, model=m.call("probe","run",{"start":time.time(),"waited":0},"plan",session_state=state,tries=2)
+print(answer,state)
+'''
+                result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                        env={**os.environ, "SDD_RUN": str(repo / "run"), "FAKE_MODE": mode,
+                                             "FAKE_COUNTER": str(repo / "calls"), "FAKE_TRACE": str(repo / "trace")},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if mode == "quota-events":
+                    self.assertEqual((repo / "calls").read_text(), "12")
+                else:
+                    # The first attempt resumes the recorded session; after its failure the retry starts fresh.
+                    self.assertEqual((repo / "trace").read_text().split(), ["resume", "fresh"])
+
+    def test_configured_attempts_are_the_only_failure_limit(self):
+        script = r'''import json, os, pathlib, sys
+counter=pathlib.Path(os.environ["FAKE_COUNTER"])
+if sys.argv[-1] == "quota": print("remaining 100")
+else:
+    n=int(counter.read_text())+1 if counter.exists() else 1; counter.write_text(str(n))
+    print("boom"); sys.exit(1)
+'''
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            self._runner_fixture(repo, script, cooldown_minutes=0)
+            probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True); (m.RUN/"logbook.md").touch()
+try:
+    m.call("probe","run",{"start":time.time(),"waited":0},"plan",tries=3)
+    print("NO STOP")
+except m.Stop as error:
+    print("STOP", error)
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run"), "FAKE_COUNTER": str(repo / "calls")},
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("STOP", result.stdout)
+            self.assertEqual((repo / "calls").read_text(), "3")
+
+    def test_parallel_quota_samples_charge_each_observed_drop_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            self._runner_fixture(repo, "print('{}')\n")
+            probe = r'''import importlib.util, pathlib, sys
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+Q=m.routing.QuotaReading; m.PACER=m.routing.Pacer(5)
+m.READINGS["claude"]=Q(100,None,100)
+sample=Q(95,None,101); m.update_quota("claude",sample); m.update_quota("claude",sample)
+assert m.PACER.consumed("claude",101)==5
+stale=Q(90,None,99); m.update_quota("claude",stale)
+assert m.READINGS["claude"]==sample and m.PACER.consumed("claude",101)==5
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_legacy_configuration_is_rejected_before_side_effects(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            run = repo / "run"
+            result = subprocess.run(["python3", str(DELIVER_PY), "--bridge-config"], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(run)}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("autopilot.v2.json", result.stderr)
+            self.assertFalse(run.exists())
+
+    def test_bridge_declarations_list_only_bridges_of_the_used_clis(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            bridged = claude_config("main", "true")
+            bridged["clis"]["claude"]["host_bridge"] = {
+                "kind": "unix_socket", "socket_path": ".autopilot/.ollama/host.sock",
+                "host_target": "127.0.0.1:11434", "health_path": "/api/tags",
+            }
+            env = {**os.environ, "SDD_RUN": str(repo / "run")}
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(bridged))
+            declared = subprocess.run(["python3", str(DELIVER_PY), "--bridge-config"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(declared.returncode, 0, declared.stderr)
+            self.assertEqual(declared.stdout, ".autopilot/.ollama/host.sock\t127.0.0.1:11434\t/api/tags\n")
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("main", "true")))
+            none = subprocess.run(["python3", str(DELIVER_PY), "--bridge-config"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual((none.returncode, none.stdout), (0, ""))
+
+    def test_configured_secret_values_are_redacted(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            config = claude_config("main", "true")
+            config["clis"]["claude"]["env"] = {"ROUTER_TOKEN": "tok-SECRET-123"}
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+            script = r"""
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location('runner', sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+assert 'tok-SECRET-123' not in m.redact('value tok-SECRET-123 here'), 'configured env value leaked'
+assert m.redact('plain text') == 'plain text'
+"""
+            result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_approver_instructions_reject_over_engineered_plans_and_artificial_waves(self):
+        source = DELIVER_PY.read_text(encoding="utf-8")
+        self.assertIn("over-engineered", source)
+        self.assertIn("genuinely parallel", source)
+
+    def test_host_bridge_runs_around_the_container_and_is_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+
+            class Health(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+
+                def log_message(self, *args):
+                    pass
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                origin, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+                config = claude_config("main", "true")
+                socket_path = ".autopilot/.ollama/host.sock"
+                config["clis"]["claude"]["host_bridge"] = {
+                    "kind": "unix_socket", "socket_path": socket_path,
+                    "host_target": f"127.0.0.1:{server.server_address[1]}", "health_path": "/api/tags",
+                }
+                (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+                subprocess.run(["git", "add", ".autopilot/autopilot.json"], cwd=repo, check=True)
+                subprocess.run(["git", "commit", "-qm", "bridge configuration"], cwd=repo, check=True)
+                subprocess.run(["git", "push", "-q", "origin", "main"], cwd=repo, check=True, capture_output=True)
+                fake_bin = tmp / "socat-bin"
+                fake_bin.mkdir()
+                (fake_bin / "socat").write_text(FAKE_SOCAT_SCRIPT)
+                (fake_bin / "socat").chmod(0o755)
+                record = tmp / "socat.record"
+                env.update({"PATH": f"{fake_bin}:{env['PATH']}", "FAKE_SOCAT_RECORD": str(record)})
+                result = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(record.exists(), "the declared bridge was not started")
+                pid, started_path = record.read_text().split(maxsplit=1)
+                self.assertEqual(started_path.strip(), socket_path)
+                self.assertFalse((repo / socket_path).exists(), "bridge socket was not removed")
+                self.assertFalse(process_alive(int(pid)), "bridge process outlived the run")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_parallel_wave_integrates_every_worker_commit(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            origin, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                      {"FAKE_TWO_TASKS": "1"})
+            (repo / ".sdd-lite").mkdir()
+            (repo / ".sdd-lite/project-context.md").write_text("**Spec PR drafts:** enabled\n")
+            subprocess.run(["git", "add", ".sdd-lite/project-context.md"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "enable manual drafts"], cwd=repo, check=True)
+            subprocess.run(["git", "push", "-q", "origin", "main"], cwd=repo, check=True, capture_output=True)
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-pair"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            folder = ".sdd-lite/specs/001-pair"
+            execution = subprocess.run(["git", "show", f"spec/001-pair:{folder}/execution.md"], cwd=repo, capture_output=True, text=True).stdout
+            self.assertIn("## T001-01 ", execution)
+            self.assertIn("## T001-02 ", execution)
+            for path in ("app/001-pair.txt", "app/001-pair-b.txt"):
+                self.assertEqual(subprocess.run(["git", "cat-file", "-e", f"spec/001-pair:{path}"], cwd=repo, capture_output=True).returncode, 0, path)
+            logbook = (run / "logbook.md").read_text()
+            self.assertIn("2 task(s) in 1 wave(s)", logbook)
+            self.assertIn("T001-02 integrated", logbook)
+
+    def test_later_wave_sees_integrated_prerequisite_code(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, _, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                {"FAKE_TWO_WAVES": "1"})
+            subprocess.run(["sh", str(HOST_DELIVER), "001-sequential"], cwd=repo, env=env,
+                           capture_output=True, text=True, check=True)
+            second = (repo / "app/001-sequential-b.txt").read_text()
+            self.assertIn("001-sequential.txt", second)
+
+    def test_invalid_task_evidence_blocks_next_wave_and_keeps_integrated_work(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, _, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                {"FAKE_TWO_WAVES": "1", "FAKE_INVALID_EVIDENCE": "T001-02"})
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-preserve"], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((repo / "app/001-preserve.txt").exists())
+            self.assertFalse((repo / "app/001-preserve-b.txt").exists())
+
+    def test_missing_first_wave_evidence_prevents_dependent_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                  {"FAKE_TWO_WAVES": "1", "FAKE_INVALID_EVIDENCE": "T001-01"})
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-first-fails"], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((repo / "app/001-first-fails.txt").exists())
+            self.assertFalse((repo / "app/001-first-fails-b.txt").exists())
+            self.assertIn("wave 1 did not complete", (run / "logbook.md").read_text())
 
 
 if __name__ == "__main__":

@@ -67,8 +67,56 @@ PROJECTION_EXCLUDES=""
 PROJECTION_ACTIVE=0
 # Item whose verified mark the container accepted and whose host proof is not yet recorded (T021-27).
 MARK_PENDING_ITEM=""
+# Host socket bridges (S022-06): only the bridges declared by the configured CLIs, queried from the runner.
+# Each bridge starts around a container run and stops when that run ends; a bridge this script did not start is left alone.
+BRIDGE_PIDS=""
+BRIDGE_SOCKETS=""
+bridge_stop() {
+  for _bridge_pid in $BRIDGE_PIDS; do
+    kill "$_bridge_pid" 2>/dev/null || true
+  done
+  for _bridge_sock in $BRIDGE_SOCKETS; do
+    rm -f -- "$_bridge_sock"
+  done
+  BRIDGE_PIDS=""
+  BRIDGE_SOCKETS=""
+}
+
+bridge_start() {
+  _bridge_rows=$(python3 "$SCRIPT_DIR/deliver.py" --bridge-config) || die "cannot read host_bridge declarations"
+  [ -n "$_bridge_rows" ] || return 0
+  command -v socat >/dev/null 2>&1 || die "socat is required by a configured host_bridge"
+  _bridge_tab=$(printf '\t')
+  while IFS="$_bridge_tab" read -r _bridge_sock _bridge_target _bridge_health; do
+    case "$_bridge_sock" in
+      *[[:space:]]*) die "host_bridge socket path must not contain whitespace: $_bridge_sock" ;;
+    esac
+    if [ "$_bridge_health" != "-" ] && ! curl -fsS -m 2 "http://$_bridge_target$_bridge_health" >/dev/null 2>&1; then
+      die "host service at $_bridge_target is not answering $_bridge_health; start it before delivery"
+    fi
+    if [ -S "$_bridge_sock" ] && [ "$_bridge_health" != "-" ] && curl --unix-socket "$_bridge_sock" -fsS -m 2 "http://localhost$_bridge_health" >/dev/null 2>&1; then
+      continue
+    fi
+    mkdir -p "$(dirname "$_bridge_sock")"
+    chmod 700 "$(dirname "$_bridge_sock")"
+    rm -f -- "$_bridge_sock"
+    socat "UNIX-LISTEN:$_bridge_sock,unlink-early,mode=0600,fork" "TCP:$_bridge_target" >/dev/null 2>&1 &
+    BRIDGE_PIDS="$BRIDGE_PIDS $!"
+    BRIDGE_SOCKETS="$BRIDGE_SOCKETS $_bridge_sock"
+    _bridge_wait=0
+    while [ ! -S "$_bridge_sock" ] && [ "$_bridge_wait" -lt 50 ]; do
+      sleep 0.1
+      _bridge_wait=$((_bridge_wait + 1))
+    done
+    [ -S "$_bridge_sock" ] || die "host socket bridge $_bridge_sock did not start"
+  done <<BRIDGES
+$_bridge_rows
+BRIDGES
+}
+
 cleanup() {
   _cleanup_status=$?
+  bridge_stop
   _cleanup_rc=0
   if [ -n "$MARK_PENDING_ITEM" ]; then
     # A verifier that marks and exits 0 pauses the run; any other exit is an interruption.
@@ -295,7 +343,9 @@ verify_delivery_hash() {
 run_deliver() {
   _rc=0
   if [ "$PROJECTION_ACTIVE" -eq 1 ]; then projection_action suspend || die "cannot suspend projections"; fi
+  bridge_start
   eval "$DELIVER_CMD \"\$@\"" || _rc=$?
+  bridge_stop
   if [ "$PROJECTION_ACTIVE" -eq 1 ]; then projection_action resume || die "cannot restore projections"; fi
   verify_delivery_hash
   if [ "$_rc" -eq 0 ] && [ "$1" = "--mark-delivered" ]; then MARK_PENDING_ITEM=$2; fi
