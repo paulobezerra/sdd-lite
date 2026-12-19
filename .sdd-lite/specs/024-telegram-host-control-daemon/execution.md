@@ -51,6 +51,31 @@
 - **Limits:** Docker helper execution was verified against deterministic fake `docker`/`git` boundaries; live host Docker daemon was not invoked in this container.
 - **Remaining work / next step:** None
 
+## T024-05 — Owner can monitor, control and queue ideas end to end (attempt 1)
+
+- **Kind:** spec task
+- **Requirements / task / finding:** S024-03, S024-04, S024-05, S024-06, T024-05
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 6a32d24
+- **Changed paths:** `skills/sdd-lite/scripts/telegram_daemon.py`, `skills/sdd-lite/scripts/telegram_queue.py`, `.autopilot/test_telegram_integration.py`
+- **Checks and results:**
+  - `python3 -m py_compile skills/sdd-lite/scripts/telegram_daemon.py skills/sdd-lite/scripts/telegram_queue.py` — exit 0
+  - `python3 .autopilot/test_telegram_integration.py -v` — Ran 6 tests in 7.558s, OK (end-to-end batch `host-deliver.sh` events, `Retomar` retry, callback replay rejection, daemon restart cursor dedup, `/status`, `/sdd autopilot status|pause`, `/sdd code` rejection, `/backlog` dirty retry & automatic poll flush, crash-after-backlog-write recovery & concurrent arrival race, runner safe-point dirty backlog pause preserving edits, delegated `/sdd spec` Apply/Commit callback flow)
+  - `python3 .autopilot/test_telegram_runner.py` — Ran 7 tests in 8.585s, OK
+  - `python3 .autopilot/test_telegram_delegate.py` — Ran 11 tests in 11.407s, OK
+  - `python3 .autopilot/test_telegram_activation.py` — Ran 8 tests in 7.231s, OK
+  - `python3 .autopilot/test_telegram_status.py` — Ran 6 tests in 0.012s, OK
+  - `python3 .autopilot/check.py` — `OK: 17 files, 10 commands`
+  - `python3 .autopilot/test_delivery.py` — Ran 51 tests in 172.518s, OK
+- **Decisions:**
+  - D-01 — Map inline keyboard buttons to short single-use tokens in `DaemonService._callback_tokens` instead of embedding full `request_id`/`candidate_id` + `nonce` + `choice` in `callback_data`. Basis: S024-04, S024-06 (Telegram 64-byte `callback_data` limit and generation-scoped invalidation). Reason: Keeps `callback_data` within Telegram limits and automatically invalidates all prior buttons on daemon lock, reactivation, or shutdown. Alternatives: Truncating IDs in `callback_data` (rejected as brittle and harder to invalidate cleanly).
+  - D-02 — Run `_host_tick_loop` on a dedicated daemon thread alongside `_poll_loop`, persisting event cursor + recent `event_id`s in `$HOST_RUN/telegram/daemon_cursor.json` (mode `0600`). Basis: S024-03, S024-05 (timely event delivery, decision surfacing, and poll-triggered backlog flushes without waiting for long-poll `getUpdates` timeout). Reason: Decouples host protocol polling from 15s Telegram HTTP long-polling while preventing duplicate event delivery across restarts. Alternatives: Running host ticks only after `getUpdates` returns (rejected due to up to 15s latency on `BLOCKED` decisions and safe-point flushes).
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Telegram Bot API calls and delegated CLI sandbox execution in `test_telegram_integration.py` used local fake HTTP/sandbox boundaries; live `api.telegram.org` and `bwrap` were not invoked.
+- **Remaining work / next step:** None
+
 ## T024-04 — Delegated commands run within an enforceable boundary and commit reviewed changes only (attempt 1)
 
 - **Kind:** spec task
@@ -69,4 +94,29 @@
 - **Task review:** skipped (independent Review follows)
 - **Upstream deficiency:** None
 - **Limits:** `bwrap` is not installed in this Linux container, so `test_real_platform_sandbox_or_fail_closed` and `test_deletion_commit_keep_uncommitted_reject_and_fail_closed_end_to_end` verified the fail-closed `unsupported-backend` path on this host while workflow/commit tests used a deterministic test backend boundary; live `bwrap` and macOS `sandbox-exec` kernel execution was not exercised here.
+- **Remaining work / next step:** None
+
+## T024-05 — Owner can monitor, control and queue ideas end to end (attempt 1)
+
+- **Kind:** spec task
+- **Requirements / task / finding:** S024-03, S024-04, S024-05, S024-06, T024-05
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 6a32d24
+- **Changed paths:** `skills/sdd-lite/scripts/telegram_daemon.py`, `skills/sdd-lite/scripts/telegram_queue.py`, `.autopilot/test_telegram_integration.py`
+- **Checks and results:**
+  - `python3 -m py_compile skills/sdd-lite/scripts/telegram_daemon.py skills/sdd-lite/scripts/telegram_queue.py` — exit 0
+  - `python3 .autopilot/test_telegram_integration.py -v` — Ran 6 tests in 7.558s, OK (end-to-end batch `host-deliver.sh` events, `Retomar` retry, callback replay rejection, daemon restart cursor dedup, `/status`, `/sdd autopilot status|pause`, `/sdd code` rejection, `/backlog` dirty retry & automatic poll flush, crash-after-backlog-write recovery & concurrent arrival race, runner safe-point dirty backlog pause preserving edits, delegated `/sdd spec` Apply/Commit callback flow)
+  - `python3 .autopilot/test_telegram_runner.py` — Ran 7 tests in 8.585s, OK
+  - `python3 .autopilot/test_telegram_delegate.py` — Ran 11 tests in 11.407s, OK
+  - `python3 .autopilot/test_telegram_activation.py` — Ran 8 tests in 7.231s, OK
+  - `python3 .autopilot/test_telegram_status.py` — Ran 6 tests in 0.012s, OK
+  - `python3 .autopilot/check.py` — `OK: 17 files, 10 commands`
+  - `python3 .autopilot/test_delivery.py` — Ran 51 tests in 172.518s, OK
+- **Decisions:**
+  - D-01 — Map inline keyboard buttons to short single-use tokens in `DaemonService._callback_tokens` instead of embedding full `request_id`/`candidate_id` + `nonce` + `choice` in `callback_data`. Basis: S024-04, S024-06 (Telegram 64-byte `callback_data` limit and generation-scoped invalidation). Reason: Keeps `callback_data` within Telegram limits and automatically invalidates all prior buttons on daemon lock, reactivation, or shutdown. Alternatives: Truncating IDs in `callback_data` (rejected as brittle and harder to invalidate cleanly).
+  - D-02 — Run `_host_tick_loop` on a dedicated daemon thread alongside `_poll_loop`, persisting event cursor + recent `event_id`s in `$HOST_RUN/telegram/daemon_cursor.json` (mode `0600`). Basis: S024-03, S024-05 (timely event delivery, decision surfacing, and poll-triggered backlog flushes without waiting for long-poll `getUpdates` timeout). Reason: Decouples host protocol polling from 15s Telegram HTTP long-polling while preventing duplicate event delivery across restarts. Alternatives: Running host ticks only after `getUpdates` returns (rejected due to up to 15s latency on `BLOCKED` decisions and safe-point flushes).
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** Telegram Bot API calls and delegated CLI sandbox execution in `test_telegram_integration.py` used local fake HTTP/sandbox boundaries; live `api.telegram.org` and `bwrap` were not invoked.
 - **Remaining work / next step:** None
