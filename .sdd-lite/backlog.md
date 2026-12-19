@@ -1,6 +1,6 @@
 # BACKLOG — SDD Lite
 
-**Updated:** 2026-12-18 · **Artifact language:** English
+**Updated:** 2026-12-19 · **Artifact language:** English
 
 Start a spec with `$sdd-lite spec <ID>` (or `/sdd-lite spec <ID>`). Items are in delivery order; each may rely on the ones before it. Backlog status does not grant approval.
 
@@ -121,19 +121,6 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Depends on:** None.
 - **Open:** None.
 
-### 024-telegram-host-control-daemon · `pending`
-
-- **Need:** During unattended Autopilot runs (including overnight runs), the owner has no remote way to monitor live progress, receive pause or block alerts on their phone, decide how to proceed when an item stops, capture new ideas into the backlog, or invoke SDD Lite commands without returning to the workstation.
-- **Intended outcome:** A lightweight host-only Telegram bot daemon (zero credentials inside the repository or Docker container) notifies the owner on deliveries, pauses, and blocks; lets the owner resolve stops remotely via interactive buttons; and supports live `/status`, `/backlog`, and `/sdd` commands from mobile without interfering with active Autopilot runs.
-- **Decisions:**
-  - Run strictly on the host using Telegram long-polling (`getUpdates` — no inbound ports or public server), with bot token and owner `chat_id` stored outside the repo and container (`~/.config/sdd-lite/telegram.env`, `chmod 600`) and strict `chat_id` authorization so only the owner can interact.
-  - Push notifications on `DELIVERED_AND_VERIFIED`, `BOOTSTRAP_PAUSE`, `BLOCKED`, `DELIVERY_FAILED`, and `HOST_FINISHED`.
-  - Interactive stop-decision buttons (`Retomar`, `Pular item`, `Parar execução`) integrated with `host-deliver.sh` whenever an item blocks.
-  - Interactive host commands from Telegram: `/status` (live wave/task, recent commits, active CLI, and 5h quota summary), `/backlog <idea>` (appends or safely queues new ideas without dirtying the workspace while Autopilot is active), and `/sdd <command>` (invokes SDD Lite commands on the host and returns responses/choices).
-  - Keep it optional and pluggable in `refine` so projects without Telegram keep working unchanged.
-- **Depends on:** `021-unify-feature-and-spec`.
-- **Open:** Settle exact `/sdd` command allowlist, queue-and-flush behavior for `/backlog` during an active Autopilot run, and `refine` opt-in setup flow.
-
 ### 022-generic-cli-and-routing-graph · `ready`
 
 - **Need:** `deliver.py` hardcodes three specific CLIs (`codex`, `claude`, `agy`) and routes work through a rigid 4-row model table (`top`/`strong`/`medium`/`cheap`). Projects that use other CLIs (such as `opencode` with an offline model) or want dynamic cost/quota/capability routing cannot use Autopilot without writing a custom runner.
@@ -147,6 +134,22 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   - **POC:** Validated in [POC-01-opencode-ollama.md](pocs/POC-01-opencode-ollama.md) (**GO**, 21.3s, file created and committed cleanly with `limit.context: 65536` and `compaction.auto: false`).
   - Update `plan`, `code`, `refine`, and `autopilot` instructions, templates, and deterministic tests accordingly.
 - **Depends on:** `021-unify-feature-and-spec`.
+- **Open:** None.
+
+### 024-telegram-host-control-daemon · `ready`
+
+- **Need:** During unattended Autopilot runs (including overnight runs), the owner has no remote way to monitor live progress, receive pause or block alerts on their phone, decide how to proceed when an item stops, capture new ideas into the backlog, or invoke SDD Lite commands without returning to the workstation.
+- **Intended outcome:** A dedicated, standalone SDD Lite command (`telegram-bot`) manages a lightweight host-only Python daemon in the background (zero credentials inside the repository or Docker container, fully decoupled from `refine`). It authenticates the owner via a one-time 6-digit terminal-only code on activation, notifies the owner on deliveries, pauses, and blocks, resolves stops remotely via interactive buttons, and serves live `/status`, `/backlog`, and safe `/sdd` commands from mobile without interfering with active Autopilot runs.
+- **Decisions** (decided with the owner on 2026-12-19):
+  - **Standalone command (decoupled from `refine`):** Add `telegram-bot` (`/sdd-lite telegram-bot status=on|off|status` or `$sdd-lite telegram-bot ...`) in `skills/sdd-lite/commands/telegram-bot.md` and document it in `SKILL.md`, `README.md`, and `docs/index.html`. Projects that do not enable it run completely unchanged with zero extra setup in `refine`.
+  - **Host-only background lifecycle:** `status=on` starts a detached lightweight Python daemon on the host (PID file + lock, compatible with Linux/macOS without requiring `systemd`), monitoring the active project workspace (running `status=on` from another project updates the active workspace cleanly). `status=off` stops the daemon cleanly; `status` reports running state, PID, monitored project, and recent log lines. The daemon is the sole owner of Telegram long-polling (`getUpdates`, no inbound ports) to eliminate `409 Conflict` errors; `host-deliver.sh` communicates with it via host-side event/decision files under `/tmp/sdd-lite-host-<hash>/` and proceeds cleanly without Telegram when the daemon is off.
+  - **Guided first-run onboarding:** When `~/.config/sdd-lite/telegram.env` is missing or has no `TELEGRAM_BOT_TOKEN`, `telegram-bot status=on` walks the user step by step: (1) how to create the bot in `@BotFather` (`/newbot` and recommended `/setjoingroups` → `Disable`), (2) collecting the token, validating it via `getMe`, and saving it outside the repo/container in `~/.config/sdd-lite/telegram.env` (`chmod 600`) without ever logging the secret, (3) displaying the 6-digit terminal OTP and instructing the user to send `/start` plus the code in Telegram so `TELEGRAM_CHAT_ID` is discovered and saved automatically upon verification, and (4) confirming activation in both terminal and Telegram with a short summary of available commands.
+  - **Credentials, strict `chat_id` filter, and 6-digit terminal OTP handshake:** Store `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` strictly outside the repository and container (`~/.config/sdd-lite/telegram.env`, `chmod 600`). Every activation (`status=on`) generates a cryptographically random 6-digit one-time code (`secrets`, 5-minute TTL, max 3 attempts), prints it **only in the local host terminal** (never persisted to the repo or logs), and sends a Telegram prompt asking for the code while keeping the daemon locked (`locked`). Only after the owner replies with the exact 6-digit code in Telegram (verifying identity and validating/pairing `chat_id`) does the daemon unlock (`verified`) and invalidate the code; messages or callbacks from any other `chat_id` are always silently ignored.
+  - **Notifications and stop-decision buttons:** Push notifications on `DELIVERED_AND_VERIFIED`, `BOOTSTRAP_PAUSE`, `BLOCKED`, `DELIVERY_FAILED`, and `HOST_FINISHED`. On `BLOCKED`, present interactive inline buttons (`Retomar`, `Pular item`, `Parar execução`) integrated with `host-deliver.sh`; `Retomar` only unblocks `host-deliver.sh` to continue the project's already-authorized `Definition of Done`.
+  - **Live `/status` (zero AI tokens):** Reads host/container `logbook.md`, the structured status/quota state introduced by `022`, and `git log` directly in Python to reply immediately with current wave/task, recent commits, active CLI, and 5-hour quota summary.
+  - **Safe `/backlog <idea>` queue-and-flush:** While Autopilot holds its active lock, append incoming ideas to a host-side queue outside the repository (`~/.config/sdd-lite/queues/<repo-hash>.json`) and confirm queueing in Telegram; automatically flush queued ideas as `pending` entries into `.sdd-lite/backlog.md` between items or at run end when the worktree is clean (never auto-committing or pushing without confirmation). When Autopilot is stopped and the worktree is clean, append directly as `pending` without auto-commit or push.
+  - **Safe `/sdd <command>` allowlist and hard `origin` prohibition:** Allow safe planning/query commands (`backlog`, `status`, `spec`, `plan`, `bug`, `review`, `init`, `refine`, plus Autopilot pause/status/stop controls) via the configured host CLI. Block direct `code` execution from Telegram, pause write commands whenever Autopilot holds the workspace lock, require an inline confirmation button before any local commit, and **strictly prohibit `git push`, `git remote`, or any modification of `origin` from commands originating in Telegram** (not even via confirmation button).
+- **Depends on:** `021-unify-feature-and-spec`, `022-generic-cli-and-routing-graph`.
 - **Open:** None.
 
 ### 023-thorough-refine · `ready`
