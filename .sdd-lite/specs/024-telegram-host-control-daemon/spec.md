@@ -1,133 +1,102 @@
 # SPEC — Telegram host control daemon
 
-**ID:** 024-telegram-host-control-daemon · **Status:** proposed · **Date:** 2026-12-19
+**ID:** 024-telegram-host-control-daemon · **Status:** approved · **Date:** 2026-12-19
 
-**Branch:** `spec/024-telegram-host-control-daemon` (existing local branch, clean at start; integration branch declared in project context: `origin/main`)
+**Branch:** `spec/024-telegram-host-control-daemon` · **Original backlog ID:** `024-telegram-host-control-daemon` in `.sdd-lite/backlog.md`
 
-**Original backlog ID:** 024-telegram-host-control-daemon (backlog `.sdd-lite/backlog.md`; no legacy work found, so the replacement ID equals the original ID)
+## Objective and scope
 
-## Objective
+Provide the owner an opt-in, host-only Telegram daemon for monitoring and controlling already-authorized Autopilot delivery, collecting ideas, and invoking the approved SDD Lite planning commands. The owner decided the backlog item's product choices; the technical choices below complete them. Linux and macOS, Python 3 standard library, no bot library, no inbound port, no changes to `refine`, and no credentials in the repository or container. Include the runner changes needed for both delivery paces; exclude Telegram `code`, starting an Autopilot run, remote changes, pushes, and automatic commits.
 
-During unattended Autopilot runs the owner has no remote channel. A standalone, opt-in `telegram-bot` command manages a host-only Python daemon that pushes notifications to the owner's phone, lets the owner resolve stops with buttons, answers live `/status`, queues `/backlog` ideas, and runs a safe allowlist of `/sdd` commands, without touching the repository, the container or `refine`.
+## Verified baseline
 
-## Users and context
+`host-deliver.sh` holds `/tmp/sdd-lite-checkout-<hash>/lock.d` throughout the run, including between items and when it logs `HOST_FINISHED` before cleanup. Its per-feature loop reports blocked items and verified deliveries; its end-of-run branch currently invokes `deliver.py --host-batch $ITEMS` in one call and does not emit per-item events. `.autopilot/compose.yml` mounts `..:/workspace/project`, named volumes `home`/`run`, and `${SDD_SKILL}:/skill:ro`; `docker compose exec -T agent` cannot add new bind mounts without changing `compose.yml`/`refine`. The container logbook is in the `run` named volume, not the host logbook. Item 022 reads quota in memory and logs some samples; it does not export structured current status. `deliver.py` (lines 1536–1538) checks `git status --porcelain` at startup and attempts `checkpoint(...)` or fails with `StopIteration` if dirty outside an owned spec branch. Existing `spec`, `bug`, and `refine` procedures perform origin-related operations, so a prompt or Git configuration alone cannot enforce the Telegram boundary. `check.py` discovers a command only after its file exists.
 
-The project owner running `host-deliver.sh` (per-feature or end-of-run) overnight. Source: backlog item `024-telegram-host-control-daemon` (decided with the owner 2026-12-19). Verified baseline: `host-deliver.sh` writes sanitized lines to `$HOST_RUN/logbook.md` (`HOST_RUN` = `${TMPDIR:-/tmp}/sdd-lite-host-<sha256(checkout)[:12]>` unless `SDD_HOST_RUN`), emits `DELIVERED_AND_VERIFIED`, `BOOTSTRAP_PAUSE`, `DELIVERY_FAILED` (inside `ERROR:` lines) and `HOST_FINISHED`, logs `<item>: BLOCKED (container exit N)` and then `continue`s; its run lock is the directory `/tmp/sdd-lite-checkout-<hash>/lock.d`. `022` provides quota reads only in memory and in logbook lines (no structured status file exists).
+## Requirements and contracts
 
-## Scope
+### S024-01 — Standalone activation and discovery
 
-- **In:** `telegram-bot` command (`status=on|off|status`); daemon script; onboarding; OTP pairing; notifications; BLOCKED decision buttons and the host-side hook in `host-deliver.sh`; `/status`, `/backlog`, `/sdd`; docs in `SKILL.md`, `README.md`, `docs/index.html`; deterministic tests with a fake Telegram API.
-- **Out:** changes to `refine`, `deliver.py`, `.autopilot/` config or the container; webhooks or inbound ports; running `code` from Telegram; any push or `origin` change from Telegram; auto-committing queued ideas; multi-chat or group support; non-Linux/macOS hosts.
+Register `telegram-bot status=on|off|status` in `SKILL.md`, its own command file, README and site, including their security claims. The command procedure applies the existing migration guard before configuration, process or file operations; resolve the installed skill directory from the location of the loaded `SKILL.md`/command file, then invoke its `scripts/telegram_daemon.py` by absolute path. Do not depend on `$SDD_SKILL` being set by `refine` or on the project containing the skill. `on` must be run interactively by the owner in a host terminal, not in an agent transcript; `off` and `status` are noninteractive. Document a fresh-checkout example, prerequisites and limitations.
 
-## Acceptance criteria
+Use one global host daemon lock and PID/liveness checks, a single `getUpdates` consumer, detached without systemd. `on` for another project cleanly stops the old daemon and starts one bound to the canonical new checkout; `on` for the same project serializes reactivation with it and issues a fresh OTP without starting a second poller. `off` is idempotent; `status` reports PID, project, locked/verified state and sanitized recent daemon lines. Atomic, owner-only state files live under `~/.config/sdd-lite` (override for tests); project identity and `$HOST_RUN` use the host runner's canonical checkout hash. Use private runtime directories and validate ownership and process identity, not an untrusted PID alone.
 
-- `status=on` from a host terminal onboards (if needed), prints a 6-digit code only in that terminal, and keeps the daemon `locked` until the owner sends the code in Telegram; then it is `verified` and confirms in terminal and Telegram.
-- Other chats are silently ignored at all times.
-- The owner receives a message for each of the five events; on `BLOCKED` three buttons resolve the stop and `host-deliver.sh` obeys them.
-- `/status`, `/backlog <idea>` and `/sdd <command>` behave as specified below and never start, alter or push Autopilot work.
-- With the daemon off, `host-deliver.sh` behaves exactly as before.
+### S024-02 — Onboarding and verification
 
-## Constraints
+First `on` explains BotFather `/newbot`, recommends disabling groups with `/setjoingroups`, reads the bot token without echo, validates `getMe`, and stores token and eventually chat ID in `telegram.env` mode 600 outside checkout and container. Refuse insecure permissions; never log token or OTP. For first pairing the terminal gives the bot name and instructs the owner to open a **private** chat, press Start, and send `/start <six-digit-code>`; before a chat is known Telegram cannot send an unsolicited message, so the bot replies to the initial private `/start` with a prompt to send the code. Group/channel messages and callbacks are ineligible. An incorrect unpaired private chat is never paired or given sensitive information. Once paired, all other chat IDs are silently ignored.
 
-Python 3 standard library only (the host already needs `python3`); POSIX `sh` for the `host-deliver.sh` hook; Linux and macOS, no `systemd`. No secret in the repository, the container or any log. No new dependency. `refine` stays unchanged.
+Every `on`, including same-project reactivation, creates a `secrets` six-digit OTP (five-minute TTL, three attempts, memory only), prints it only to that terminal, locks commands and callbacks, and sends the paired private chat a fresh prompt to enter it; on first pairing prompt follows the private `/start` as above. Only a correct code in the eligible private chat pairs/unlocks, invalidates the code and sends a Telegram command summary. The foreground `on` waits for a private authenticated IPC result and prints terminal confirmation after verification; expiry, attempts exhausted, daemon loss or terminal interruption produces a clear failure and leaves no usable code. It never prints the code in logs or messages. Re-activation invalidates old callbacks and OTPs. While locked, the daemon advertises itself as unavailable for host decisions: existing waits release as described in S024-04 and no new wait is created. Tests cover pairing, existing-chat prompt, fresh codes, same-project single poller, terminal confirmation, foreign and group chats, expiry, reactivation and lock during a wait.
 
-## Architecture and approach
+### S024-03 — Live status and notifications
 
-Single-file daemon `skills/sdd-lite/scripts/telegram_daemon.py` (core: config, lifecycle, polling, auth, notifications, button callbacks) plus `skills/sdd-lite/scripts/telegram_commands.py` (handlers for `/status`, `/backlog`, `/sdd`), called by the daemon after authentication. The daemon is the only `getUpdates` consumer. It learns events by tailing `$HOST_RUN/logbook.md` (the file `host-deliver.sh` already writes) and answers decisions through small files in the same `$HOST_RUN` directory. `host-deliver.sh` gains two tiny hooks (BLOCKED decision wait, run-control gate) that are no-ops when the daemon is not active.
+The daemon is the sole Telegram poller. Report `DELIVERED_AND_VERIFIED`, `BOOTSTRAP_PAUSE`, `BLOCKED`, `DELIVERY_FAILED`, `HOST_FINISHED` once per uniquely identified producer event, including end-of-run delivery and batch block. Host and batch runner explicitly emit non-secret, run-scoped events at actual transitions, with batch delivery emitted only after host delivery and verification succeed. Do not infer success from synthetic text. Persist event cursors and IDs to avoid replay after restart; handle partial lines and rotation.
 
-## Contracts and interfaces
+For `/status`, use host logbook plus the container logbook from the runner's actual named volume through a bounded read-only Docker helper (`docker run --rm --network none -v <actual-volume>:/run:ro ...` with the existing configured image), never mount credentials or the host checkout. Resolve the volume and path from the same Compose/project configuration as the runner, not a guessed host path. Time out and report `unavailable` with last-known timestamp when Docker, image, volume or log is unavailable; never claim stale data is current.
 
-**CLI** (`python3 "$SDD_SKILL/scripts/telegram_daemon.py" on|off|status`; env `SDD_TELEGRAM_API` overrides `https://api.telegram.org` for tests, `SDD_TELEGRAM_HOME` overrides `~/.config/sdd-lite`):
+`deliver.py` atomically writes (temp file + `os.replace`) a non-secret structured snapshot to `/workspace/run/status-snapshot.json` at stage/wave/task transitions, CLI start/end, each quota observation, and run end (`state: "idle"`). Exact schema:
+- `version`: integer `1`
+- `run_id`: string or `null`
+- `state`: `"active"` or `"idle"`
+- `updated_at`: ISO-8601 UTC timestamp with `Z` suffix (e.g., `"2026-12-19T17:30:00Z"`)
+- `active_item`, `stage`, `cli`, `model`: string or `null`
+- `wave`: integer, string, or `null`
+- `tasks`: list of active task ID strings
+- `quotas`: object keyed by configured CLI name, each value containing `status` (`"ok"` | `"unlimited"` | `"unknown"`), `remaining_pct` (number or `null`), `reserve_pct` (number or `null`), `resets_at` (ISO-8601 UTC `Z` or `null`), and `sampled_at` (ISO-8601 UTC `Z` or `null`).
 
-- `on`: runs the guided onboarding in the user's terminal if `telegram.env` lacks `TELEGRAM_BOT_TOKEN` (BotFather `/newbot`, recommended `/setjoingroups` → Disable; token read with hidden input, validated with `getMe`, saved to `~/.config/sdd-lite/telegram.env` mode 600, never echoed or logged). Stops a daemon bound to another project, starts a detached daemon (re-exec with `start_new_session`, OTP passed over stdin pipe) for the current working directory, prints the OTP, and returns.
-- `off`: stops the daemon (SIGTERM, then removes pid/state), idempotent.
-- `status`: prints running yes/no, PID, monitored project, state (`locked`/`verified`) and the last 10 daemon log lines.
+Staleness rule: when `state == "active"`, the snapshot is marked `stale` if `now - updated_at > 180` seconds; each quota entry is marked `stale` if `sampled_at` is present and (`now - sampled_at > 3600` seconds or `resets_at` is in the past), and `unknown` if `sampled_at` is `null` or `status == "unknown"`. `telegram_status.py` reads `/workspace/run/status-snapshot.json` through the same read-only Docker helper, never invokes AI or fabricates quota, and includes recent host `git log` plus explicit `unavailable`/`stale`/`unknown` indicators and timestamps. Runner producers, not the daemon, own snapshot accuracy.
 
-**Files:** `~/.config/sdd-lite/telegram.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, optional `SDD_TELEGRAM_CLI`, default `claude -p`); `~/.config/sdd-lite/telegram-state.json` (pid, project, started, state); `telegram.lock` (flock, one daemon); `telegram.log` (sanitized); `queues/<repo-hash>.json`. Repo hash = same 12-hex sha256 of the checkout path used by `host-deliver.sh`.
+### S024-04 — Run controls and BLOCKED decisions
 
-**Host protocol in `$HOST_RUN`:** `telegram.active` (daemon pid while it monitors this project); `decision-request` (item ID, written by `host-deliver.sh` on BLOCKED); `decision` (`resume`|`skip`|`stop`, written by the daemon); `control` (`pause`|`stop`, absent = run).
+Both paces use the same versioned host protocol in the private `$HOST_RUN` directory, with **no container-to-host bind mount changes** to `.autopilot/compose.yml` or `refine`. In `end-of-run` (batch) pace, `host-deliver.sh` drives the item loop on the host—just like `per-feature` pace—checking `--is-delivered` / `--is-privately-ready` and dependencies on the host and invoking `deliver.py --host-batch <item>` one item at a time before running `deliver_run`, `verify_run`, `--mark-batch-delivered`, `--record-host-proof`, and `--finalize-host-draft` at the end. Consequently, all Telegram protocol files, event emissions, `BLOCKED` decision waits, cooperative pause/stop checks, and between-item safe points execute on the host in `host-deliver.sh` under `$HOST_RUN` and the host handoff lock; the container receives no Telegram credentials or host protocol directory and remains functional without a daemon. Each invocation has a random run ID; every block has a unique request ID, item ID and pace, and every callback/control includes run ID, request ID and a single-use nonce. Atomically publish requests and responses; accept only a current, verified daemon generation, matching live run/request and unused nonce. Reject stale, duplicate, superseded, foreign and post-shutdown callbacks visibly to the paired owner. Remove/retire request, response and control records on resolution, run exit, daemon shutdown and startup recovery; old responses must never satisfy new waits.
 
-**`host-deliver.sh` behavior when `telegram.active` names a live pid:** after `<item>: BLOCKED`, write `decision-request` and wait (poll 5 s, ends early if the daemon dies → treated as `skip`). `resume` re-runs `--defer-integrate` for that item once more and continues as a normal result; `skip` keeps today's behavior (item blocked, dependents skipped); `stop` ends the loop and logs `HOST_FINISHED` with the item blocked. Before each item a gate waits while `control` is `pause` and ends the loop on `stop`. `resume` never changes the Definition of Done. A successful `resume` retry removes the item from the blocked list so dependents run; a failed retry stays blocked. The decision hook and gate live only in the per-feature loop; in end-of-run (batch) pace only the notification events apply, because that path has no per-item stop.
+On an actual item BLOCKED in either pace (non-zero `deliver.py` exit for that item), `host-deliver.sh` pauses before the next item and sends `Retomar`, `Pular item`, `Parar execução`. `Retomar` retries that same item within the existing run and previously authorized Definition of Done, without changing configuration, approval, targets or delivery authorization; another failure creates a new request. `Pular item` records it blocked, preserves dependency skipping and proceeds with independent items; `Parar execução` stops at the safe boundary preserving completed evidence and skipping batch finalization if stopped early. When no verified daemon is live, preserve the existing non-Telegram blocked behavior. If the daemon becomes locked, shuts down, or disappears during a block, retire the request and apply the existing skip behavior; never wait for inaccessible buttons.
 
-**Telegram commands** (verified chat only): `/start`, `/status`, `/backlog <idea>`, `/sdd <command> [args]`.
+`/sdd autopilot status` reports run identity and current state or idle. `pause` and `stop` target only the live run, with explicit acknowledgment; during an active item they are cooperative and take effect at the next safe item boundary, never kill a CLI, interrupt a delivery/verification, or change its authorization. During a blocked wait, pause remains pending and applies after the block decision; stop resolves that wait as stop. At idle they report no active run and create no future control. A paused run offers a run-scoped inline `Retomar` button to release that pause; there is no public `/sdd autopilot resume` command. On daemon lock, death or shutdown, a paused gate releases to normal flow, pending pause is cleared, and an already acknowledged stop remains effective for its run. No Telegram state from a prior run affects another. Daemon off leaves existing delivery behavior unchanged.
 
-## Data and state
+### S024-05 — Backlog queue and safe handoff
 
-Daemon states: `locked` (OTP outstanding) → `verified`. OTP: `secrets`, 6 digits, 5-minute TTL, 3 attempts, in memory only, invalidated on success. Exhausted or expired OTP: daemon replies once to the paired chat (if known), stays locked and exits; `on` must be run again. A wrong attempt from an unpaired chat only counts. First pairing: while `TELEGRAM_CHAT_ID` is unset the first chat that sends `/start <code>` or `<code>` correctly is saved as `TELEGRAM_CHAT_ID`. Once set, only that chat is ever answered.
+`/backlog <idea>` validates nonempty bounded text and durably queues it outside the checkout under `~/.config/sdd-lite/queues/<repo-hash>.json`, with unique ID; acknowledge only after atomic replace and fsync. Never commit or push. While the runner owns its lock, `host-deliver.sh` exposes an explicit between-item safe point on the host after projections and summary are cleared, and before selecting/starting the next item, in both paces. Host and daemon use a separate per-checkout handoff lock (`flock` on `/tmp/sdd-lite-checkout-<hash>/handoff.lock`): `host-deliver.sh` holds it while entering/leaving that safe point and starting a run; daemon holds it while checking the run identity, worktree cleanliness and flushing. `host-deliver.sh` waits for the flush to finish, and must preserve resulting backlog edits, never overwrite or stage them. Because `deliver.py` switches branches and requires a clean worktree, if `git status --porcelain` shows uncommitted backlog edits (or any dirty state) after the flush, `host-deliver.sh` pauses at the safe boundary before invoking `deliver.py`, reports the reason (`"uncommitted backlog flush in <backlog-path> must be committed or stashed before continuing"`), and offers `Retomar` (which re-checks cleanliness and only resumes when clean) and `Parar execução`; as defense-in-depth, `deliver.py` also refuses to `checkpoint()` or `StopIteration` on uncommitted backlog edits and raises `Stop` leaving the worktree untouched. At run end, trigger a flush only after cleanup has actually released the Autopilot lock, under the same handoff lock, rechecking that no new run has started. The daemon polling loop attempts eligible pending flushes without requiring a new Telegram message.
 
-Queue file: JSON list of `{text, at}`. Flush appends `### <next-NNN>-<slug> · \`pending\`` with `- **Need:** <idea>` and `- **Open:** Needs refinement.` to `.sdd-lite/backlog.md` (next NNN = highest numeric prefix + 1, three digits; slug from the first words), empties the queue only after a successful write, never commits.
+When stopped and clean, flush immediately under the handoff lock; when stopped and dirty, leave the idea queued, tell the owner, and retry on polling ticks after the worktree becomes clean. If backlog is disabled, missing, unsafe, or unwritable, preserve the queue and report the reason. Append pending entries using the configured in-project backlog path, next unused three-digit ID and a slug, with Need and Open fields. To survive crashes between backlog write and queue acknowledgment, include each queue UUID as an HTML comment in its entry, atomically replace/fsync the backlog, then atomically remove only IDs found in the backlog; recovery detects those IDs and does not append duplicates. Check cleanliness before starting a flush, but recognize its own completed entries during recovery. Preserve other edits and handle concurrent arrivals under the queue lock.
+
+### S024-06 — Enforced `/sdd` boundary and reviewed commit
+
+Allow only `backlog`, `status`, `spec`, `plan`, `bug`, `review`, `init`, `refine`, and the three run controls above; reject `code`, other commands, nested instructions and unsupported arguments. Controls/status are native daemon operations.
+
+**Host CLI configuration (`~/.config/sdd-lite/telegram_cli.json`, mode `0600`):** Because `telegram-bot` is standalone without `refine` or `.autopilot/autopilot.json`, configure the delegated host CLI outside the repo in `~/.config/sdd-lite/telegram_cli.json` (overridable for tests) with: `command` (argv template including CLI flags that restrict the CLI to its built-in in-process file tools, e.g. `--tools Read,Edit,Write` / `--disallowedTools Bash`), `env`/`strip_env`, `auth_paths` (explicit list of minimum read-only auth files/dirs, never `~/.ssh`, `~/.gitconfig`, or Docker sockets), `allowed_endpoints` (explicit list of `https://host:port` or `http://127.0.0.1:port` model endpoints), and `sandbox_backend` (`"auto" | "linux-bwrap" | "macos-sandbox-exec"`). If `telegram_cli.json` is missing or incomplete, `/sdd` delegated commands fail closed with a clear configuration message.
+
+**Disposable isolated workspace & file-edit contract:** For each planning command, export a clean snapshot of tracked/local-ref project files and the relevant skill files into a **disposable isolated workspace** with **no `.git` directory**, never the host checkout or host Git directory. The external host CLI operates on that workspace using only its built-in in-process file-edit tools (`Read`/`Edit`/`Write` syscalls on the mounted workspace); `telegram_delegate.py` computes the diff on the host outside the sandbox against the pre-run snapshot.
+
+**OS-enforced sandbox and endpoint broker:**
+- **Linux (`linux-bwrap`):** `bwrap --unshare-all --die-with-parent --new-session`, read-only binds for runtime libraries, CLI binary, and `auth_paths`, read-write bind **only** for the disposable workspace, `/dev/null` mounts masking `/bin/sh`, `/bin/bash`, `/usr/bin/sh`, `/usr/bin/bash`, `/usr/bin/dash`, `/usr/bin/zsh`, `/usr/bin/git`, `/usr/bin/ssh`, `/usr/bin/curl`, `/usr/bin/wget`, and `/usr/bin/docker`, plus a `seccomp-bpf` filter (`bwrap --seccomp <fd>`) denying `fork`, `vfork`, `execveat`, and non-thread `clone` (`(flags & CLONE_THREAD) == 0`) with `EPERM` so the CLI can use threads but cannot spawn any subprocess. `--unshare-net` eliminates all direct network access; a bind-mounted private Unix domain socket (`/run/sdd-broker/broker.sock`) bridged to a local loopback port inside the netns routes `HTTP_PROXY`/`HTTPS_PROXY` to the host broker.
+- **macOS (`macos-sandbox-exec`):** `sandbox-exec -f <profile.sb>` with `(deny default)`, `(allow process-exec ...)` restricted strictly to the configured CLI binary (and its interpreter if scripted), `(deny process-fork)`, `(allow file-read* ...)` restricted to system libs, CLI binary, `auth_paths`, and workspace, `(allow file-write* (subpath "<workspace>"))` only, `(deny network-outbound)`, and `(allow network-outbound (remote tcp "localhost:<broker_port>"))` only.
+- **Broker (`telegram_sandbox/broker.py`):** Stdlib HTTP/1.1 `CONNECT` (for HTTPS) and HTTP forward proxy listening on the host (Unix socket on Linux, `127.0.0.1:<ephemeral_port>` on macOS). Parses `(hostname, port)` on every request, allows **only** exact matches in `allowed_endpoints`, and returns `403 Forbidden` for any other host, port, or non-allowlisted IP literal.
+- **Fail-closed startup/preflight check:** Probe the selected backend with a sandboxed test attempting `/bin/sh` execution and direct network connection; if the OS is unsupported, the sandbox binary/namespaces are unavailable, or either probe succeeds, fail closed with an explicit `unsupported-backend` error and refuse all delegated `/sdd` requests. Do not fall back to an unrestricted CLI, prompt filter, or Git wrapper.
+
+Supply command-specific virtual inputs: `backlog`, `init`, `refine`, `spec`, `plan`, `bug`, and `review` can read the snapshot and produce their stage-owned artifacts; `status` is native read-only. For `spec`, `bug`, and `refine`, replace origin fetch/branch/setup operations with a read-only snapshot of the already available local integration ref; if fresh origin data or another prohibited operation is necessary, stop and return the precise follow-up choice for a terminal session, never claim it occurred. Honor migration guard and stage gates; no unattended self-approval. Return CLI output and any questions/choices to the owner, with no fabricated approval. No speculative mutations are applied outside the declared stage-owned artifact paths; reject symlinks, paths outside the checkout, `.git` and other paths, and validate the whole proposed patch.
+
+For a successful delegated write, show the exact changed paths and full diff (split into Telegram-sized messages) and retain a private candidate snapshot with base HEAD, index and worktree hashes. Apply only after the owner chooses `Apply`; under the shared checkout handoff lock recheck Autopilot lock absence, HEAD, index and every affected path against the captured baseline, then apply exact reviewed bytes atomically or refuse stale changes. An applied patch remains uncommitted. Offer `Commit` / `Keep uncommitted` for this candidate only. Commit confirmation is single-use, tied to candidate ID, reviewed full diff, base HEAD, index and exact path/content hashes; under the same lock recheck the Autopilot lock, HEAD, index, and all candidate paths, rejecting any later change or new run. Require the index to be unchanged and empty at application and confirmation; stage only the reviewed explicit paths, including deletions, using a temporary index, verify the staged diff exactly matches the candidate, then create one local commit with hooks disabled; never use `git add -A`. Unrelated untracked/unstaged edits are neither staged nor overwritten. Failure leaves user work intact, reports the reason, and invalidates the confirmation. Never push or alter remotes even with confirmation.
 
 ## Credentials, permissions, and access
 
-- **`TELEGRAM_BOT_TOKEN`:** owner-created bot token (`@BotFather`) used for the Bot API; entered once in the host terminal during `on` onboarding; stored in `~/.config/sdd-lite/telegram.env` (mode 600, outside repo and container); verified by `getMe` and by the daemon's first poll. Never logged.
-- **`TELEGRAM_CHAT_ID`:** owner's chat, discovered via the OTP handshake and saved to the same file; verified by the unlock.
-- **Host network:** outbound HTTPS to the Telegram Bot API only; no inbound port.
-- **Host CLI for `/sdd`:** the owner's already-logged-in host CLI (`SDD_TELEGRAM_CLI`, default `claude -p`); no new login.
+Owner supplies BotFather token in host terminal; Telegram chat ID is discovered only through the private OTP handshake. The host needs outbound Telegram HTTPS, Docker access for status/runner, and an authenticated compatible host CLI plus the enforceable sandbox and provider-only broker for delegated commands. No token, OTP, host credential or model authentication is put in the repo, log, or delivery container. Telegram data and snapshots can contain project information; use owner-only permissions and remove temporary candidate data when expired, rejected, or daemon stops.
+
+## Acceptance and verification
+
+- Fake Telegram integration proves onboarding, fresh activation prompts and terminal confirmation, single poller, strict private-chat filter, retries/expiry and locked-wait release.
+- Exercise actual per-feature and batch runner producer paths with fake delivery, including blocks, retries, skip, stop, dependency skipping, verified batch delivery, failure, pause at active/blocked/idle boundaries, stale callback replay, daemon death and unchanged daemon-off behavior. Assert `Retomar` cannot grant new delivery authority.
+- Exercise real snapshot writers and volume reader with a temporary Docker volume/fake Docker boundary; verify active wave/task/CLI, all quota sample timestamps, unavailable and stale cases, without AI calls.
+- Exercise handoff against actual runner transitions: queued ideas flush between items and after lock release, stopped clean/dirty states, automatic polling, concurrent next-run and arrival races, crash at every durable flush step and restart without loss/duplicates.
+- Run every allowlisted delegated procedure through the enforced backend with adversarial fake CLI attempts to run excluded commands, mutate remotes, commit, push to arbitrary destinations and escape via alternate executables or network. Verify unsupported backend fails closed, origin-dependent follow-up is honest, exact output/choices are returned, and no host effects occur. Exercise stale diff, unrelated edits, changed index/HEAD, lock acquired after review, replay and changed files at apply/commit; only exact reviewed changes can be committed.
+- Run `python3 .autopilot/check.py`, relevant deterministic Telegram and delivery/routing/wave tests, and manually compare command, README and site security language. Do not claim a check passed before running it.
+
+## Decision and risks
+
+2026-12-19: reuse the existing runner and host daemon, adding explicit non-secret producer state and cooperative handoffs because host log tailing alone cannot satisfy batch, live quota or between-item requirements. Isolation must be enforced rather than instructed; compatibility with a given CLI and host sandbox is an explicit prerequisite, and refusal is safer than silently granting broader authority. A queued flush can temporarily leave a dirty backlog; preservation takes priority over automatic progress. The named-volume reader may be unavailable and reports that fact.
 
 ## Open product questions
 
 None.
 
-## Risks
-
-- A leaked token controls the bot: mitigated by mode 600, redaction, strict chat filter and OTP; the owner can revoke it in BotFather.
-- `/sdd` write commands could alter the working tree: blocked while the Autopilot lock exists, run only on allowlist, any commit needs a button. Push is blocked in depth (see Contracts, data, and security).
-- Logbook tailing depends on current event wording: covered by tests that fail if `host-deliver.sh` stops emitting the tokens.
-- A blocked wait with the owner asleep stalls the run (by design; `Parar execução` or daemon `off` releases it).
-
 ## Proofs of concept
 
 None.
-
-## Decision brief — complete before asking the user to choose
-
-**Verified baseline:** see Users and context; `host-deliver.sh` lines for `BLOCKED`, `HOST_FINISHED`, `log()` and the lock directory; `deliver.py` keeps quota in memory only.
-
-**Decision drivers:** backlog decisions (standalone, zero credentials in repo/container, daemon sole poller, no push from Telegram, host-only), simplest solution.
-
-**Recommendation:** only one design fits the owner's decisions: a host-side stdlib daemon with file-based coupling. Alternatives fail: a webhook needs an inbound port (violates no inbound ports); a bot library adds a dependency; running the poller inside `host-deliver.sh` or the container breaks daemon independence, the container credential rule and 409 avoidance; a structured status file would require changing `deliver.py` (out of scope).
-
-**Decision requested:** None — proceed with the only viable solution.
-
-## Technical solution
-
-**Technical decision:** 2026-12-19, single evident solution (decisions already settled with the owner; remaining details chosen as the simplest option).
-
-Details decided here: events come from tailing the existing logbook (no new event writer); `/status` quota summary is the latest quota/pacing lines found in the host and container logbooks (no structured state exists); `on` must run in the owner's terminal (an agent transcript must never show the OTP), while `off` and `status` may run anywhere; queue flush happens when the Autopilot lock is absent and the worktree is clean (checked on each poll tick and at `HOST_FINISHED`), because mid-run the worktree is not clean; write commands from Telegram are `backlog`, `spec`, `plan`, `bug`, `review`, `init`, `refine`; `status` is read-only; Autopilot controls are `/sdd autopilot status|pause|resume|stop`.
-
-**Reason for the decision:** minimal moving parts, no dependency, reuses files the runner already writes, and keeps `refine`, the container and the repository untouched.
-
-## Requirements
-
-- **S024-01** — `telegram-bot` command and daemon lifecycle: `on`/`off`/`status` with PID file, flock, per-project binding, Linux/macOS, no `systemd`; documented in `SKILL.md`, `README.md`, `docs/index.html`.
-- **S024-02** — Guided onboarding: BotFather steps, hidden token input, `getMe` validation, `telegram.env` mode 600, no secret in output or logs.
-- **S024-03** — OTP and chat filter: terminal-only 6-digit code (5 min, 3 attempts), `locked`→`verified`, automatic `TELEGRAM_CHAT_ID` pairing, all other chats silently ignored, confirmation in terminal and Telegram with the command summary.
-- **S024-04** — Notifications for `DELIVERED_AND_VERIFIED`, `BOOTSTRAP_PAUSE`, `BLOCKED`, `DELIVERY_FAILED`, `HOST_FINISHED`; daemon is the sole `getUpdates` consumer.
-- **S024-05** — BLOCKED buttons (`Retomar`, `Pular item`, `Parar execução`) and the `host-deliver.sh` decision/control hooks; no behavior change when the daemon is off.
-- **S024-06** — `/status` from host and container logbooks, `git log` and quota lines, zero AI calls, no interference with the run.
-- **S024-07** — `/backlog <idea>` queue-and-flush as specified; never commits or pushes.
-- **S024-08** — `/sdd` allowlist, lock-based write blocking, inline `Commit` confirmation, and hard prohibition of push/remote/`origin` changes.
-
-## Contracts, data, and security
-
-- Allowlist (`backlog`, `status`, `spec`, `plan`, `bug`, `review`, `init`, `refine`, `autopilot status|pause|resume|stop`); anything else, including `code` and a bare `autopilot`, is refused with a message.
-- Write commands are refused while `/tmp/sdd-lite-checkout-<hash>/lock.d` exists. The CLI runs with `cwd` = project, a timeout (default 900 s, from `SDD_TELEGRAM_TIMEOUT`), and the prompt `/sdd-lite <command> <args>`, plus a leading instruction never to push or edit remotes.
-- Push prohibition, defense in depth: arguments containing the words `push`, `remote` or `origin` (case-insensitive) are refused; the child environment sets `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=remote.origin.pushurl`, `GIT_CONFIG_VALUE_0=disabled://blocked`; the daemon itself never runs `git push` or `git remote`; the commit button runs only `git add -A` and `git commit`.
-- After a write command, if the worktree is dirty the daemon shows `git diff --stat` and offers `Commit` / `Manter sem commit`; `Commit` creates one local commit `chore(telegram): <command>` (never pushes).
-- Secrets: token redacted from every log line and error; the OTP is never written to disk or logs; `telegram.env` mode 600 verified on read (refuse if group/world readable).
-- Callbacks and messages are accepted only from the paired chat and only while `verified`.
-
-## Acceptance and verification criteria
-
-- **Success:** given a fake Telegram API and an empty `telegram.env`, when `on` runs with a token on stdin, then `getMe` is called, the file is mode 600, an OTP is printed, the daemon is `locked`, and sending the code from a chat saves `TELEGRAM_CHAT_ID`, unlocks and sends the confirmation. Test: unit/integration with a local HTTP fake.
-- **Success:** given a verified daemon and a logbook, when each of the five event lines is appended, then exactly one message is sent per event; BLOCKED carries three buttons whose callbacks write `decision`. Test: unit.
-- **Success:** given `telegram.active` with a live pid, when an item is BLOCKED and `decision` is written `resume`/`skip`/`stop`, then `host-deliver.sh` retries/continues/stops accordingly; with no daemon it is unchanged. Test: shell-driven test with fake `SDD_DELIVER_CMD`.
-- **Success:** `/status` returns current stage/task, last commits, active CLI and quota lines from fixtures; `/backlog` queues while the lock exists and flushes `pending` entries once released with a clean worktree; direct append when stopped. Test: unit with temp git repo.
-- **Failure/boundary:** wrong code ×3, expired code, other chat id, `/sdd code`, `/sdd spec` during a run, argument containing `push`/`origin`, unreadable-permission `telegram.env`, invalid token. Then: ignored or refused, no state change, no secret in output. Test: unit.
-- **Integration/compatibility:** existing `test_delivery.py`, `test_routing.py`, `test_waves.py` pass unchanged; `check.py` passes with `telegram-bot` documented in all three files.
-
-**Applicable gate:** `python3 .autopilot/test_telegram.py`, `python3 .autopilot/test_delivery.py`, `python3 .autopilot/check.py`, plus manual documentation and diff review (`.sdd-lite/implementation.md`).
-
-## Decisions and history
-
-- 2026-12-19 — Backlog decisions approved by the owner; Spec drafted unattended with the remaining technical details recorded above (logbook-tail events, file-based decision protocol, OTP over stdin pipe, `on` run by the owner in a terminal, push blocked via env config, flush only with lock absent and clean worktree).
