@@ -34,3 +34,34 @@
 - **Remaining work / next step:** None for T022-01. T022-04 consumes `routing.py`'s interface.
 
 **Task review:** orchestrator self-review (`agent=none`). Changed paths match the commit and stay within the declared write paths. The task gate was re-run in this session: 53 tests OK. Decisions are implementation-level and match the acceptance criteria. Reviewer: orchestrator; outcome: pass; correction rounds: 0.
+
+## T022-02 — Validated wave execution primitives (attempt 1)
+
+- **Kind:** spec task
+- **Requirements / task:** S022-02, S022-04, S022-06 (wave part) · T022-02
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 465076776c6b0a0dc8f908e9d8053d2fc64d5f36 (`feat(T022-02): add validated wave execution primitives`)
+- **Changed paths:** `skills/sdd-lite/scripts/waves.py`, `.autopilot/test_waves.py`
+- **Checks and results:**
+  - `python3 .autopilot/test_waves.py` → Ran 27 tests, OK (fake workers, real thread concurrency via a barrier, temporary directories; no git, agents or credentials).
+  - Test-first: followed. `test_waves.py` was written first and run against the missing module (FileNotFoundError, red); `waves.py` was then written and the suite passed without changes to the tests.
+  - Real-plan check: `load_plan` on the approved `plan.md` yields waves `(T022-01, T022-02, T022-03)` and `(T022-04,)` with T022-04 depending on all three (ran outside the test suite).
+  - `python3 .autopilot/check.py` → `OK: 16 files, 9 commands`, exit 0.
+  - `python3 -m py_compile skills/sdd-lite/scripts/waves.py` → passed. pyflakes is not installed here, so no lint result; imports were reviewed by hand.
+  - Test deletions: none.
+- **Decisions:**
+  - D-01 — Retries escalate: attempt 1 uses the task complexity (or the `code` default), and attempts 2+ use `max(task complexity, retry)`, never lower. Basis: S022-02. Reason: a retry must not be weaker than the attempt it repeats. Alternatives: always use the retry level.
+  - D-02 — Plan parsing requires each task to be listed in exactly one wave, every wave to name only known tasks, and waves to be numbered 1..N. Dependencies must be task IDs or `None` and must sit in a strictly earlier wave; violations are rejected before any dispatch. Basis: S022-04. Alternatives: accept dependencies in the same wave and order them at runtime.
+  - D-03 — Write paths are backticked repository paths (required, relative, no `..`). Two paths overlap when equal or when one is a directory prefix of the other at a path-component boundary (`scripts` overlaps `scripts/x.py`; `scripts_extra` does not overlap `scripts`). Overlap within a wave is rejected. Basis: S022-04. Alternatives: string-prefix matching.
+  - D-04 — A worker result is verified only when it is ok, reports a task commit, and every changed path lies under a declared write path. Otherwise the attempt fails and the reason is recorded. Basis: S022-04. Reason: verification is path- and commit-based, not based on the worker's word alone.
+  - D-05 — Concurrent workers run in per-attempt workspaces (`<root>/<TASK>-attempt-<n>`) created before the worker starts. Integration runs serially after the wave's workers finish, in plan order. A failed integration fails only that task. Basis: S022-04. Alternatives: integrate as each worker finishes (order would vary between runs).
+  - D-06 — Any failed or unintegrated task stops the run before the next wave. Tasks in later waves are marked `blocked` and never dispatched, including ones not dependent on the failure. Basis: S022-04 ("only start a later wave when prerequisites and task evidence are verified"). Alternatives: continue independent tasks.
+  - D-07 — A raised worker exception is a failed attempt, not a crashed run. Failed workspaces are never deleted, so evidence stays on disk. Basis: S022-04 (preserve successful work and evidence).
+  - D-08 — Evidence lines go to `EvidenceLog`, whose writes are serialized and whose text passes through a caller-supplied `redact` function. The module does not format `execution.md` itself. Basis: S022-05. Reason: the runner owns the redaction set and file layout (T022-04).
+  - D-09 — `run_wave` rejects unmet dependencies before any worker starts. This is a runtime guard in addition to the parse-time check. Basis: S022-04.
+- **Upstream deficiency:** None
+- **Limits:** The module does not create git worktrees or run git. Isolation is the caller's responsibility through the per-attempt workspace path, and the runner must give each run a fresh `workspace_root`. Concurrency is thread-based and only exercised with fake workers. Redaction is only as complete as the `redact` callable the runner supplies (T022-04). No live agent calls were made.
+- **Remaining work / next step:** None for T022-02. T022-04 consumes `waves.load_plan`, `run_plan`, and `EvidenceLog` and supplies the workers, integrator, and redaction.
+
+**Task review:** orchestrator self-review (`agent=none`). The committed paths match the declared write paths. The task gate was re-run in this session: 27 tests OK. Decisions are implementation-level and match the acceptance criteria. Reviewer: orchestrator; outcome: pass; correction rounds: 0.
