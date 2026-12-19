@@ -283,7 +283,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 
 ## What was already tried (2026-12-12)
 
-The working files are in `.autopilot/`: the container (`Dockerfile`, `compose.yml`), this repository's quality gate (`check.py`), and the scripts of the experiments (`prototype/`), written for a disposable sample project. `prototype/deliver.py` is the loop that delivered items 008 and 009 of this repository, with the model table and the choice by remaining quota. They are references for 008 and 009, not product code.
+The working files are in `.autopilot/`: the container (`Dockerfile`, `compose.yml`) and this repository's quality gate (`check.py`). The scripts of the experiments (`prototype/`) were written for a disposable sample project and have been removed from the working tree; they remain available in Git history at commit `9b1ca618f2773d9f1a90eaeec4d28239125de23d` (`git ls-tree 9b1ca618f2773d9f1a90eaeec4d28239125de23d .autopilot/prototype/`). `prototype/deliver.py` is the loop that delivered items 008 and 009 of this repository, with the model table and the choice by remaining quota (`git show 9b1ca618f2773d9f1a90eaeec4d28239125de23d:.autopilot/prototype/deliver.py`). They are references for 008 and 009, not product code.
 
 - Claude Code, Codex, and Antigravity run in the container with subscription logins that survive recreation.
 - Three small features in sequence went from need to Review without interaction, two of them depending on the previous one, and passed acceptance tests the agents never saw. Each took 3 to 10 minutes.
