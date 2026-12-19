@@ -1,5 +1,20 @@
 # Code execution record — 021-unify-feature-and-spec
 
+## T021-23 — Document the release bootstrap handoff (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S021-07, S021-08; T021-23
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** 9f4484e
+- **Changed paths:** `skills/sdd-lite/commands/autopilot.md`, `README.md`
+- **Checks and results:** `python3 .autopilot/check.py` passed (`OK: 16 files, 9 commands`); `git diff --check` passed; `python3 .autopilot/test_delivery.py` passed (`Ran 37 tests in 243.649s`, `OK`).
+- **Decisions:** None
+- **Task review:** skipped (agent=none, single-task run)
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None.
+
 ## T021-14 — Cut over ordinary unified runner paths (attempt 1)
 
 - **Kind:** feature task
