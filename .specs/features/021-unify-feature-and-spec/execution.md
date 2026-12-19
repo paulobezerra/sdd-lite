@@ -464,3 +464,16 @@
 - **Upstream deficiency:** None
 - **Limits:** The fixture verifier stands in for the real 022-style verifier; no real backlog item, container or remote was used. A pause writes no host proof, because `--record-host-proof` needs verifier evidence and the 022-style verifier writes none. The paused item therefore stays marked in the container without host proof, so a resumed per-feature run logs `DRAFT_NOT_FINALIZED` and writes no release draft until that item has host proof. This is the main residual risk for the bootstrap release. A pause also leaves the verifier's evidence temporary file in the host run directory.
 - **Remaining work / next step:** None for T021-27. Decide how a paused item obtains host proof before its release draft is finalized (a follow-up item, not T021-27).
+
+## T021-22 — Align public workflow documentation (attempt 1)
+
+- **Kind:** Plan task · **Status:** SUCCESS · **Agent:** none (orchestrator, user-authorized)
+- **Commit:** `189279f`
+- **Requirements / task / finding:** S021-01, S021-03, S021-08; T021-22
+- **Changed paths:** `README.md`, `docs/index.html`
+- **Checks:** `python3 .autopilot/check.py` (passed: `OK: 16 files, 9 commands`); `grep -nE "feature|\.specs/" README.md docs/index.html` (only intentional `per-feature` pace and `.specs/` migration notes remain)
+- **Limits:** None
+- **Remaining work:** None
+- **Decisions:** D-32 — Keep `per-feature` pace label and `.specs/` migration references in `README.md` and `docs/index.html` while replacing all retired `feature` stage, `feature/NNN-name`, and `.specs/` layout references with `spec`, `spec/NNN-name`, and `.sdd-lite/`. Basis: S021-01, S021-03, S021-08 and T021-22. Reason: aligns public documentation with the unified command set and paths without erasing documented migration or pace options. Alternatives: removing migration notes.
+- **Task review:** skipped (single approved Plan task, `agent=none`, independent Review follows)
+- **Upstream deficiency:** None
