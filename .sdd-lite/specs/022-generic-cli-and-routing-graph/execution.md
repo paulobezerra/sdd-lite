@@ -106,3 +106,46 @@
 - **Remaining work / next step:** None for T022-03. T022-04 consumes `routing.load_config_file` and must make the runner read `autopilot.json`/`autopilot.v2.json` through it; the refine probes above remain before any unattended run.
 
 **Task review:** orchestrator self-review (`agent=none`). Changed paths match the commit and stay within the declared write paths. The task gate was re-run in this session: `check.py` OK, exit 0. Decisions are implementation-level and match the acceptance criteria. Reviewer: orchestrator; outcome: pass; correction rounds: 0.
+
+## T022-04 — Integrate runner, bridge and delivery regression coverage (attempt 1)
+
+- **Kind:** spec task
+- **Requirements / task:** S022-01, S022-02, S022-03, S022-04, S022-05, S022-06 · T022-04
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** fbdac3b (`feat(T022-04): integrate runner, bridge and delivery regression coverage`)
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Checks and results:**
+  - `python3 .autopilot/test_routing.py` → Ran 53 tests, OK (unchanged).
+  - `python3 .autopilot/test_waves.py` → Ran 27 tests, OK (unchanged).
+  - `python3 .autopilot/test_delivery.py` → Ran 43 tests, OK: the 37 existing tests on generic fixtures plus 6 new tests in `GenericRunnerTests` (legacy rejection, bridge declarations, secret redaction, approver instructions, bridge start and cleanup around a check run with a fake `socat`, and a two-task parallel wave integrated through worktrees).
+  - `python3 .autopilot/check.py` → `OK: 16 files, 9 commands`, exit 0.
+  - `sh -n skills/sdd-lite/scripts/host-deliver.sh` → OK. `python3 -m py_compile` of `deliver.py` and `test_delivery.py` → OK. pyflakes is not installed; an AST check found and removed two unused imports.
+  - Smoke: `deliver.py --bridge-config` on the shipped `autopilot.v2.json` prints `.autopilot/.ollama/host.sock`, `127.0.0.1:11434`, `/api/tags`; on the legacy `autopilot.json` it exits 1 with the migration message.
+  - Test-first: not followed. The fixtures and new tests were written in the same pass as the runner change, so the new tests were not seen failing first. The first full run failed 11 tests (fixtures and a worker path filter, both fixed) and the second failed 4 (bridge ordering, fixed); the final run passed.
+  - Test deletions: none. Test changes: the fixtures moved to the generic configuration and a fake Claude that replies through `result` and runs one worker session per task; `FAKE_TWO_TASKS` selects a two-task wave.
+- **Decisions:**
+  - D-01 — The runner loads `.autopilot/autopilot.json` through `routing.load_config_file` at import, so configuration is validated before any dispatch; legacy keys fail with the migration message. Basis: S022-06. Reason: no silent defaults. Alternatives: a compatibility reader (rejected by the Spec).
+  - D-02 — The Code stage dispatches Plan waves with `waves.run_plan`. Each worker attempt runs `{skill} code <TASK> agent=none` in its own `git worktree` on a temporary branch from the spec head; verified commits are merged serially in plan order with `--no-ff`. A failed merge is aborted and the attempt's workspace is kept. Basis: S022-04. Alternatives: one orchestrator session (rejected: the runner must dispatch).
+  - D-03 — `.git/info/attributes` gets `merge=union` for `.sdd-lite/specs/*/execution.md`, so parallel workers' appended entries are both kept. Basis: S022-04 (no worker overwrites another's evidence). Alternatives: resolve conflicts by hand (not deterministic). Other conflicting files fail the attempt.
+  - D-04 — A worker's own `execution.md` is excluded from the declared write-path check, because the Code command requires each worker to record its entry there. Every other changed path must lie under the task's write paths. Basis: S022-04 and Code section 3.
+  - D-05 — Stall detection (`stall_seconds`) applies only to CLIs whose parser declares `event_type`, because their progress is observable; other CLIs are bounded only by `call_minutes`. Basis: S022-03 and S022-05. Reason: a CLI that prints its reply at the end would otherwise be killed. Alternatives: stall detection for all CLIs (rejected for this reason).
+  - D-06 — A quota or limit message (the existing pattern list) puts that CLI in cooldown for `cooldown_minutes` and moves to another eligible node without counting a failure; more than 10 such switches in one call stop the call. Basis: S022-02 and S022-03 (fail closed, expose the reason). Alternatives: unlimited switches.
+  - D-07 — Other failures traverse the first eligible configured edge, else retry in a fresh session, up to the stage's attempts (`plan_attempts`, `review_attempts`, `code_attempts` through the waves). Resume is used only for an author session on the same node whose CLI declares `resume_command`. Basis: S022-02.
+  - D-08 — `item_minutes` and `call_minutes` default to 0 (disabled). The item limit excludes quota waits, which are tracked separately. Basis: S022-03.
+  - D-09 — Stages: the author uses `plan` on its first attempt and `retry` after; review uses `review` then `retry`; the approver uses `approver` and excludes every author model; each code worker uses its task's complexity. Basis: S022-02.
+  - D-10 — Live logbook lines cover wave and task start and result, CLI and model, complexity, quota before and after each call, parsed events (`detail unavailable` when the detail is absent), a heartbeat every `heartbeat_seconds`, pacing waits, and the commit of each integrated task. Basis: S022-05.
+  - D-11 — `host-deliver.sh` asks `deliver.py --bridge-config` for the declared bridges. It starts `socat` only for a socket that does not already answer its health path, checks the host service health first, and starts the bridge inside the projection-suspended window around each container run. Cleanup on EXIT, INT and TERM stops only bridges this script started. Basis: S022-06.
+  - D-12 — The approver instructions reject over-engineered plans and artificial waves (waves must hold genuinely parallel tasks with disjoint write paths). Basis: S022-05.
+  - D-13 — The `{worker}` and `{medium}` placeholders are gone. Review corrections run with `agent=none` in the same session, because subagent choice now belongs to the graph. Basis: S022-01 (no provider branches).
+  - D-14 — Redaction replaces every API-key variable and every stripped or configured CLI value with `[hidden]`, longest first. Log lines are serialized with a lock. Basis: S022-05.
+- **Upstream deficiency:** None
+- **Limits:**
+  - No live CLI, quota, Ollama, `socat` or paid call was made. The bridge test uses a fake `socat` and a local HTTP health server; CLI field names remain for the refine probes recorded in T022-03.
+  - Runner-level quota waiting and resumption are covered by the routing fake-clock tests and by the selection loop, not by an end-to-end test. The end-to-end run used one CLI with ample quota.
+  - Stall detection for streaming CLIs and a failed integration in a live wave are not exercised end to end; `test_waves.py` covers failed integration and preserved evidence.
+  - A worker that leaves untracked files (for example, test caches not ignored by Git) fails its attempt. Real projects must ignore such files.
+  - `.autopilot/autopilot.json` is still the legacy file, so the new runner refuses it on this branch. This is intended by S022-06: the installed pre-022 runner completes 022's delivery, and `autopilot.v2.json` takes over at the post-022 `BOOTSTRAP_PAUSE`.
+- **Remaining work / next step:** None for T022-04. The next steps are the independent Review of 022, the refine probes for each configured CLI before any unattended run, and the post-022 cutover described in T022-03.
+
+**Task review:** orchestrator self-review (`agent=none`). Changed paths match the commit and stay within the declared write paths (`execution.md` aside). The task gate was re-run in this session: routing 53 OK, waves 27 OK, delivery 43 OK, `check.py` OK, exit 0. Decisions are implementation-level and match the acceptance criteria. Reviewer: orchestrator; outcome: pass; correction rounds: 0.
