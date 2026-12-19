@@ -1,35 +1,36 @@
 # PROJECT CONTEXT — SDD Lite
 
-**Updated:** 2026-12-18 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
+**Updated:** 2026-12-19 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
 
 ## Purpose
 
-SDD Lite is a globally installable agent skill for a lightweight, documented development workflow. It guides users through project initialization, feature and bug planning, implementation, and review across projects and agents. Evidence: `README.md`, `skills/sdd-lite/SKILL.md`.
+SDD Lite is a globally installable agent skill for a lightweight, documented development workflow. It guides users through project initialization, backlog intake, refinement, spec and bug planning, implementation, review, and unattended autopilot delivery across projects and agents. Evidence: `README.md`, `skills/sdd-lite/SKILL.md`.
 
 ## Stack and constraints
 
 - **Languages/runtime:** Markdown instructions and templates; a standalone HTML/CSS/JavaScript documentation page. No application runtime, package manifest, or versioned toolchain is present.
 - **Infrastructure:** `docs/` is described as a GitHub Pages site deployed from `main` / `/docs`; repository hosting configuration was not verified. The README documents consumer installation with `npx skills add paulobezerra/sdd-lite -g` (not run here).
-- **Constraint:** The skill is project-agnostic; a consuming project's knowledge belongs in that project's `.specs/`, not in this skill. Evidence: `README.md`, `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`.
+- **Constraint:** The skill is project-agnostic; a consuming project's knowledge belongs in that project's `.sdd-lite/`, not in this skill. Evidence: `README.md`, `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`.
 
 ## Structure and boundaries
 
 - `skills/sdd-lite/SKILL.md` routes invocations to one command file in `commands/`. Shared behavior lives in `guidelines/`; artifact shapes live in `templates/`; `agents/openai.yaml` is an agent adapter.
 - `docs/index.html` is the standalone public documentation page; `README.md` explains installation, commands, and publishing.
-- `.specs/` records this repository's own context. No application source, database, tests, CI, or deployment configuration is tracked.
+- `.sdd-lite/` records this repository's own context. No application source, database, tests, CI, or deployment configuration is tracked.
 
 ## Commands
 
 - **Consumer installation (documented, unverified):** `npx skills add paulobezerra/sdd-lite -g` on the host (`README.md`).
 - **Full quality gate:** `python3 .autopilot/check.py` (links resolve; every command is documented in `SKILL.md`, `README.md`, and `docs/index.html`). It does not judge content: documentation changes also require a manual consistency and diff review.
-- **Repository run/focused test/lint/format/static analysis:** no project command is defined; there is no CI.
+- **Delivery runner tests:** `python3 .autopilot/test_delivery.py` (host-side Python unittest suite covering delivery, migration, bootstrap, and draft invariants).
+- **Repository run/lint/format/static analysis:** no project command is defined; there is no CI.
 - **Publishing (documented, unverified):** configure GitHub Pages to deploy `main` / `/docs` in repository settings (`README.md`).
 
 ## Optional SDD artifacts
 
 - **Project backlog:** enabled
-- **Backlog path:** `.specs/backlog.md`
-- **Feature PR drafts:** enabled
+- **Backlog path:** `.sdd-lite/backlog.md`
+- **Spec PR drafts:** enabled
 - **Autopilot delivery:** defined under `## Definition of Done` below (`release/v2.0`, pushed to `origin`, no PR or merge to `main`)
 
 ## Definition of Done
@@ -79,7 +80,7 @@ Do not commit, push, publish, deploy, send messages, or perform destructive oper
 
 ## Current state and known risks
 
-- The seven command procedures, four shared guidelines, and eight artifact templates are present; the README and one-page site describe the workflow. Feature workflows use five files (`feature.md`, `spec.md`, `plan.md`, `execution.md`, `review.md`); bug workflows use three (`bug.md`, `execution.md`, `review.md`).
+- The nine command procedures, five shared guidelines, and ten artifact templates are present; the README and one-page site describe the workflow. Spec workflows use four core files (`spec.md`, `plan.md`, `execution.md`, `review.md`, plus optional `pocs/` and `pr.md`); bug workflows use three (`bug.md`, `execution.md`, `review.md`).
 - The quality gate checks only links and command coverage; no CI runs it.
 - The README's GitHub Pages publishing instructions describe a manual setup; its live configuration was not verified.
 

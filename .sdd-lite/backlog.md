@@ -2,9 +2,9 @@
 
 **Updated:** 2026-12-18 · **Artifact language:** English
 
-Start a feature with `$sdd-lite feature <ID>` (or `/sdd-lite feature <ID>`). Items are in delivery order; each may rely on the ones before it. Backlog status does not grant approval.
+Start a spec with `$sdd-lite spec <ID>` (or `/sdd-lite spec <ID>`). Items are in delivery order; each may rely on the ones before it. Backlog status does not grant approval.
 
-**Item statuses:** `pending` → `ready` (refined, nothing left to ask) → `feature created` → `delivered` (pull request merged into `main`).
+**Item statuses:** `pending` → `ready` (refined, nothing left to ask) → `spec created` → `delivered` (pull request merged into `main`).
 
 ## Goal
 
