@@ -31,6 +31,8 @@ All other recorded D-NN decisions and task reviews were considered against the a
 
 Audited HEAD `a60d552` (corrections `a753522`, record `docs(R-01)`), working tree clean apart from this file. Current runs on Linux/Python 3 (2026-12-19): `check.py` OK; `test_routing.py` 53 OK; `test_waves.py` 27 OK; `test_delivery.py` 50 OK; `git diff --check` clean. Code inspection: R-01 quota polled during active calls (unreadable/exhausted kills and routes via graph); R-02 each worker based on current wave HEAD with ancestry, SUCCESS entry and gate evidence verified; R-03 hidden 10-switch cap removed, session state cleared on fallback; R-04 item deadline enforced during calls. P-01 and P-02 closed with R-03 and R-02. Limit: timing tests use the real clock with wide margins; live CLIs remain unverified as permitted.
 
+**Final audit HEAD:** `7b5201a5e0b82ea8a39e21d6733d8c13aac51945` (2026-12-19). Re-ran `check.py` OK, `test_routing.py` 53 OK, `test_waves.py` 27 OK, `test_delivery.py` OK (all exit 0); `git diff --check` clean; working tree clean before this edit. No new findings.
+
 ## Delivery summary
 
 Generic CLI routing graph, configuration and guidance, wave parsing/integration and delivery runner integration, with review corrections for quota monitoring, wave base and evidence, retry behavior and item timeout. No open issues.
