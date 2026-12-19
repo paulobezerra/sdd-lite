@@ -49,7 +49,7 @@ if os.environ.get("FAKE_TAMPER_DELIVERY") == "1":
         sys.exit(int(os.environ["FAKE_TAMPER_EXIT"]))
 
 if has_schema:
-    print(json.dumps({"structured_output": {"decision": "approve", "reason": "ok", "mechanical": True}}))
+    print(json.dumps({"result": json.dumps({"decision": "approve", "reason": "ok", "mechanical": True})}))
     sys.exit(0)
 
 def git(*gargs):
@@ -70,26 +70,41 @@ if "then plan" in prompt:
     assert not re.search(r"\bfeature\s+\d{3}", prompt), "retired feature command in author prompt"
     if not (folder / "spec.md").exists():
         (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
-    (folder / "plan.md").write_text(
-        f"# PLAN — {item}\n\n**Status:** proposed\n\n- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n"
-    )
-elif "code all" in prompt:
+    if os.environ.get("FAKE_TWO_TASKS") == "1":
+        tasks = (
+            f"- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n\n"
+            f"- **T{num}-02 — Deliver {item} part two.**\n  - **Write paths:** `app/{item}-b.txt`\n\n"
+            f"## Execution waves\n\n- **Wave 1:** T{num}-01 and T{num}-02.\n"
+        )
+    else:
+        tasks = (
+            f"- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n\n"
+            f"## Execution waves\n\n- **Wave 1:** T{num}-01.\n"
+        )
+    (folder / "plan.md").write_text(f"# PLAN — {item}\n\n**Status:** proposed\n\n" + tasks)
+elif re.search(r"code (T\d+-\d+) agent=none", prompt):
+    task = re.search(r"code (T\d+-\d+) agent=none", prompt)[1]
+    item = re.search(r"replacement spec ID: (\S+?)\.\s", prompt)[1]
+    worker_folder = pathlib.Path(".sdd-lite/specs") / item
     app_dir = pathlib.Path("app")
     app_dir.mkdir(exist_ok=True)
     # Verify prior delivered item is visible in workspace when present
     prior = sorted(p.name for p in app_dir.glob("*.txt"))
-    (app_dir / f"{item}.txt").write_text(f"item={item}\nprior={','.join(prior)}\n")
-    git("add", f"app/{item}.txt")
-    git("commit", "-m", f"feat(T{num}-01): implement {item}")
+    deliverable = f"{item}.txt" if task.endswith("-01") else f"{item}-b.txt"
+    (app_dir / deliverable).write_text(f"item={item}\nprior={','.join(prior)}\n")
+    git("add", f"app/{deliverable}")
+    git("commit", "-m", f"feat({task}): implement {item}")
     sha = git("rev-parse", "HEAD")
-    (folder / "execution.md").write_text(
-        f"# Code execution record — {item}\n\n"
-        f"## T{num}-01 — Deliver {item} (attempt 1)\n\n"
+    # Each worker appends its own entry; the runner's union merge keeps every entry.
+    entry = worker_folder / "execution.md"
+    existing = entry.read_text() if entry.exists() else f"# Code execution record — {item}\n\n"
+    entry.write_text(
+        existing + f"## {task} — Deliver {item} (attempt 1)\n\n"
         f"- **Status:** SUCCESS\n"
-        f"- **Commit:** {sha}\n"
+        f"- **Commit:** {sha}\n\n"
     )
-    git("add", str(folder / "execution.md"))
-    git("commit", "-m", f"docs(T{num}-01): record execution")
+    git("add", str(worker_folder / "execution.md"))
+    git("commit", "-m", f"docs({task}): record execution")
 elif "review" in prompt:
     head = git("rev-parse", "HEAD")
     (folder / "review.md").write_text(f"# REVIEW — {item}\n\n**Status:** complete\n\nAudited `{head}`.\n")
@@ -124,6 +139,35 @@ sys.exit(res.returncode)
 """
 
 
+def claude_config(branch, gate, **overrides):
+    """A generic (v2) configuration whose only CLI is the fake Claude; the graph has four capability tiers."""
+    cli = {
+        "command": ["claude", "-p", "{prompt}", "--model", "{model}", "--permission-mode", "bypassPermissions", "--output-format", "json"],
+        "resume_command": ["claude", "-p", "{prompt}", "--model", "{model}", "--resume", "{session}", "--permission-mode", "bypassPermissions", "--output-format", "json"],
+        "schema_args": ["--json-schema", "{schema_json}"],
+        "skill_prefix": "/sdd-lite",
+        "output_parser": {"type": "json_path", "reply": "result", "session_id": "session_id", "event_type": None, "event_detail": None},
+        "quota": {"command": ["claude", "-p", "/usage"], "regex": r"^Current (?:session|week \(all models\)): (?P<used>\d+)% used", "reserve": 10, "timeout_seconds": 30},
+    }
+    nodes = [
+        {"id": "claude-cheap", "cli": "claude", "model": "claude-cheap", "capability": 2, "cost": 0},
+        {"id": "claude-medium", "cli": "claude", "model": "claude-medium", "capability": 3, "cost": 1},
+        {"id": "claude-strong", "cli": "claude", "model": "claude-strong", "capability": 3, "cost": 2},
+        {"id": "claude-top", "cli": "claude", "model": "claude-top", "capability": 4, "cost": 3},
+    ]
+    config = {
+        "integration_branch": branch,
+        "gate": gate,
+        "stage_defaults": {"spec": 3, "plan": 3, "review": 3, "approver": 4, "code": 2, "retry": 3},
+        "scoring_weights": {"quota_weight": 1.0, "cost_weight": 1.0, "overprovision_weight": 0.5},
+        "clis": {"claude": cli},
+        "nodes": nodes,
+        "edges": {node["id"]: [] for node in nodes},
+    }
+    config.update(overrides)
+    return config
+
+
 def setup_project(tmp: pathlib.Path, delivery_sh: str, extra_env=None):
     origin = tmp / "origin.git"
     repo = tmp / "repo"
@@ -138,17 +182,7 @@ def setup_project(tmp: pathlib.Path, delivery_sh: str, extra_env=None):
     subprocess.run(["git", "config", "user.name", "Owner"], cwd=repo, check=True)
 
     (repo / ".autopilot").mkdir()
-    (repo / ".autopilot" / "autopilot.json").write_text(json.dumps({
-        "integration_branch": "main",
-        "gate": "true",
-        "models": {
-            "top": [["claude", "claude-top"]],
-            "strong": [["claude", "claude-strong"]],
-            "medium": [["claude", "claude-medium"]],
-            "cheap": [["claude", "claude-cheap"]],
-        },
-        "reserves": {"claude": 10},
-    }))
+    (repo / ".autopilot" / "autopilot.json").write_text(json.dumps(claude_config("main", "true")))
     (repo / ".autopilot" / "delivery.sh").write_text(delivery_sh)
     (repo / "README.md").write_text("project\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -743,7 +777,7 @@ class ReleaseNameTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = pathlib.Path(td)
             (repo / ".autopilot").mkdir()
-            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("main", "true")))
             script = r"""
 import importlib.util, sys
 sys.dont_write_bytecode = True
@@ -762,7 +796,7 @@ for value in ('', 'bad..name', '-bad', '@{-1}', 'release/é', 'a' * 93):
 """
             result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "bad..name", "gate": "true", "models": {}, "reserves": {}}))
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("bad..name", "true")))
             run = repo / "run"
             invalid = subprocess.run(["python3", str(DELIVER_PY), "--check", "001-test"], cwd=repo, env={**os.environ, "SDD_RUN": str(run)}, capture_output=True, text=True)
             self.assertNotEqual(invalid.returncode, 0)
@@ -1221,7 +1255,7 @@ class UnifiedAuthorApprovalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = pathlib.Path(td)
             (repo / ".autopilot").mkdir()
-            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("main", "true")))
             script = r"""
 import importlib.util, pathlib, sys
 from unittest.mock import patch
@@ -1515,6 +1549,153 @@ verify_item() {
             state = pathlib.Path("/tmp") / ("sdd-lite-checkout-" + hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:12])
             self.assertTrue((state / "projections.json").exists())
             shutil.rmtree(state, ignore_errors=True)
+
+
+def process_alive(pid):
+    try:
+        state = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return False
+    return state != "Z"
+
+
+FAKE_SOCAT_SCRIPT = r"""#!/usr/bin/env python3
+import os
+import pathlib
+import socket
+import sys
+import time
+
+listen = next(arg for arg in sys.argv[1:] if arg.startswith("UNIX-LISTEN:"))
+path = listen[len("UNIX-LISTEN:"):].split(",", 1)[0]
+pathlib.Path(os.environ["FAKE_SOCAT_RECORD"]).write_text(f"{os.getpid()} {path}\n")
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+server.listen(4)
+time.sleep(600)
+"""
+
+
+class GenericRunnerTests(unittest.TestCase):
+    def test_legacy_configuration_is_rejected_before_side_effects(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps({"integration_branch": "main", "gate": "true", "models": {}, "reserves": {}}))
+            run = repo / "run"
+            result = subprocess.run(["python3", str(DELIVER_PY), "--bridge-config"], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(run)}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("autopilot.v2.json", result.stderr)
+            self.assertFalse(run.exists())
+
+    def test_bridge_declarations_list_only_bridges_of_the_used_clis(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            bridged = claude_config("main", "true")
+            bridged["clis"]["claude"]["host_bridge"] = {
+                "kind": "unix_socket", "socket_path": ".autopilot/.ollama/host.sock",
+                "host_target": "127.0.0.1:11434", "health_path": "/api/tags",
+            }
+            env = {**os.environ, "SDD_RUN": str(repo / "run")}
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(bridged))
+            declared = subprocess.run(["python3", str(DELIVER_PY), "--bridge-config"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(declared.returncode, 0, declared.stderr)
+            self.assertEqual(declared.stdout, ".autopilot/.ollama/host.sock\t127.0.0.1:11434\t/api/tags\n")
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("main", "true")))
+            none = subprocess.run(["python3", str(DELIVER_PY), "--bridge-config"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual((none.returncode, none.stdout), (0, ""))
+
+    def test_configured_secret_values_are_redacted(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            config = claude_config("main", "true")
+            config["clis"]["claude"]["env"] = {"ROUTER_TOKEN": "tok-SECRET-123"}
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+            script = r"""
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location('runner', sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+assert 'tok-SECRET-123' not in m.redact('value tok-SECRET-123 here'), 'configured env value leaked'
+assert m.redact('plain text') == 'plain text'
+"""
+            result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_approver_instructions_reject_over_engineered_plans_and_artificial_waves(self):
+        source = DELIVER_PY.read_text(encoding="utf-8")
+        self.assertIn("over-engineered", source)
+        self.assertIn("genuinely parallel", source)
+
+    def test_host_bridge_runs_around_the_container_and_is_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+
+            class Health(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+
+                def log_message(self, *args):
+                    pass
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                origin, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n")
+                config = claude_config("main", "true")
+                socket_path = ".autopilot/.ollama/host.sock"
+                config["clis"]["claude"]["host_bridge"] = {
+                    "kind": "unix_socket", "socket_path": socket_path,
+                    "host_target": f"127.0.0.1:{server.server_address[1]}", "health_path": "/api/tags",
+                }
+                (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+                subprocess.run(["git", "add", ".autopilot/autopilot.json"], cwd=repo, check=True)
+                subprocess.run(["git", "commit", "-qm", "bridge configuration"], cwd=repo, check=True)
+                subprocess.run(["git", "push", "-q", "origin", "main"], cwd=repo, check=True, capture_output=True)
+                fake_bin = tmp / "socat-bin"
+                fake_bin.mkdir()
+                (fake_bin / "socat").write_text(FAKE_SOCAT_SCRIPT)
+                (fake_bin / "socat").chmod(0o755)
+                record = tmp / "socat.record"
+                env.update({"PATH": f"{fake_bin}:{env['PATH']}", "FAKE_SOCAT_RECORD": str(record)})
+                result = subprocess.run(["sh", str(HOST_DELIVER), "--check", "001-test"], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(record.exists(), "the declared bridge was not started")
+                pid, started_path = record.read_text().split(maxsplit=1)
+                self.assertEqual(started_path.strip(), socket_path)
+                self.assertFalse((repo / socket_path).exists(), "bridge socket was not removed")
+                self.assertFalse(process_alive(int(pid)), "bridge process outlived the run")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_parallel_wave_integrates_every_worker_commit(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            origin, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                      {"FAKE_TWO_TASKS": "1"})
+            (repo / ".sdd-lite").mkdir()
+            (repo / ".sdd-lite/project-context.md").write_text("**Spec PR drafts:** enabled\n")
+            subprocess.run(["git", "add", ".sdd-lite/project-context.md"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "enable manual drafts"], cwd=repo, check=True)
+            subprocess.run(["git", "push", "-q", "origin", "main"], cwd=repo, check=True, capture_output=True)
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-pair"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            folder = ".sdd-lite/specs/001-pair"
+            execution = subprocess.run(["git", "show", f"spec/001-pair:{folder}/execution.md"], cwd=repo, capture_output=True, text=True).stdout
+            self.assertIn("## T001-01 ", execution)
+            self.assertIn("## T001-02 ", execution)
+            for path in ("app/001-pair.txt", "app/001-pair-b.txt"):
+                self.assertEqual(subprocess.run(["git", "cat-file", "-e", f"spec/001-pair:{path}"], cwd=repo, capture_output=True).returncode, 0, path)
+            logbook = (run / "logbook.md").read_text()
+            self.assertIn("2 task(s) in 1 wave(s)", logbook)
+            self.assertIn("T001-02 integrated", logbook)
 
 
 if __name__ == "__main__":
