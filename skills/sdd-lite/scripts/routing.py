@@ -249,7 +249,8 @@ def _parser(value: Any, where: str) -> OutputParser:
         if obj.get(name) is None:
             return None
         text = _str(obj[name], f"{where}.{name}")
-        if any(not segment for segment in text.split(".")):
+        alternatives = text.split("|")
+        if any(not alt or any(not segment for segment in alt.split(".")) for alt in alternatives):
             raise ConfigError(f"{where}.{name} must be a dot-separated JSON path")
         return text
 
@@ -657,15 +658,22 @@ def _json_objects(text: str) -> list[Any]:
         parsed = json.loads(text)
     except json.JSONDecodeError:
         objects: list[Any] = []
+        first_error: tuple[int, json.JSONDecodeError] | None = None
+        has_nonempty = False
         for number, line in enumerate(text.splitlines(), start=1):
             if not line.strip():
                 continue
+            has_nonempty = True
             try:
                 objects.append(json.loads(line))
             except json.JSONDecodeError as error:
-                raise ParseError(f"output line {number} is neither JSON nor NDJSON: {error}") from error
-        if not objects:
+                if first_error is None:
+                    first_error = (number, error)
+        if not has_nonempty:
             raise ParseError("output is empty")
+        if not objects:
+            assert first_error is not None
+            raise ParseError(f"output line {first_error[0]} is neither JSON nor NDJSON: {first_error[1]}") from first_error[1]
         return objects
     return parsed if isinstance(parsed, list) else [parsed]
 
@@ -677,18 +685,35 @@ def parse_output(parser: OutputParser, text: str) -> Parsed:
     reply: str | None = None
     session: str | None = None
     events: list[tuple[str | None, str | None]] = []
+    reply_paths = (parser.reply or "").split("|")
+    session_paths = parser.session_id.split("|") if parser.session_id else []
     for item in _json_objects(text):
         if not isinstance(item, dict):
             continue
-        value = _lookup(item, parser.reply or "")
-        if value is not None:
-            if not isinstance(value, str):
-                raise ParseError(f"reply path '{parser.reply}' is not a string")
-            reply = value
-        if parser.session_id:
-            found = _lookup(item, parser.session_id)
+        empty_match = False
+        for alt in reply_paths:
+            value = _lookup(item, alt)
+            if value is None:
+                continue
+            if isinstance(value, dict):
+                reply = json.dumps(value)
+                empty_match = False
+                break
+            if isinstance(value, str):
+                if value:
+                    reply = value
+                    empty_match = False
+                    break
+                empty_match = True
+                continue
+            raise ParseError(f"reply path '{alt}' is not a string")
+        if empty_match and reply is None:
+            reply = ""
+        for alt in session_paths:
+            found = _lookup(item, alt)
             if isinstance(found, str) and found:
                 session = found
+                break
         if parser.event_type:
             kind = _scalar(_lookup(item, parser.event_type))
             if kind is not None:

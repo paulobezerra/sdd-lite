@@ -1,7 +1,6 @@
 {
   "integration_branch": "release/v2.0",
   "gate": "python3 .autopilot/check.py",
-  "author_row": "strong",
   "item_minutes": 0,
   "call_minutes": 0,
   "window_hours": 5,
@@ -9,12 +8,342 @@
   "code_attempts": 3,
   "review_attempts": 2,
   "cooldown_minutes": 15,
-  "models": {
-    "top": [["agy", "gemini-4-neon-medium"], ["claude", "sonnet"], ["codex", "gpt-6.2-sol"]],
-    "strong": [["agy", "gemini-4-hydrogen-medium"], ["claude", "sonnet --effort low"], ["codex", "gpt-6.1-terra"]],
-    "medium": [["opencode", "ollama/ornith-1.5:9b"], ["agy", "gemini-4-hydrogen-low"], ["claude", "haiku"], ["codex", "gpt-6-luna"]],
-    "cheap": [["opencode", "ollama/ornith-1.5:9b"], ["agy", "gemini-4-hydrogen-low"], ["claude", "haiku"], ["codex", "gpt-6-luna"]]
+  "stall_seconds": 300,
+  "quota_poll_seconds": 60,
+  "quota_wait_seconds": 600,
+  "heartbeat_seconds": 60,
+  "stage_defaults": {
+    "spec": 3,
+    "plan": 3,
+    "review": 3,
+    "approver": 4,
+    "code": 2,
+    "retry": 3
   },
-  "reserves": {"opencode": 0, "agy": 15, "claude": 35, "codex": 15},
-  "session_quota": {"top": 0, "strong": 0, "medium": 0, "cheap": 0}
+  "scoring_weights": {
+    "quota_weight": 1.0,
+    "cost_weight": 1.0,
+    "overprovision_weight": 0.5
+  },
+  "clis": {
+    "opencode": {
+      "command": [
+        "opencode",
+        "run",
+        "--pure",
+        "--format",
+        "json",
+        "--model",
+        "{model}",
+        "{args}",
+        "{prompt}"
+      ],
+      "resume_command": null,
+      "schema_args": null,
+      "skill_prefix": "/sdd-lite",
+      "output_parser": {
+        "type": "json_path",
+        "reply": "part.text",
+        "session_id": "sessionID",
+        "event_type": "type",
+        "event_detail": "part.tool"
+      },
+      "quota": "unlimited",
+      "env": {
+        "OPENCODE_CONFIG_CONTENT": "{\"provider\":{\"ollama\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Ollama\",\"options\":{\"baseURL\":\"http://127.0.0.1:11435/v1\"},\"models\":{\"ornith-1.5:9b\":{\"name\":\"ornith-1.5:9b\",\"limit\":{\"context\":65536,\"output\":8192}}}}},\"compaction\":{\"auto\":false},\"permission\":\"allow\"}"
+      },
+      "strip_env": [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY"
+      ],
+      "host_bridge": {
+        "kind": "unix_socket",
+        "socket_path": ".autopilot/.ollama/host.sock",
+        "host_target": "127.0.0.1:11434",
+        "health_path": "/api/tags"
+      }
+    },
+    "claude": {
+      "command": [
+        "claude",
+        "-p",
+        "{prompt}",
+        "--model",
+        "{model}",
+        "{args}",
+        "--permission-mode",
+        "bypassPermissions",
+        "--output-format",
+        "json"
+      ],
+      "resume_command": [
+        "claude",
+        "-p",
+        "{prompt}",
+        "--model",
+        "{model}",
+        "{args}",
+        "--permission-mode",
+        "bypassPermissions",
+        "--output-format",
+        "json",
+        "--resume",
+        "{session}"
+      ],
+      "schema_args": [
+        "--json-schema",
+        "{schema_json}"
+      ],
+      "skill_prefix": "/sdd-lite",
+      "output_parser": {
+        "type": "json_path",
+        "reply": "structured_output|result",
+        "session_id": "session_id",
+        "event_type": null,
+        "event_detail": null
+      },
+      "quota": {
+        "command": [
+          "claude",
+          "-p",
+          "/usage"
+        ],
+        "regex": "^Current (?:session|week \\(all models\\)): (?P<used>\\d+)% used",
+        "reserve": 35,
+        "timeout_seconds": 90
+      },
+      "env": {},
+      "strip_env": [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY"
+      ],
+      "host_bridge": null
+    },
+    "agy": {
+      "command": [
+        "agy",
+        "-p",
+        "{prompt}",
+        "--model",
+        "{model}",
+        "{args}",
+        "--dangerously-skip-permissions",
+        "--output-format",
+        "json"
+      ],
+      "resume_command": [
+        "agy",
+        "--conversation",
+        "{session}",
+        "-p",
+        "{prompt}",
+        "--model",
+        "{model}",
+        "{args}",
+        "--dangerously-skip-permissions",
+        "--output-format",
+        "json"
+      ],
+      "schema_args": [
+        "--json-schema",
+        "{schema_json}"
+      ],
+      "skill_prefix": "Use the sdd-lite skill: sdd-lite",
+      "output_parser": {
+        "type": "json_path",
+        "reply": "structured_output|result|response",
+        "session_id": "conversation_id|session_id",
+        "event_type": null,
+        "event_detail": null
+      },
+      "quota": {
+        "command": [
+          "agy",
+          "usage"
+        ],
+        "regex": "^Gemini Models.*?(?P<remaining>\\d+)%",
+        "reserve": 15,
+        "timeout_seconds": 90
+      },
+      "env": {},
+      "strip_env": [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY"
+      ],
+      "host_bridge": null
+    },
+    "codex": {
+      "command": [
+        "codex",
+        "exec",
+        "-m",
+        "{model}",
+        "-c",
+        "model_reasoning_effort=\"medium\"",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--json",
+        "{args}",
+        "{prompt}"
+      ],
+      "resume_command": [
+        "codex",
+        "exec",
+        "resume",
+        "-m",
+        "{model}",
+        "-c",
+        "model_reasoning_effort=\"medium\"",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--json",
+        "{args}",
+        "{session}",
+        "{prompt}"
+      ],
+      "schema_args": [
+        "--output-schema",
+        "{schema_file}"
+      ],
+      "skill_prefix": "$sdd-lite",
+      "output_parser": {
+        "type": "json_path",
+        "reply": "item.text",
+        "session_id": "thread_id",
+        "event_type": "type",
+        "event_detail": "item.type"
+      },
+      "quota": {
+        "command": [
+          "python3",
+          "-I",
+          "-c",
+          "import json,pathlib,sys\nfiles=sorted(pathlib.Path.home().glob('.codex/sessions/**/*.jsonl'),key=lambda f:f.stat().st_mtime,reverse=True)[:10]\nfor path in files:\n for line in reversed(path.read_text().splitlines()):\n  if '\"rate_limits\"' in line:\n   limits=json.loads(line)['payload'].get('rate_limits') or {}\n   for window in (limits.get('primary'),limits.get('secondary')):\n    if window: print(f\"window remaining={100-round(window['used_percent'])} resets_at={int(window['resets_at'])}\")\n   sys.exit(0)\n"
+        ],
+        "regex": "^window remaining=(?P<remaining>\\d+) resets_at=(?P<resets_at>\\d+)$",
+        "reserve": 15,
+        "timeout_seconds": 90
+      },
+      "env": {},
+      "strip_env": [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY"
+      ],
+      "host_bridge": null
+    }
+  },
+  "nodes": [
+    {
+      "id": "opencode-ollama",
+      "cli": "opencode",
+      "model": "ollama/ornith-1.5:9b",
+      "capability": 2,
+      "cost": 0
+    },
+    {
+      "id": "agy-hydrogen-low",
+      "cli": "agy",
+      "model": "gemini-4-hydrogen-low",
+      "capability": 2,
+      "cost": 1
+    },
+    {
+      "id": "claude-haiku",
+      "cli": "claude",
+      "model": "haiku",
+      "capability": 2,
+      "cost": 1
+    },
+    {
+      "id": "codex-luna",
+      "cli": "codex",
+      "model": "gpt-6-luna",
+      "capability": 2,
+      "cost": 1
+    },
+    {
+      "id": "agy-hydrogen-medium",
+      "cli": "agy",
+      "model": "gemini-4-hydrogen-medium",
+      "capability": 3,
+      "cost": 2
+    },
+    {
+      "id": "claude-sonnet-low",
+      "cli": "claude",
+      "model": "sonnet",
+      "args": [
+        "--effort",
+        "low"
+      ],
+      "capability": 3,
+      "cost": 2
+    },
+    {
+      "id": "codex-terra",
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "capability": 3,
+      "cost": 2
+    },
+    {
+      "id": "agy-neon-medium",
+      "cli": "agy",
+      "model": "gemini-4-neon-medium",
+      "capability": 4,
+      "cost": 3
+    },
+    {
+      "id": "claude-sonnet",
+      "cli": "claude",
+      "model": "sonnet",
+      "capability": 4,
+      "cost": 3
+    },
+    {
+      "id": "codex-sol",
+      "cli": "codex",
+      "model": "gpt-6.2-sol",
+      "capability": 4,
+      "cost": 3
+    }
+  ],
+  "edges": {
+    "opencode-ollama": [
+      "agy-hydrogen-low",
+      "claude-haiku",
+      "codex-luna"
+    ],
+    "agy-hydrogen-low": [
+      "agy-hydrogen-medium"
+    ],
+    "claude-haiku": [
+      "claude-sonnet-low"
+    ],
+    "codex-luna": [
+      "codex-terra"
+    ],
+    "agy-hydrogen-medium": [
+      "agy-neon-medium"
+    ],
+    "claude-sonnet-low": [
+      "claude-sonnet"
+    ],
+    "codex-terra": [
+      "codex-sol"
+    ],
+    "agy-neon-medium": [],
+    "claude-sonnet": [],
+    "codex-sol": []
+  }
 }

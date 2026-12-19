@@ -121,7 +121,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Depends on:** None.
 - **Open:** None.
 
-### 022-generic-cli-and-routing-graph · `ready`
+### 022-generic-cli-and-routing-graph · `delivered`
 
 - **Need:** `deliver.py` hardcodes three specific CLIs (`codex`, `claude`, `agy`) and routes work through a rigid 4-row model table (`top`/`strong`/`medium`/`cheap`). Projects that use other CLIs (such as `opencode` with an offline model) or want dynamic cost/quota/capability routing cannot use Autopilot without writing a custom runner.
 - **Intended outcome:** Autopilot has zero hardcoded agent CLIs and adapts declaratively to whatever CLIs each project configures during `refine`, choosing the right agent/model per task via a routing graph that balances remaining quota percentage, financial cost, and agent capability against what the task requires.

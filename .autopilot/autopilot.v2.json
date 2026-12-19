@@ -8,7 +8,7 @@
   "code_attempts": 3,
   "review_attempts": 2,
   "cooldown_minutes": 15,
-  "stall_seconds": 30,
+  "stall_seconds": 300,
   "quota_poll_seconds": 60,
   "quota_wait_seconds": 600,
   "heartbeat_seconds": 60,
@@ -40,17 +40,17 @@
       ],
       "resume_command": null,
       "schema_args": null,
-      "skill_prefix": "Use the sdd-lite skill: sdd-lite",
+      "skill_prefix": "/sdd-lite",
       "output_parser": {
         "type": "json_path",
         "reply": "part.text",
-        "session_id": null,
+        "session_id": "sessionID",
         "event_type": "type",
-        "event_detail": null
+        "event_detail": "part.tool"
       },
       "quota": "unlimited",
       "env": {
-        "OPENCODE_CONFIG_CONTENT": "{\"limit\":{\"context\":65536,\"output\":8192},\"compaction\":{\"auto\":false}}"
+        "OPENCODE_CONFIG_CONTENT": "{\"provider\":{\"ollama\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Ollama\",\"options\":{\"baseURL\":\"http://127.0.0.1:11435/v1\"},\"models\":{\"ornith-1.5:9b\":{\"name\":\"ornith-1.5:9b\",\"limit\":{\"context\":65536,\"output\":8192}}}}},\"compaction\":{\"auto\":false},\"permission\":\"allow\"}"
       },
       "strip_env": [
         "ANTHROPIC_API_KEY",
@@ -100,7 +100,7 @@
       "skill_prefix": "/sdd-lite",
       "output_parser": {
         "type": "json_path",
-        "reply": "result",
+        "reply": "structured_output|result",
         "session_id": "session_id",
         "event_type": null,
         "event_detail": null
@@ -157,8 +157,8 @@
       "skill_prefix": "Use the sdd-lite skill: sdd-lite",
       "output_parser": {
         "type": "json_path",
-        "reply": "result",
-        "session_id": "conversation_id",
+        "reply": "structured_output|result|response",
+        "session_id": "conversation_id|session_id",
         "event_type": null,
         "event_detail": null
       },

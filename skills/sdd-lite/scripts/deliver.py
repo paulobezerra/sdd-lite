@@ -505,7 +505,7 @@ def verify_tasks(folder, approval):
         raise Stop("Code evidence is uncommitted")
     for task in tasks_of(folder):
         entry = latest.get(task, "")
-        match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`? *$", entry)
+        match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`?(?:[ \t]+\([^\n]+\))? *$", entry)
         if not re.search(r"(?m)^- \*\*Status:\*\* *`?SUCCESS`? *$", entry) or not match:
             raise Stop("task lacks successful committed evidence")
         revision = match[1]
@@ -664,7 +664,7 @@ def code_waves(number, folder, rules, totals, approval):
         task_entry = task_entries[-1]
         if not re.search(r"(?m)^- \*\*Status:\*\* *`?SUCCESS`? *$", task_entry):
             return waves.WorkerResult(ok=False, error="latest task evidence is not SUCCESS")
-        commit_match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`? *$", task_entry)
+        commit_match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`?(?:[ \t]+\([^\n]+\))? *$", task_entry)
         if not commit_match:
             return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
         task_commit = commit_match[1]

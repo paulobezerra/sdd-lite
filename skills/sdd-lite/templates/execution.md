@@ -8,7 +8,7 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Requirements / task / finding:** <linked IDs>
 - **Status:** PENDING | SUCCESS
 - **Agent:** <worker subagent name> | none (orchestrator, user-authorized)
-- **Commit:** <hash of the task commit, `wip(...)` hash when PENDING> | none
+- **Commit:** <7–40 hex commit hash only (e.g. `1a2b3c4`), `wip(...)` hash when PENDING> | none
 - **Changed paths:** <actual paths, or `none`>
 - **Checks and results:** <commands or manual procedures actually run and their results; include environment limits>
 - **Decisions:** D-NN — <decision>. Basis: <requirement/task>. Reason: <why>. Alternatives: <considered, or none>. (one per decision; implementation-level only) | None
