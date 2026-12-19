@@ -50,3 +50,23 @@
 - **Upstream deficiency:** None
 - **Limits:** Docker helper execution was verified against deterministic fake `docker`/`git` boundaries; live host Docker daemon was not invoked in this container.
 - **Remaining work / next step:** None
+
+## T024-04 — Delegated commands run within an enforceable boundary and commit reviewed changes only (attempt 1)
+
+- **Kind:** spec task
+- **Requirements / task / finding:** S024-06, T024-04
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** e49176b
+- **Changed paths:** `skills/sdd-lite/scripts/telegram_delegate.py`, `skills/sdd-lite/scripts/telegram_sandbox/__init__.py`, `skills/sdd-lite/scripts/telegram_sandbox/broker.py`, `skills/sdd-lite/scripts/telegram_sandbox/sandbox.py`, `skills/sdd-lite/scripts/telegram_sandbox/seccomp.py`, `.autopilot/test_telegram_delegate.py`
+- **Checks and results:**
+  - `python3 -m py_compile skills/sdd-lite/scripts/telegram_delegate.py skills/sdd-lite/scripts/telegram_sandbox/*.py .autopilot/test_telegram_delegate.py` — exit 0
+  - `python3 .autopilot/test_telegram_delegate.py -v` — Ran 11 tests in 11.427s, OK (characterization of unrestricted CLI, allowlist/nested-instruction rejection, `telegram_cli.json` 0600 and forbidden `auth_paths` validation, real TCP & UDS endpoint broker allowlist/403 tests, x86_64/aarch64 seccomp-bpf generation, `bwrap` argv & Seatbelt profile checks, fail-closed `unsupported-backend` preflight when `bwrap` is absent, all 7 delegated procedures, stage-owned path/symlink rejection, migration guard & stage gates, origin-dependent follow-up, Apply/Commit/Keep-uncommitted/Reject, deletion commit, temporary index preserving unrelated edits, hooks disabled, Autopilot lock/HEAD/index/late-edit/replay refusals)
+  - `python3 .autopilot/check.py` — passed (`OK: 17 files, 10 commands`)
+- **Decisions:**
+  - D-01 — Bridge the host Unix domain socket broker into Linux `bwrap` via an outer `--unshare-net` namespace running a minimal stdlib loopback-to-UDS bridge and spawning the inner `bwrap --unshare-all --share-net --die-with-parent --new-session --seccomp <fd>` CLI process. Basis: S024-06. Reason: Keeps the CLI process directly kernel-confined by `bwrap --seccomp <fd>` (unable to fork/spawn) while routing `HTTP_PROXY`/`HTTPS_PROXY` strictly to `/run/sdd-broker/broker.sock`. Alternatives: Running a bridge inside the CLI process (incompatible with seccomp denying non-thread `clone`).
+  - D-02 — Create reviewed local commits via temporary `GIT_INDEX_FILE` + `git write-tree` + `git commit-tree` + compare-and-swap `git update-ref HEAD`, then `git reset --mixed HEAD -- <explicit paths>`. Basis: S024-06. Reason: Guarantees hooks never run, stages only verified candidate paths (including deletions) after blob SHA-256 verification, and leaves unrelated unstaged/untracked edits and the real index clean. Alternatives: `git commit --no-verify` directly against a temporary index (rejected because it leaves the real `.git/index` out of sync with HEAD for committed paths).
+- **Task review:** skipped (independent Review follows)
+- **Upstream deficiency:** None
+- **Limits:** `bwrap` is not installed in this Linux container, so `test_real_platform_sandbox_or_fail_closed` and `test_deletion_commit_keep_uncommitted_reject_and_fail_closed_end_to_end` verified the fail-closed `unsupported-backend` path on this host while workflow/commit tests used a deterministic test backend boundary; live `bwrap` and macOS `sandbox-exec` kernel execution was not exercised here.
+- **Remaining work / next step:** None
