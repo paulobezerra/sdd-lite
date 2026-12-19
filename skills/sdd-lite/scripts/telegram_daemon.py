@@ -26,6 +26,15 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+_SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import telegram_delegate
+import telegram_queue
+import telegram_runtime
+import telegram_status
+
 
 DEFAULT_OTP_TTL_SECONDS = 300.0
 OTP_MAX_ATTEMPTS = 3
@@ -354,6 +363,7 @@ class DaemonService:
         self.project = canonical_checkout(project_dir)
         self.repo_hash = compute_repo_hash(self.project)
         self.host_run = resolve_host_run(self.repo_hash)
+        self.state_dir = telegram_runtime.state_dir_for(self.project)
         self.config_dir = config_dir
         self.env_path = config_dir / "telegram.env"
         self.lock_path = config_dir / "daemon.lock"
@@ -361,6 +371,9 @@ class DaemonService:
         self.sock_path = config_dir / "daemon.sock"
         self.log_path = config_dir / "daemon.log"
         self.host_state_path = self.host_run / "daemon-state.json"
+        self.cursor_path = telegram_runtime.protocol_dir_for(self.project, self.host_run) / "daemon_cursor.json"
+        self.cli_config_path = self.config_dir / "telegram_cli.json"
+        self.candidate_dir = self.config_dir / "candidates" / self.repo_hash
 
         ensure_private_dir(self.config_dir)
         ensure_private_dir(self.host_run)
@@ -382,6 +395,7 @@ class DaemonService:
         self.started_at = _utc_now_iso()
 
         self._lock = threading.RLock()
+        self._tick_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._activation_cv = threading.Condition(self._lock)
         self._otp_code: str | None = None
@@ -392,6 +406,11 @@ class DaemonService:
         self._lock_fd: int | None = None
         self._server_sock: socket.socket | None = None
         self._update_offset: int = 0
+        self._callback_tokens: dict[str, dict[str, Any]] = {}
+        self._sent_requests: set[str] = set()
+        self._last_flush_notice: str | None = None
+
+        self._register_handlers()
 
     def _sanitize(self, text: str) -> str:
         out = text.replace(self.token, "[REDACTED_TOKEN]")
@@ -447,9 +466,19 @@ class DaemonService:
                 "updated_at": _utc_now_iso(),
             }
             atomic_write_private(self.host_state_path, json.dumps(host_payload, indent=2) + "\n", mode=0o600)
+            telegram_runtime.publish_daemon_state(
+                self.project,
+                self.host_run,
+                pid=self.pid,
+                generation=self.generation,
+                verified=(self.state == "verified" and self.paired_chat_id is not None),
+                state=self.state,
+            )
 
     def clear_state_files(self) -> None:
-        for p in (self.sock_path, self.state_path, self.host_state_path):
+        telegram_runtime.retire_on_daemon_unavailable(checkout=self.project, host_run=self.host_run)
+        proto_daemon = telegram_runtime.protocol_dir_for(self.project, self.host_run) / "daemon.json"
+        for p in (self.sock_path, self.state_path, self.host_state_path, proto_daemon):
             try:
                 p.unlink()
             except OSError:
@@ -464,9 +493,12 @@ class DaemonService:
             self._otp_attempts_left = OTP_MAX_ATTEMPTS
             self._activation_result = None
             self._activation_seq += 1
+            self._callback_tokens.clear()
+            self._sent_requests.clear()
             otp = self._otp_code
             paired = self.paired_chat_id is not None
             self.write_state_files()
+            telegram_runtime.retire_on_daemon_unavailable(checkout=self.project, host_run=self.host_run)
             self._activation_cv.notify_all()
 
         self.log("Activation started; daemon locked pending OTP verification")
@@ -551,7 +583,8 @@ class DaemonService:
                 self._activation_cv.notify_all()
                 notify_text = (
                     f"Verified and bound to project: {self.project}\n"
-                    "Commands: /start, /help (additional monitoring and control commands activate when integrated)."
+                    "Commands: /status, /backlog <idea>, /sdd status, "
+                    "/sdd autopilot status|pause|stop, /sdd <backlog|spec|plan|bug|review|init|refine>"
                 )
             else:
                 self._otp_attempts_left -= 1
@@ -631,13 +664,433 @@ class DaemonService:
                 return
             self.router.dispatch_callback(cb, paired_chat_id=self.paired_chat_id, state=self.state)
 
+    def _register_handlers(self) -> None:
+        self.router.register_command("start", self._handle_help_command)
+        self.router.register_command("help", self._handle_help_command)
+        self.router.register_command("status", self._handle_status_command)
+        self.router.register_command("backlog", self._handle_backlog_command)
+        self.router.register_command("sdd", self._handle_sdd_command)
+        self.router.register_callback("", self._handle_callback)
+
+    def _send_chunked(self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None) -> None:
+        chunks = telegram_delegate.chunk_text(text) if text else ["(empty)"]
+        for idx, chunk in enumerate(chunks):
+            rm = reply_markup if idx == len(chunks) - 1 else None
+            self.client.send_message(chat_id, chunk, reply_markup=rm)
+
+    def _register_callback(self, payload: dict[str, Any]) -> str:
+        tok = secrets.token_urlsafe(12)
+        with self._lock:
+            self._callback_tokens[tok] = payload
+            if len(self._callback_tokens) > 500:
+                oldest = next(iter(self._callback_tokens))
+                self._callback_tokens.pop(oldest, None)
+        return tok
+
+    def _inline_keyboard(self, buttons: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+        row = [{"text": label, "callback_data": self._register_callback(payload)} for label, payload in buttons]
+        return {"inline_keyboard": [row]}
+
+    def _handle_help_command(self, ctx: dict[str, Any]) -> None:
+        chat_id = ctx["chat_id"]
+        msg = (
+            f"Connected to {self.project}.\n"
+            "Available commands:\n"
+            "- /status — live runner & quota status\n"
+            "- /backlog <idea> — queue an idea for safe backlog flush\n"
+            "- /sdd status — live runner & quota status\n"
+            "- /sdd autopilot status|pause|stop — monitor or control live run\n"
+            "- /sdd <backlog|spec|plan|bug|review|init|refine> [args] — sandboxed planning command"
+        )
+        self.client.send_message(chat_id, msg)
+
+    def _handle_status_command(self, ctx: dict[str, Any]) -> None:
+        chat_id = ctx["chat_id"]
+        st = telegram_status.get_status(project_dir=self.project, host_run_dir=self.host_run)
+        self._send_chunked(chat_id, telegram_status.format_status(st))
+
+    def _handle_backlog_command(self, ctx: dict[str, Any]) -> None:
+        chat_id = ctx["chat_id"]
+        res = telegram_queue.enqueue_idea(self.project, ctx.get("args", ""), config_dir=self.config_dir)
+        if not res.get("ok"):
+            self.client.send_message(chat_id, res.get("error", "Failed to queue idea."))
+            return
+        short_id = res["id"][:8]
+        fres = telegram_queue.flush_queue_if_eligible(
+            self.project,
+            config_dir=self.config_dir,
+            host_run=self.host_run,
+            state_dir=self.state_dir,
+        )
+        status = fres.get("status")
+        if status == "flushed":
+            self.client.send_message(
+                chat_id,
+                f"Queued idea {short_id} and flushed {fres['flushed']} item(s) to {fres['backlog_path']}.",
+            )
+            self._last_flush_notice = None
+        elif status == "dirty":
+            self.client.send_message(
+                chat_id,
+                f"Queued idea {short_id}. Worktree has uncommitted changes; will flush automatically when clean.",
+            )
+        elif status == "deferred":
+            self.client.send_message(
+                chat_id,
+                f"Queued idea {short_id}. Autopilot run is active; will flush at the next safe point or after run ends.",
+            )
+        elif status == "error":
+            self.client.send_message(
+                chat_id,
+                f"Queued idea {short_id}; backlog flush deferred: {fres.get('reason')}",
+            )
+        else:
+            self.client.send_message(chat_id, f"Queued idea {short_id}.")
+
+    def _handle_autopilot_control(self, chat_id: int, subcommand: str) -> None:
+        run_rec = telegram_runtime.read_run_state(self.project, self.host_run)
+        locked = telegram_runtime.is_autopilot_locked(self.project, self.state_dir)
+        active = bool(run_rec and run_rec.get("state") != "finished" and locked)
+
+        if subcommand == "status":
+            if not active or not run_rec:
+                self.client.send_message(chat_id, "Autopilot status: idle (no active run).")
+                return
+            ctrls = telegram_runtime.check_controls(run_rec["run_id"], checkout=self.project, host_run=self.host_run)
+            lines = [
+                f"Autopilot run: {run_rec['run_id']}",
+                f"Pace: {run_rec.get('pace')} · State: {run_rec.get('state')}",
+                f"Active item: {run_rec.get('active_item') or 'none'} · Safe point: {bool(run_rec.get('safe_point'))}",
+                f"Pending controls: pause={ctrls['pause']}, stop={ctrls['stop']}",
+            ]
+            self.client.send_message(chat_id, "\n".join(lines))
+            return
+
+        if not active or not run_rec:
+            self.client.send_message(chat_id, f"No active Autopilot run; `{subcommand}` not queued.")
+            return
+
+        nonce = secrets.token_urlsafe(16)
+        ok, reason = telegram_runtime.set_control(
+            run_rec["run_id"],
+            subcommand,
+            self.generation,
+            nonce,
+            checkout=self.project,
+            host_run=self.host_run,
+        )
+        if ok:
+            self.client.send_message(
+                chat_id,
+                f"Acknowledged `{subcommand}` for run {run_rec['run_id'][:8]}; takes effect at next safe boundary.",
+            )
+        else:
+            self.client.send_message(chat_id, f"Control `{subcommand}` rejected ({reason}).")
+
+    def _handle_sdd_command(self, ctx: dict[str, Any]) -> None:
+        chat_id = ctx["chat_id"]
+        args = ctx.get("args", "").strip()
+        raw_text = f"/sdd {args}".strip()
+        parsed = telegram_delegate.parse_sdd_command(raw_text)
+        if not parsed.allowed:
+            self.client.send_message(chat_id, parsed.error)
+            return
+        if parsed.is_native:
+            if parsed.command == "status":
+                self._handle_status_command(ctx)
+                return
+            if parsed.command == "autopilot":
+                self._handle_autopilot_control(chat_id, parsed.subcommand)
+                return
+            self.client.send_message(chat_id, f"Unsupported native command: {parsed.command}")
+            return
+
+        res = telegram_delegate.run_delegated_command(
+            raw_text,
+            checkout=self.project,
+            config_path=self.cli_config_path,
+            candidate_dir=self.candidate_dir,
+            state_dir=self.state_dir,
+        )
+        self._send_chunked(chat_id, res.text)
+        for chunk in res.diff_chunks:
+            self.client.send_message(chat_id, chunk)
+        if res.ok and res.candidate_id and res.choices:
+            kb = self._inline_keyboard(
+                [
+                    (
+                        ch,
+                        {
+                            "kind": "candidate",
+                            "candidate_id": res.candidate_id,
+                            "nonce": res.nonce,
+                            "choice": ch,
+                            "generation": self.generation,
+                        },
+                    )
+                    for ch in res.choices
+                ]
+            )
+            self.client.send_message(
+                chat_id,
+                f"Candidate {res.candidate_id[:8]} ready. Choose an action:",
+                reply_markup=kb,
+            )
+
+    def _handle_callback(self, ctx: dict[str, Any]) -> None:
+        chat_id = ctx["chat_id"]
+        cb_id = ctx.get("callback_id") or ""
+        data = ctx.get("data") or ""
+        with self._lock:
+            entry = self._callback_tokens.pop(data, None)
+            current_gen = self.generation
+
+        if not entry or entry.get("generation") != current_gen:
+            try:
+                if cb_id:
+                    self.client.answer_callback_query(cb_id, "Stale or invalid callback")
+                self.client.send_message(chat_id, "Rejected: stale, expired, or superseded callback.")
+            except Exception as exc:
+                self.log(f"Failed to answer stale callback: {exc}")
+            return
+
+        kind = entry.get("kind")
+        if kind == "runtime":
+            ok, reason = telegram_runtime.submit_decision(
+                entry["run_id"],
+                entry["request_id"],
+                entry["choice"],
+                entry["nonce"],
+                current_gen,
+                checkout=self.project,
+                host_run=self.host_run,
+            )
+            if cb_id:
+                self.client.answer_callback_query(cb_id, f"Accepted: {entry['choice']}" if ok else f"Rejected: {reason}")
+            if ok:
+                self.client.send_message(chat_id, f"Decision accepted: {entry['choice']} (run {entry['run_id'][:8]}).")
+            else:
+                self.client.send_message(chat_id, f"Decision rejected ({reason}).")
+            return
+
+        if kind == "candidate":
+            cid = entry["candidate_id"]
+            nonce = entry["nonce"]
+            choice = entry["choice"]
+            if choice == "Apply":
+                res = telegram_delegate.apply_candidate(
+                    cid,
+                    nonce,
+                    checkout=self.project,
+                    candidate_dir=self.candidate_dir,
+                    state_dir=self.state_dir,
+                )
+            elif choice == "Reject":
+                res = telegram_delegate.reject_candidate(cid, nonce, candidate_dir=self.candidate_dir)
+            elif choice == "Commit":
+                res = telegram_delegate.commit_candidate(
+                    cid,
+                    nonce,
+                    checkout=self.project,
+                    candidate_dir=self.candidate_dir,
+                    state_dir=self.state_dir,
+                )
+            elif choice == "Keep uncommitted":
+                res = telegram_delegate.keep_uncommitted(cid, nonce, candidate_dir=self.candidate_dir)
+            else:
+                res = telegram_delegate.DelegateResult(ok=False, text=f"Unsupported candidate choice: {choice}")
+
+            if cb_id:
+                self.client.answer_callback_query(cb_id, choice if res.ok else "Rejected")
+            rm = None
+            if res.ok and res.choices:
+                rm = self._inline_keyboard(
+                    [
+                        (
+                            ch,
+                            {
+                                "kind": "candidate",
+                                "candidate_id": cid,
+                                "nonce": res.nonce,
+                                "choice": ch,
+                                "generation": current_gen,
+                            },
+                        )
+                        for ch in res.choices
+                    ]
+                )
+            self._send_chunked(chat_id, res.text, reply_markup=rm)
+
+    def _load_event_cursor(self) -> tuple[dict[str, Any] | None, list[str]]:
+        if not self.cursor_path.exists() or self.cursor_path.is_symlink():
+            return None, []
+        try:
+            data = json.loads(self.cursor_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data.get("cursor"), list(data.get("seen_ids", []))
+        except (OSError, ValueError):
+            pass
+        return None, []
+
+    def _save_event_cursor(self, cursor: dict[str, Any], seen_ids: list[str]) -> None:
+        atomic_write_private(
+            self.cursor_path,
+            json.dumps({"cursor": cursor, "seen_ids": seen_ids[-500:]}, indent=2) + "\n",
+            mode=0o600,
+        )
+
+    @staticmethod
+    def _format_runtime_event(ev: dict[str, Any]) -> str:
+        etype = ev.get("event_type", "UNKNOWN")
+        pace = ev.get("pace", "")
+        item = ev.get("item") or ""
+        branch = ev.get("branch") or ""
+        detail = ev.get("detail") or ""
+        if etype == "DELIVERED_AND_VERIFIED":
+            return f"DELIVERED_AND_VERIFIED: {item} ({branch}) [{pace}]"
+        if etype == "BOOTSTRAP_PAUSE":
+            return f"BOOTSTRAP_PAUSE: {item} [{pace}] {detail}".strip()
+        if etype == "BLOCKED":
+            return f"BLOCKED: {item} [{pace}] {detail}".strip()
+        if etype == "DELIVERY_FAILED":
+            return f"DELIVERY_FAILED: {item} [{pace}] {detail}".strip()
+        if etype == "HOST_FINISHED":
+            return f"HOST_FINISHED [{pace}]: {detail}".strip()
+        return f"{etype}: {item} {detail}".strip()
+
+    def tick_host_integration(self) -> None:
+        """Process runtime events, pending decision requests, and eligible backlog flushes."""
+        with self._tick_lock:
+            with self._lock:
+                if self.state != "verified" or self.paired_chat_id is None:
+                    return
+                chat_id = self.paired_chat_id
+                gen = self.generation
+
+            cursor, seen_ids = self._load_event_cursor()
+            seen_set = set(seen_ids)
+            events, new_cursor = telegram_runtime.read_events(cursor, checkout=self.project, host_run=self.host_run)
+            cursor_changed = new_cursor != cursor
+            for ev in events:
+                eid = ev.get("event_id")
+                if not eid or eid in seen_set:
+                    continue
+                try:
+                    self.client.send_message(chat_id, self._format_runtime_event(ev))
+                    seen_ids.append(eid)
+                    seen_set.add(eid)
+                    cursor_changed = True
+                except Exception as exc:
+                    self.log(f"Failed to send event {eid}: {exc}")
+                    break
+            if cursor_changed:
+                self._save_event_cursor(new_cursor, seen_ids)
+
+            # Surface pending decision requests for current generation
+            req_dir = telegram_runtime.protocol_dir_for(self.project, self.host_run) / "requests"
+            run_rec = telegram_runtime.read_run_state(self.project, self.host_run)
+            if req_dir.is_dir() and run_rec and run_rec.get("state") != "finished":
+                for req_file in sorted(req_dir.glob("*.json")):
+                    if req_file.is_symlink():
+                        continue
+                    try:
+                        req = json.loads(req_file.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    rid = req.get("request_id")
+                    if (
+                        not rid
+                        or req.get("status") != "pending"
+                        or req.get("daemon_generation") != gen
+                        or req.get("run_id") != run_rec.get("run_id")
+                    ):
+                        continue
+                    with self._lock:
+                        if rid in self._sent_requests:
+                            continue
+                        self._sent_requests.add(rid)
+                    choices = list(req.get("choices") or [])
+                    kb = self._inline_keyboard(
+                        [
+                            (
+                                ch,
+                                {
+                                    "kind": "runtime",
+                                    "run_id": req["run_id"],
+                                    "request_id": rid,
+                                    "nonce": req["nonce"],
+                                    "choice": ch,
+                                    "generation": gen,
+                                },
+                            )
+                            for ch in choices
+                        ]
+                    )
+                    header = f"Decision required ({req.get('kind')}) for {req.get('item') or 'run'} [{req.get('pace')}]:"
+                    reason = req.get("reason") or "Choose an action:"
+                    try:
+                        self.client.send_message(chat_id, f"{header}\n{reason}", reply_markup=kb)
+                    except Exception as exc:
+                        self.log(f"Failed to send decision request {rid}: {exc}")
+                        with self._lock:
+                            self._sent_requests.discard(rid)
+
+            # Poll-triggered backlog flush
+            fres = telegram_queue.flush_queue_if_eligible(
+                self.project,
+                config_dir=self.config_dir,
+                host_run=self.host_run,
+                state_dir=self.state_dir,
+            )
+            fstatus = fres.get("status")
+            if fstatus == "flushed" and fres.get("flushed", 0) > 0:
+                self._last_flush_notice = None
+                try:
+                    self.client.send_message(
+                        chat_id,
+                        f"Flushed {fres['flushed']} queued idea(s) to {fres['backlog_path']}.",
+                    )
+                except Exception as exc:
+                    self.log(f"Failed to send flush notice: {exc}")
+            elif fstatus in ("dirty", "error"):
+                notice = f"{fstatus}:{fres.get('reason', '')}"
+                if notice != self._last_flush_notice:
+                    self._last_flush_notice = notice
+                    try:
+                        self.client.send_message(
+                            chat_id,
+                            f"Queued idea(s) preserved; flush waiting ({fres.get('reason')}).",
+                        )
+                    except Exception as exc:
+                        self.log(f"Failed to send flush wait notice: {exc}")
+            elif fstatus in ("empty", "recovered"):
+                self._last_flush_notice = None
+
+    def _host_tick_loop(self) -> None:
+        raw_interval = os.environ.get("SDD_TELEGRAM_POLL_INTERVAL", "0.25")
+        try:
+            interval = max(0.05, float(raw_interval))
+        except ValueError:
+            interval = 0.25
+        while not self._stop_event.is_set():
+            try:
+                self.tick_host_integration()
+            except Exception as exc:
+                self.log(f"Host integration tick error: {exc}")
+            self._stop_event.wait(interval)
+
     def _poll_loop(self) -> None:
+        raw_to = os.environ.get("SDD_TELEGRAM_POLL_TIMEOUT")
+        try:
+            poll_timeout = max(1, int(raw_to)) if raw_to else POLL_TIMEOUT_SECONDS
+        except ValueError:
+            poll_timeout = POLL_TIMEOUT_SECONDS
         while not self._stop_event.is_set():
             with self._activation_cv:
                 if self._otp_code is not None and time.monotonic() > self._otp_expires_at:
                     self._expire_otp_locked()
             try:
-                updates = self.client.get_updates(offset=self._update_offset, timeout=POLL_TIMEOUT_SECONDS)
+                updates = self.client.get_updates(offset=self._update_offset, timeout=poll_timeout)
                 for upd in updates:
                     uid = upd.get("update_id")
                     if isinstance(uid, int) and uid >= self._update_offset:
@@ -714,7 +1167,9 @@ class DaemonService:
         self.log(f"Daemon started for project {self.project}")
 
         poller = threading.Thread(target=self._poll_loop, daemon=True)
+        ticker = threading.Thread(target=self._host_tick_loop, daemon=True)
         poller.start()
+        ticker.start()
         try:
             while not self._stop_event.is_set():
                 try:
@@ -731,10 +1186,12 @@ class DaemonService:
                 self._otp_code = None
                 self._activation_cv.notify_all()
             poller.join(timeout=2.0)
+            ticker.join(timeout=2.0)
             try:
                 srv.close()
             except OSError:
                 pass
+            telegram_delegate.cleanup_all_candidates(self.candidate_dir)
             self.clear_state_files()
             self.log("Daemon stopped")
             if self._lock_fd is not None:
