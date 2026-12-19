@@ -1,6 +1,6 @@
 # PLAN — Telegram host control daemon
 
-**Spec:** [spec.md](spec.md) · **Date:** 2026-12-19 · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** 2026-12-19 · **Status:** proposed
 
 ## Delivery strategy
 
