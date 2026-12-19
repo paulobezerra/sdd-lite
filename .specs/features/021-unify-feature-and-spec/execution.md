@@ -482,9 +482,11 @@
 
 ## T021-22 — Align public workflow documentation (attempt 1)
 
-- **Kind:** Plan task · **Status:** SUCCESS · **Agent:** none (orchestrator, user-authorized)
-- **Commit:** `189279f`
+- **Kind:** Plan task
 - **Requirements / task / finding:** S021-01, S021-03, S021-08; T021-22
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized)
+- **Commit:** `189279f`
 - **Changed paths:** `README.md`, `docs/index.html`
 - **Checks:** `python3 .autopilot/check.py` (passed: `OK: 16 files, 9 commands`); `grep -nE "feature|\.specs/" README.md docs/index.html` (only intentional `per-feature` pace and `.specs/` migration notes remain)
 - **Limits:** None
