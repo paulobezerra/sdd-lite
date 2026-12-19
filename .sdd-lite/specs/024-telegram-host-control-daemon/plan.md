@@ -33,7 +33,7 @@ Four tasks. T024-01 delivers the working daemon (lifecycle, onboarding, OTP, not
 - **T024-03 — `host-deliver.sh` obeys Telegram decisions and pause/stop control.**
   - **Requirements:** S024-05.
   - **Precondition:** T024-01 (protocol files).
-  - **Scope:** BLOCKED decision wait (`resume` retries once, `skip`, `stop`), per-item `control` gate, no-op without a live `telegram.active`.
+  - **Scope:** BLOCKED decision wait (`resume` retries once, `skip`, `stop`), a successful retry clears the item from `BLOCKED`, per-feature loop only, per-item `control` gate, no-op without a live `telegram.active`.
   - **Write paths:** `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_telegram_hostdeliver.py`.
   - **Acceptance:** given a fake deliver command that blocks an item, when `decision` is `resume`/`skip`/`stop`, then the run retries/continues/stops; with no active daemon the run is identical to today.
   - **TDD/characterization:** new tests fail first; `python3 .autopilot/test_delivery.py` must keep passing unchanged.
