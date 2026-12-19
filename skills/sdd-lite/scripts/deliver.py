@@ -117,7 +117,7 @@ SCHED = threading.Lock()  # guards readings, pacing, cooldowns, selection and sh
 READINGS: dict[str, routing.QuotaReading | None] = {}
 COOLDOWN: dict[str, float] = {}
 PACER = routing.Pacer(CFG.window_hours)
-QUOTA_WORDS = re.compile(r"(usage|rate|session|weekly|hour) limit|quota|RESOURCE_EXHAUSTED|\b429\b", re.I)
+QUOTA_WORDS = re.compile(r"(usage|rate|session|weekly|hour) limit|quota|reserve \d+% reached|hourly allowance|RESOURCE_EXHAUSTED|\b429\b", re.I)
 
 
 def item_limit_check(totals):
@@ -170,16 +170,25 @@ def choose(level, totals, excluded):
         item_limit_check(totals)
 
 
-def observe(name, before):
-    """Re-read the CLI after a call and record the drop for pacing; returns the new reading."""
+def observe(name):
+    """Re-read the CLI after a call and charge any drop for pacing; returns the new reading."""
     if CFG.clis[name].quota is None:
         return None
-    after = read_cli(name)
+    return update_quota(name, read_cli(name))
+
+
+def update_quota(name, reading):
+    """Publish one quota sample and charge only its new drop, even across concurrent calls."""
     with SCHED:
-        READINGS[name] = after
-        if before is not None and after is not None:
-            PACER.observe(name, before, after)
-    return after
+        previous = READINGS.get(name)
+        if reading is None:
+            READINGS[name] = None
+            return None
+        if previous is None or reading.taken_at >= previous.taken_at:
+            if previous is not None:
+                PACER.observe(name, previous, reading)
+            READINGS[name] = reading
+        return READINGS[name]
 
 
 def describe(reading):
@@ -213,7 +222,7 @@ def event_pairs(parser, text):
     return pairs
 
 
-def run_invocation(inv, name, cwd, label):
+def run_invocation(inv, cli_name, name, cwd, label, totals):
     """Run one argv without a shell. Returns (failure reason or '', output text).
 
     Stall detection applies only to CLIs whose parser declares event output: their progress is observable.
@@ -224,6 +233,7 @@ def run_invocation(inv, name, cwd, label):
     streaming = inv.parser.event_type is not None
     began = last = beat = time.time()
     size, logged, failure = -1, 0, ""
+    last_quota_check = began
     with events.open("wb") as sink:
         proc = subprocess.Popen(inv.argv, cwd=cwd, env=inv.env, stdin=subprocess.DEVNULL, stdout=sink,
                                 stderr=subprocess.STDOUT, start_new_session=True)
@@ -255,6 +265,24 @@ def run_invocation(inv, name, cwd, label):
                 kill()
                 failure = f"time limit of {CFG.call_minutes} minutes reached"
                 break
+            try:
+                item_limit_check(totals)
+            except Stop as error:
+                kill()
+                failure = str(error)
+                break
+            if CFG.clis[cli_name].quota is not None and now - last_quota_check >= CFG.quota_poll_seconds:
+                last_quota_check = now
+                reading = update_quota(cli_name, read_cli(cli_name))
+                if reading is None:
+                    kill()
+                    failure = "quota unreadable during active call"
+                    break
+                gate = PACER.check(cli_name, CFG.clis[cli_name], reading, now)
+                if not gate.allowed:
+                    kill()
+                    failure = gate.reason
+                    break
             if streaming and now - last > CFG.stall_seconds:
                 kill()
                 failure = f"stalled: no output for {CFG.stall_seconds:g}s"
@@ -283,7 +311,7 @@ def call(name, prompt, totals, stage, *, complexity=None, schema=None, avoid=(),
     Returns (answer, model). With `schema`, the answer is the decoded decision object.
     """
     level = complexity if complexity is not None else routing.stage_complexity(CFG, stage)
-    excluded, forced, failures, quota_switches = set(avoid), None, 0, 0
+    excluded, forced, failures = set(avoid), None, 0
     while True:
         item_limit_check(totals)
         if forced is not None:
@@ -302,10 +330,10 @@ def call(name, prompt, totals, stage, *, complexity=None, schema=None, avoid=(),
                 totals.setdefault("authors", set()).add(node.model)
         began = time.time()
         try:
-            failure, output = run_invocation(inv, name, cwd, label)
+            failure, output = run_invocation(inv, node.cli, name, cwd, label, totals)
         finally:
             inv.cleanup()
-        after = observe(node.cli, before) if cli.quota is not None else None
+        after = observe(node.cli) if cli.quota is not None else None
         log(f"{name} [{label}]: {time.time() - began:.0f}s, quota {describe(before)} -> {describe(after)}")
         answer = ""
         if not failure:
@@ -317,12 +345,16 @@ def call(name, prompt, totals, stage, *, complexity=None, schema=None, avoid=(),
             except routing.ParseError as error:
                 failure = f"unreadable output: {error}"
         if failure and QUOTA_WORDS.search(f"{failure} {output[-3000:]}"):
-            quota_switches += 1
+            if session_state is not None:
+                session_state.clear()
             with SCHED:
                 COOLDOWN[node.cli] = time.time() + CFG.cooldown_minutes * 60
-            log(f"  {node.cli} unavailable (quota or limit); cooling down {CFG.cooldown_minutes:g} minutes; moving to another node")
-            if quota_switches > 10:
-                raise Stop(f"{name}: quota kept running out")
+            esc = routing.escalate(CFG, node.id, level, snapshot(), PACER, now=time.time(), excluded_models=excluded)
+            if esc.node is not None:
+                forced = esc.node
+                log(f"  {node.cli} unavailable (quota or limit); cooling down {CFG.cooldown_minutes:g} minutes; escalating to {forced.id}")
+            else:
+                log(f"  {node.cli} unavailable (quota or limit); cooling down {CFG.cooldown_minutes:g} minutes; fresh-session retry ({excerpt(esc.blocked or 'no eligible edge')})")
             continue
         if not failure and not answer.strip():
             failure = "empty answer"
@@ -331,6 +363,8 @@ def call(name, prompt, totals, stage, *, complexity=None, schema=None, avoid=(),
             failure = "unreadable decision"
         if not failure:
             return (decision if schema else answer), node.model
+        if session_state is not None:
+            session_state.clear()
         failures += 1
         if failures >= tries:
             raise Stop(f"{name}: agent call failed: {excerpt(failure)}")
@@ -595,7 +629,6 @@ def code_waves(number, folder, rules, totals, approval):
              for task_id, task in plan.tasks.items() if task_id in todo}
     layered = tuple(tuple(task_id for task_id in wave if task_id in todo) for wave in plan.waves)
     subset = waves.Plan(tasks=tasks, waves=tuple(wave for wave in layered if wave))
-    head = git("rev-parse", "HEAD")
     execution = str(folder / "execution.md")
     branches = {}
     root = RUN / "workspaces" / f"{number}-{uuid.uuid4().hex[:8]}"
@@ -604,6 +637,8 @@ def code_waves(number, folder, rules, totals, approval):
 
     def worker(assignment):
         task, path = assignment.task, assignment.workspace
+        # The prior wave has already integrated before this worker is dispatched.
+        head = git("rev-parse", "HEAD")
         branch = f"sdd-task/{number}-{task.id}-{uuid.uuid4().hex[:8]}"
         git("worktree", "add", "-q", "-b", branch, str(path), head)
         branches[str(path)] = branch
@@ -616,6 +651,32 @@ def code_waves(number, folder, rules, totals, approval):
         commit = wgit(path, "rev-parse", "HEAD")
         if commit == head:
             return waves.WorkerResult(ok=False, error="worker made no commit")
+        if not is_ancestor(head, commit):
+            return waves.WorkerResult(ok=False, error="worker commit is not based on its wave HEAD")
+        evidence = subprocess.run(["git", "show", f"{commit}:{execution}"], capture_output=True, text=True)
+        if evidence.returncode:
+            return waves.WorkerResult(ok=False, error="worker commit has no task evidence")
+        entries = re.split(r"(?m)^#+ (?=T\d+-\d+)", evidence.stdout)
+        task_entries = [entry for entry in entries if re.search(r"(?m)^T\d+-\d+ —", entry)
+                        and re.search(r"(?m)^T" + re.escape(task.id[1:]) + r" —", entry)]
+        if not task_entries:
+            return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
+        task_entry = task_entries[-1]
+        if not re.search(r"(?m)^- \*\*Status:\*\* *`?SUCCESS`? *$", task_entry):
+            return waves.WorkerResult(ok=False, error="latest task evidence is not SUCCESS")
+        commit_match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`? *$", task_entry)
+        if not commit_match:
+            return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
+        task_commit = commit_match[1]
+        if not is_ancestor(head, task_commit) or not is_ancestor(task_commit, commit):
+            return waves.WorkerResult(ok=False, error="task evidence commit is outside the approved worker history")
+        checks = re.search(r"(?ms)^- \*\*Checks and results:\*\*(.*?)(?=^- \*\*|\Z)", task_entry)
+        check_text = checks[1] if checks else ""
+        expected_checks = [check for check in waves.BACKTICKED.findall(task.gate) if " " in check]
+        if not checks or not re.search(r"(?i)(?:pass|\bok\b|exit 0)", check_text) or any(
+            expected not in check_text for expected in expected_checks
+        ):
+            return waves.WorkerResult(ok=False, error="task lacks successful gate evidence")
         changed = tuple(line for line in wgit(path, "diff", "--name-only", head, commit).splitlines() if line != execution)
         return waves.WorkerResult(ok=True, commit=commit, changed_paths=changed)
 

@@ -70,7 +70,13 @@ if "then plan" in prompt:
     assert not re.search(r"\bfeature\s+\d{3}", prompt), "retired feature command in author prompt"
     if not (folder / "spec.md").exists():
         (folder / "spec.md").write_text(f"# SPEC — {item}\n\n**Status:** proposed\n")
-    if os.environ.get("FAKE_TWO_TASKS") == "1":
+    if os.environ.get("FAKE_TWO_WAVES") == "1":
+        tasks = (
+            f"- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n  - **Dependencies:** None.\n\n"
+            f"- **T{num}-02 — Deliver {item} part two.**\n  - **Write paths:** `app/{item}-b.txt`\n  - **Dependencies:** T{num}-01.\n\n"
+            f"## Execution waves\n\n- **Wave 1:** T{num}-01.\n- **Wave 2:** T{num}-02.\n"
+        )
+    elif os.environ.get("FAKE_TWO_TASKS") == "1":
         tasks = (
             f"- **T{num}-01 — Deliver {item}.**\n  - **Write paths:** `app/{item}.txt`\n\n"
             f"- **T{num}-02 — Deliver {item} part two.**\n  - **Write paths:** `app/{item}-b.txt`\n\n"
@@ -101,7 +107,9 @@ elif re.search(r"code (T\d+-\d+) agent=none", prompt):
     entry.write_text(
         existing + f"## {task} — Deliver {item} (attempt 1)\n\n"
         f"- **Status:** SUCCESS\n"
-        f"- **Commit:** {sha}\n\n"
+        f"- **Commit:** {sha}\n"
+        + ("" if os.environ.get("FAKE_INVALID_EVIDENCE") == task else "- **Checks and results:** `python3 .autopilot/check.py` → OK\n")
+        + "\n"
     )
     git("add", str(worker_folder / "execution.md"))
     git("commit", "-m", f"docs({task}): record execution")
@@ -1577,6 +1585,161 @@ time.sleep(600)
 
 
 class GenericRunnerTests(unittest.TestCase):
+    def _runner_fixture(self, tmp, script, **config_updates):
+        repo = pathlib.Path(tmp)
+        (repo / ".autopilot").mkdir(exist_ok=True)
+        fake = repo / "fake_cli.py"
+        fake.write_text(script)
+        config = claude_config("main", "true")
+        config["clis"]["claude"].update({
+            "command": ["python3", str(fake), "{prompt}"], "resume_command": ["python3", str(fake), "resume", "{prompt}", "{session}"],
+            "output_parser": {"type": "json_path", "reply": "result", "session_id": "session_id"},
+            "quota": {"command": ["python3", str(fake), "quota"], "regex": r"remaining (?P<remaining>\d+)",
+                      "reserve": 20, "timeout_seconds": 5},
+        })
+        config.update(config_updates)
+        (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+        return fake
+
+    def test_active_call_stops_on_reserve_and_unreadable_quota_and_enforces_item_deadline(self):
+        script = r'''import json, os, pathlib, sys, time
+mode = os.environ.get("FAKE_MODE", "reserve")
+if sys.argv[-1] == "quota":
+    if mode == "unreadable": print("no quota data")
+    else: print("remaining 15")
+elif sys.argv[-1] == "sleep":
+    time.sleep(5); print(json.dumps({"result":"done"}))
+else:
+    print(json.dumps({"result":"done"}))
+'''
+        for mode, expected in (("reserve", "reserve 20% reached"), ("unreadable", "quota unreadable")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                repo = pathlib.Path(td)
+                self._runner_fixture(repo, script, quota_poll_seconds=0.01)
+                probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True)
+inv=m.routing.build_invocation(m.CFG,"claude-cheap","sleep",run_dir=m.RUN)
+failure, output=m.run_invocation(inv,"claude","probe",None,"claude",{"start":time.time(),"waited":0})
+print(failure)
+'''
+                result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                        env={**os.environ, "SDD_RUN": str(repo / "run"), "FAKE_MODE": mode},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            self._runner_fixture(repo, script, item_minutes=1, quota_poll_seconds=100)
+            probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True); inv=m.routing.build_invocation(m.CFG,"claude-cheap","sleep",run_dir=m.RUN)
+failure, output=m.run_invocation(inv,"claude","probe",None,"claude",{"start":time.time()-61,"waited":0}); print(failure)
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("item time limit reached", result.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            fake = self._runner_fixture(repo, script, quota_poll_seconds=0.01)
+            config = json.loads((repo / ".autopilot/autopilot.json").read_text())
+            config["clis"]["claude"]["quota"] = "unlimited"
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(config))
+            probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True); m.read_cli=lambda name: (_ for _ in ()).throw(AssertionError("unlimited quota was read"))
+inv=m.routing.build_invocation(m.CFG,"claude-cheap","quick",run_dir=m.RUN)
+failure, output=m.run_invocation(inv,"claude","probe",None,"claude",{"start":time.time()-10**6,"waited":0})
+assert not failure, failure
+print(output)
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('"result": "done"', result.stdout)
+
+    def test_quota_events_have_no_hidden_switch_cap_and_failed_sessions_retry_fresh(self):
+        script = r'''import json, os, pathlib, sys
+counter=pathlib.Path(os.environ["FAKE_COUNTER"]); trace=pathlib.Path(os.environ["FAKE_TRACE"])
+if sys.argv[-1] == "quota": print("remaining 100")
+else:
+    n=int(counter.read_text())+1 if counter.exists() else 1; counter.write_text(str(n))
+    with trace.open("a") as handle: handle.write(("resume" if "old-session" in sys.argv else "fresh") + "\n")
+    mode=os.environ["FAKE_MODE"]
+    if mode == "quota-events" and n <= 11: print("429 quota"); sys.exit(1)
+    if mode == "retry" and n == 1: print("failed"); sys.exit(1)
+    print(json.dumps({"result":"ok", "session_id":"new-session"}))
+'''
+        for mode in ("quota-events", "retry"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                repo = pathlib.Path(td)
+                self._runner_fixture(repo, script, cooldown_minutes=0)
+                probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True)
+(m.RUN/"logbook.md").touch()
+state={"node":"claude-medium","id":"old-session"} if __import__("os").environ["FAKE_MODE"]=="retry" else {}
+answer, model=m.call("probe","run",{"start":time.time(),"waited":0},"plan",session_state=state,tries=2)
+print(answer,state)
+'''
+                result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                        env={**os.environ, "SDD_RUN": str(repo / "run"), "FAKE_MODE": mode,
+                                             "FAKE_COUNTER": str(repo / "calls"), "FAKE_TRACE": str(repo / "trace")},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if mode == "quota-events":
+                    self.assertEqual((repo / "calls").read_text(), "12")
+                else:
+                    # The first attempt resumes the recorded session; after its failure the retry starts fresh.
+                    self.assertEqual((repo / "trace").read_text().split(), ["resume", "fresh"])
+
+    def test_configured_attempts_are_the_only_failure_limit(self):
+        script = r'''import json, os, pathlib, sys
+counter=pathlib.Path(os.environ["FAKE_COUNTER"])
+if sys.argv[-1] == "quota": print("remaining 100")
+else:
+    n=int(counter.read_text())+1 if counter.exists() else 1; counter.write_text(str(n))
+    print("boom"); sys.exit(1)
+'''
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            self._runner_fixture(repo, script, cooldown_minutes=0)
+            probe = r'''import importlib.util, pathlib, sys, time
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.RUN.mkdir(parents=True,exist_ok=True); (m.RUN/"logbook.md").touch()
+try:
+    m.call("probe","run",{"start":time.time(),"waited":0},"plan",tries=3)
+    print("NO STOP")
+except m.Stop as error:
+    print("STOP", error)
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run"), "FAKE_COUNTER": str(repo / "calls")},
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("STOP", result.stdout)
+            self.assertEqual((repo / "calls").read_text(), "3")
+
+    def test_parallel_quota_samples_charge_each_observed_drop_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            self._runner_fixture(repo, "print('{}')\n")
+            probe = r'''import importlib.util, pathlib, sys
+spec=importlib.util.spec_from_file_location("runner",sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+Q=m.routing.QuotaReading; m.PACER=m.routing.Pacer(5)
+m.READINGS["claude"]=Q(100,None,100)
+sample=Q(95,None,101); m.update_quota("claude",sample); m.update_quota("claude",sample)
+assert m.PACER.consumed("claude",101)==5
+stale=Q(90,None,99); m.update_quota("claude",stale)
+assert m.READINGS["claude"]==sample and m.PACER.consumed("claude",101)==5
+'''
+            result = subprocess.run(["python3", "-c", probe, str(DELIVER_PY)], cwd=repo,
+                                    env={**os.environ, "SDD_RUN": str(repo / "run")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_legacy_configuration_is_rejected_before_side_effects(self):
         with tempfile.TemporaryDirectory() as td:
             repo = pathlib.Path(td)
@@ -1696,6 +1859,39 @@ assert m.redact('plain text') == 'plain text'
             logbook = (run / "logbook.md").read_text()
             self.assertIn("2 task(s) in 1 wave(s)", logbook)
             self.assertIn("T001-02 integrated", logbook)
+
+    def test_later_wave_sees_integrated_prerequisite_code(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, _, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                {"FAKE_TWO_WAVES": "1"})
+            subprocess.run(["sh", str(HOST_DELIVER), "001-sequential"], cwd=repo, env=env,
+                           capture_output=True, text=True, check=True)
+            second = (repo / "app/001-sequential-b.txt").read_text()
+            self.assertIn("001-sequential.txt", second)
+
+    def test_invalid_task_evidence_blocks_next_wave_and_keeps_integrated_work(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, _, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                {"FAKE_TWO_WAVES": "1", "FAKE_INVALID_EVIDENCE": "T001-02"})
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-preserve"], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((repo / "app/001-preserve.txt").exists())
+            self.assertFalse((repo / "app/001-preserve-b.txt").exists())
+
+    def test_missing_first_wave_evidence_prevents_dependent_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            _, repo, run, _, env = setup_project(tmp, "DELIVERY_PACE=end-of-run\nINTEGRATION_BRANCH=main\ndeliver_run() { :; }\n",
+                                                  {"FAKE_TWO_WAVES": "1", "FAKE_INVALID_EVIDENCE": "T001-01"})
+            result = subprocess.run(["sh", str(HOST_DELIVER), "001-first-fails"], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((repo / "app/001-first-fails.txt").exists())
+            self.assertFalse((repo / "app/001-first-fails-b.txt").exists())
+            self.assertIn("wave 1 did not complete", (run / "logbook.md").read_text())
 
 
 if __name__ == "__main__":

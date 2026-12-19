@@ -42,6 +42,7 @@ class Task:
     write_paths: tuple[str, ...]
     dependencies: tuple[str, ...] = ()
     complexity: int | None = None
+    gate: str = ""
 
 
 @dataclass(frozen=True)
@@ -168,7 +169,7 @@ def parse_plan(text: str) -> Plan:
             if not re.fullmatch(r"[1-4]", value):
                 raise WaveError(f"{task_id} complexity must be 1..4, got {value!r}")
             complexity = int(value)
-        tasks[task_id] = Task(task_id, titles[task_id], paths, deps, complexity)
+        tasks[task_id] = Task(task_id, titles[task_id], paths, deps, complexity, fields.get("Gate", ""))
 
     if not tasks:
         raise WaveError("plan declares no tasks")
