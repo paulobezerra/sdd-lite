@@ -538,7 +538,7 @@ def plan(item, folder, rules, totals, original=None):
         _, author = call(f"{number} spec+plan",
                          f"{{skill}} spec {number}, then plan {number}\n\n{rules}"
                          "This is the skill's autopilot run: in this one session follow the two command files in order and write spec.md and plan.md. "
-                         "One approver judges both together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
+                         "One approver judges both together afterwards, so go on to the next command leaving spec.md Status as proposed and plan.md Status as open or proposed, and never approve your own artifacts. " + extra,
                          totals, "plan" if attempt == 1 else "retry", session_state=draft_session, tries=CFG.plan_attempts)
         authors.add(author)
         authors.update(totals.get("authors", set()))
@@ -546,14 +546,14 @@ def plan(item, folder, rules, totals, original=None):
         if missing:
             raise Stop(f"not created: {', '.join(missing)}")
         written = {path: path.read_text() for path in paths}
-        if any(status(path) != "proposed" for path in paths):
-            raise Stop("author must leave spec and plan proposed")
+        if any(status(path).lower() == "approved" for path in paths):
+            raise Stop("author must not self-approve spec or plan")
         judged_head, judged_branch = git("rev-parse", "HEAD"), git("branch", "--show-current")
         try:
             answer, _ = call(f"{number} approver",
                          f"You are the independent approver. Read spec.md and plan.md in {folder}, original item {original} of the project backlog, replacement {item}, .sdd-lite/project-context.md, .sdd-lite/implementation.md and the files the plan touches. Do not edit anything. "
                          "Approve if both are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
-                         "Both are still proposed because you approve them together; this is not a defect. "
+                         "Both are still unapproved (proposed/open) because you approve them together; this is not a defect. "
                          "Reject an over-engineered plan: more tasks, layers or waves than the item needs, or a wave that is not genuinely parallel (its tasks must have disjoint write paths and no dependency on each other); list each such defect for revision. "
                          "Set mechanical to true only if the whole plan is repetitive work that needs no judgment, such as renames or boilerplate.",
                          totals, "approver", schema=SCHEMA, avoid=authors)
@@ -572,9 +572,9 @@ def plan(item, folder, rules, totals, original=None):
     if answer["mechanical"]:
         state_path(original, "mechanical").touch()
     for path, text in written.items():
-        text, count = re.subn(r"(\*\*Status:\*\* *)[^·\n]*?( *(?:·|\n))", r"\1approved\2", text, count=1)
+        text, count = re.subn(r"(\*\*Status:\*\* *)[^·\n]*?( *(?:·|\n|$))", r"\1approved\2", text, count=1)
         if not count:
-            raise Stop(f"{path} has no Status")
+            text = re.sub(r"^(# [^\n]*\n)", r"\1\n**Status:** approved\n", text, count=1) if text.startswith("# ") else f"**Status:** approved\n\n{text}"
         path.write_text(text)
     if not git("branch", "--show-current").startswith(f"spec/{number}"):
         raise Stop("the spec branch was not created")

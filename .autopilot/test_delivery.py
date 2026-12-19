@@ -1301,6 +1301,48 @@ with patch.object(m, 'call', call), patch.object(m, 'git', git), patch.object(m,
             result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_plan_accepts_any_unapproved_status_and_rejects_self_approval(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = pathlib.Path(td)
+            (repo / ".autopilot").mkdir()
+            (repo / ".autopilot/autopilot.json").write_text(json.dumps(claude_config("main", "true")))
+            script = r"""
+import importlib.util, pathlib, sys
+from unittest.mock import patch
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location('runner', __import__('sys').argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+folder = pathlib.Path('.sdd-lite/specs/001-test'); folder.mkdir(parents=True)
+run = pathlib.Path('run'); run.mkdir(); m.RUN = run
+def call_open(label, prompt, totals, tier, schema=None, avoid=None, **kwargs):
+    if schema:
+        return {'decision': 'approve', 'reason': '', 'mechanical': False}, 'reviewer-model'
+    (folder / 'spec.md').write_text('# SPEC\n\n**ID:** 001-test · **Status:** draft · **Date:** 2026-12-19\n')
+    (folder / 'plan.md').write_text('# PLAN\n\n**Spec:** [spec.md](spec.md) · **Date:** 2026-12-19 · **Status:** open\n')
+    return None, 'author-model'
+def call_self_approved(label, prompt, totals, tier, schema=None, avoid=None, **kwargs):
+    (folder / 'spec.md').write_text('# SPEC\n\n**Status:** proposed\n')
+    (folder / 'plan.md').write_text('# PLAN\n\n**Status:** approved\n')
+    return None, 'author-model'
+def git(*args):
+    if args[:2] == ('branch', '--show-current'): return 'spec/001-test'
+    if args[:2] == ('rev-parse', 'HEAD'): return 'head'
+    return ''
+with patch.object(m, 'call', call_open), patch.object(m, 'git', git), patch.object(m, 'commit'), patch.object(m, 'log'):
+    m.plan('001-test', folder, '', {})
+    assert '**Status:** approved' in (folder / 'spec.md').read_text()
+    assert '**Status:** approved' in (folder / 'plan.md').read_text()
+with patch.object(m, 'call', call_self_approved), patch.object(m, 'git', git), patch.object(m, 'commit'), patch.object(m, 'log'):
+    try:
+        m.plan('001-test', folder, '', {})
+    except m.Stop as error:
+        assert 'self-approve' in str(error)
+    else:
+        raise AssertionError('self-approved plan was accepted')
+"""
+            result = subprocess.run(["python3", "-c", script, str(DELIVER_PY)], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 class MigrationEntryGuardTests(unittest.TestCase):
     def test_rejected_layouts_stop_before_side_effects(self):
         for layout in ("legacy", "marker", "dual"):
