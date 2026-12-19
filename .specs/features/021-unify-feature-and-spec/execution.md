@@ -261,8 +261,8 @@
 - **Requirements / task / finding:** S021-05, S021-07; T021-14
 - **Status:** SUCCESS
 - **Agent:** worker
-- **Commit:** ace6609 (prior interrupted cutover: a922375)
-- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `.autopilot/test_delivery.py` (prior cutover in a922375 also changed these paths)
+- **Commit:** ace6609
+- **Changed paths:** `skills/sdd-lite/scripts/deliver.py`, `.autopilot/test_delivery.py` (prior interrupted cutover in `a922375` also changed these paths)
 - **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 11 tests including normal delivery, resume and guards. The focused delivery test failed before replacing the retired author invocation and passed afterward. `git diff --check` passed. T021-13 recorded SUCCESS.
 - **Decisions:** D-16 — Reject the retired author invocation in the ordinary fake-agent flow. Basis: T021-14 unified ordinary runner paths. Reason: the fixture detects a real invocation that would fail with the retired command. Alternatives: checking paths alone.
 - **Task review:** orchestrator; passed, zero correction rounds; full 11-test gate rerun and both commits reviewed
@@ -276,8 +276,8 @@
 - **Requirements / task / finding:** S021-05, S021-07; T021-24
 - **Status:** SUCCESS
 - **Agent:** worker
-- **Commit:** c365cbd, 664ebec
-- **Changed paths:** `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py`
+- **Commit:** 664ebec
+- **Changed paths:** `skills/sdd-lite/commands/autopilot.md`, `skills/sdd-lite/scripts/deliver.py`, `skills/sdd-lite/scripts/host-deliver.sh`, `.autopilot/test_delivery.py` (companion commit: `c365cbd`)
 - **Checks and results:** `python3 .autopilot/test_delivery.py` passed all 15 tests; focused `MappedReplacementTests` initially failed for unregistered branch-only legacy intake, then passed four cases covering retained and migrated history, pending mapping, changed seed rejection, distinct old approval, fresh approval and retry, dependent private readiness and failed batch hook. Mapped per-item fixture `python3 .autopilot/test_delivery.py MappedReplacementTests.test_mapped_per_item_records_original_only_after_verification` passed: hooks receive the original ID and replacement branch, verify the reviewed head and absence of a delivery marker before verification, and the marker is written afterward. `git diff --check` and Python compile passed.
 - **Decisions:** D-17 — Namespace mapped v2 state by both original and replacement IDs, and store batch private readiness separately from host-delivered markers. Basis: S021-05, S021-07 and T021-24. Reason: prevents legacy checkpoint reuse and lets batch dependents proceed without claiming host delivery. Alternatives: reusing numeric legacy markers. D-18 — Recognize historical completion only with a complete committed Review, integrated delivery marker and ancestry. Basis: S021-05. Reason: an intake alone does not establish completion. Alternatives: trusting status alone.
 - **Task review:** orchestrator; passed after one correction round; full 16-test gate rerun and changes reviewed
