@@ -1,6 +1,6 @@
-# REVIEW — <feature name>
+# REVIEW — <spec or bug name>
 
-**Source:** <feature: [feature.md](feature.md) · [spec.md](spec.md) · [plan.md](plan.md) | bug: [bug.md](bug.md)> · **Date:** YYYY-MM-DD · **Status:** <open | corrections pending | complete>
+**Source:** <spec: [spec.md](spec.md) · [plan.md](plan.md) | bug: [bug.md](bug.md)> · **Date:** YYYY-MM-DD · **Status:** <open | corrections pending | complete>
 
 ## Baseline and limits
 
@@ -24,4 +24,4 @@
 
 ## Conclusion
 
-<Feature state, verified gate, blockers (open `R-NN` and blocking `P-NN`), and limits. Do not claim an unrun test passed.>
+<Spec or Bug state, verified gate, blockers (open `R-NN` and blocking `P-NN`), and limits. Do not claim an unrun test passed.>

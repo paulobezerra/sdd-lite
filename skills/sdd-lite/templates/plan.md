@@ -1,6 +1,6 @@
-# PLAN — <feature name>
+# PLAN — <spec name>
 
-**Feature:** [feature.md](feature.md) · **Spec:** [spec.md](spec.md) · **Date:** YYYY-MM-DD · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** YYYY-MM-DD · **Status:** open
 
 ## Delivery strategy
 
@@ -29,7 +29,7 @@
 
 ## Risks and final verification
 
-<migration, compatibility, security, operations, or browser behavior that needs an integrated test on feature completion; omit if tasks already cover it>
+<migration, compatibility, security, operations, or browser behavior that needs an integrated test on spec completion; omit if tasks already cover it>
 
 <Before Code, check that every Spec requirement appears in at least one task and every task delivers an identifiable requirement. Record only real gaps or dependencies between increments.>
 

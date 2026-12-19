@@ -1,11 +1,13 @@
 # SDD Lite · Plan
 
-Turn `spec.md` into deliverable `TNNN-XX` tasks. Read `.specs/project-context.md` (if missing, suggest `$sdd-lite init`), [workflow](../guidelines/workflow.md), [template](../templates/plan.md), Feature, Spec, and relevant code/tests. End after Plan unless later stages were explicitly requested and their gates pass.
+**Migration guard (first):** Before reading project configuration, setup, writes, locks, hooks, fetches or branch operations, inspect the project root for `.sdd-lite-migration.json`, `.specs/` and `.sdd-lite/` (including symlinks). If the marker exists, stop and direct the user to `$sdd-lite init` to resume migration. If only `.specs/` exists, stop and direct the user to `$sdd-lite init`. If both roots exist without the marker, stop and direct the user to collision recovery; preserve both roots. A new-only or fresh root proceeds. Never perform setup or other side effects on a rejected layout.
+
+Turn `spec.md` into deliverable `TNNN-XX` tasks. Resolve `.sdd-lite/specs/NNN-name/spec.md`; read `.sdd-lite/project-context.md` (if missing, suggest `$sdd-lite init`), `.sdd-lite/implementation.md`, [workflow](../guidelines/workflow.md), [template](../templates/plan.md), the unified Spec, and relevant code/tests. End after Plan unless later stages were explicitly requested and their gates pass.
 
 ## 1. Prerequisites
 
-1. Require `spec.md` `Status: approved` (or an authorized `autopilot` joint draft with `proposed` Spec). Always run the Spec readiness check: if "Open product questions" is not `None` or "Credentials, permissions, and access" has an incomplete item, stop, list blockers, and return to Spec (legacy approved Specs without the credentials section count as `None` unless a task needs a credential, recorded as a pending upstream gap).
-2. Confirm technical choice, requirement IDs, and observable acceptance criteria. Check conflicts with Feature, code, `project-context.md`, and `.specs/implementation.md` without editing Feature or Spec. Never reference or reuse POC code or `poc/…` branches—only recorded Spec decisions apply. Record any deviation and impact in Plan, ask explicit approval for contract changes, and keep affected dependencies pending.
+1. Require `spec.md` `Status: approved` (or an authorized `autopilot` joint draft with `proposed` Spec; its independent joint approval of Spec and Plan is still required before Code). Always run the Spec readiness check: if "Open product questions" is not `None`, any business/scope/technology decision is unresolved, "Credentials, permissions, and access" has an incomplete item, or a POC lacks its record, go/no-go, or result decision, stop, list blockers, and return to Spec. An approved but unready Spec is blocked.
+2. Confirm technical choice, requirement IDs, and observable acceptance criteria. Check conflicts with code, `project-context.md`, and `.sdd-lite/implementation.md` without editing Spec. Never reference or reuse POC code or `poc/…` branches—only recorded Spec decisions apply. Record any deviation and impact in Plan, ask explicit approval for contract changes, and keep affected dependencies pending.
 3. Inventory affected layers/consumers/risks (data/migration, domain, API, UI, security, operations); omit untouched layers.
 
 ## 2. Slice into tasks

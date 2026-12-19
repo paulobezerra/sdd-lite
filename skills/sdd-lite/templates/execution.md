@@ -4,7 +4,7 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 
 ## TNNN-01 — <task or finding title> (attempt 1)
 
-- **Kind:** feature task | bug task | Review correction
+- **Kind:** spec task | bug task | Review correction
 - **Requirements / task / finding:** <linked IDs>
 - **Status:** PENDING | SUCCESS
 - **Agent:** <worker subagent name> | none (orchestrator, user-authorized)

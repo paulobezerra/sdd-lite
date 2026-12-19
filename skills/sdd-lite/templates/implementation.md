@@ -2,7 +2,7 @@
 
 **Updated:** YYYY-MM-DD · **Origin:** <observed in code | decided with the user | both>
 
-Starting point for Spec, Code, Bug and Review; the feature Spec defines the contract and justifies exceptions. Each rule carries its **status**: `observed` (found in code/tests, cite the evidence), `decided` (confirmed by the user, with date), or `assumption` (unconfirmed; do not enforce in Review). Keep rules short and testable; drop sections that do not apply. Stack, commands and structure live in [project-context.md](project-context.md), not here.
+Starting point for Spec, Code, Bug and Review; the unified Spec defines the contract and justifies exceptions. Each rule carries its **status**: `observed` (found in code/tests, cite the evidence), `decided` (confirmed by the user, with date), or `assumption` (unconfirmed; do not enforce in Review). Keep rules short and testable; drop sections that do not apply. Stack, commands and structure live in [project-context.md](project-context.md), not here.
 
 ## Boundaries and composition
 

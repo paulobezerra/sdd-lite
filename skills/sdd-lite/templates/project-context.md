@@ -32,9 +32,17 @@
 
 - **Project backlog:** <enabled | disabled | unresolved>
 - **Backlog path:** <project-relative path when enabled; preserve a previously recorded path when disabled>
-- **Feature PR drafts:** <enabled | disabled | unresolved>
+- **Spec PR drafts:** <enabled | disabled | unresolved>
 
-<Init resolves each preference independently and saves each answer immediately. Translate labels and values into the artifact language while keeping their meaning explicit. Omit an unknown backlog path rather than inventing one. A missing preference or unresolved value is not a decline. Feature Review owns enabled PR drafts; Init never creates one.>
+<Preserve the meaning and value of an existing legacy Feature PR drafts preference on migration. Init resolves each preference independently and saves each answer immediately. Translate labels and values into the artifact language while keeping their meaning explicit. Omit an unknown backlog path rather than inventing one. A missing preference or unresolved value is not a decline. Spec Review owns enabled PR drafts; Init never creates one.>
+
+## Legacy replacement mappings
+
+<Only when a backlog-derived legacy item restarts. One row per original and per replacement; store the full seed SHA. Refine changes readiness from pending to ready only after its checks. Preserve original backlog text and ID.>
+
+| Original backlog ID | Replacement spec ID | Seed commit | Readiness |
+|---|---|---|---|
+| <full original ID> | <full replacement ID> | <full SHA> | pending |
 
 ## Conventions
 

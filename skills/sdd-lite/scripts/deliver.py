@@ -5,6 +5,7 @@ Configuration: .autopilot/autopilot.json. Run files: $SDD_RUN (default /workspac
 `origin` is a private bare repository in the run folder; nothing here reaches the user's remote.
 """
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -17,6 +18,21 @@ import sys
 import time
 import tempfile
 import uuid
+
+def guard_migration_layout():
+    """Reject incomplete or unexplained legacy layouts before configuration or I/O."""
+    marker = os.path.lexists(".sdd-lite-migration.json")
+    legacy = os.path.lexists(".specs")
+    current = os.path.lexists(".sdd-lite")
+    if marker or (legacy and not current):
+        print("Migration required or interrupted; run $sdd-lite init.", file=sys.stderr)
+        raise SystemExit(1)
+    if legacy and current:
+        print("Layout collision: both .specs and .sdd-lite exist; resolve the collision before retrying.", file=sys.stderr)
+        raise SystemExit(1)
+
+
+guard_migration_layout()
 
 RUN = pathlib.Path(os.environ.get("SDD_RUN", "/workspace/run"))
 PRIVATE, LOG = RUN / "private.git", RUN / "logbook.md"
@@ -31,10 +47,31 @@ API_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_
 SCHEMA = {"type": "object", "properties": {"decision": {"enum": ["approve", "revise", "block"]}, "reason": {"type": "string"}, "mechanical": {"type": "boolean"}},
           "required": ["decision", "reason", "mechanical"], "additionalProperties": False}
 EXHAUSTED = {}
+BOOTSTRAP_ITEM = "021-unify-feature-and-spec"  # the v1 release bootstrap item, imported before selection (S021-07)
+BOOTSTRAP_BRANCH = f"feature/{BOOTSTRAP_ITEM}"
 
 
 class Stop(Exception):
     pass
+
+
+def release_slug(branch):
+    """Return the stable release draft folder name for a valid Git branch."""
+    if not isinstance(branch, str) or not branch or subprocess.run(
+        ["git", "check-ref-format", "--branch", branch], capture_output=True
+    ).returncode or subprocess.run(
+        ["git", "check-ref-format", "refs/heads/" + branch], capture_output=True
+    ).returncode:
+        raise Stop("integration_branch must be a valid Git branch")
+    name = branch.removeprefix("release/").lower()
+    name = re.sub(r"[^a-z0-9._-]+", "-", name).strip(".-")
+    slug = "release-" + name
+    if not name or len(slug) > 100:
+        raise Stop("integration_branch yields an empty or overlong release draft name")
+    return slug
+
+
+RELEASE_SLUG = release_slug(BASE)
 
 
 def redact(text):
@@ -374,6 +411,105 @@ def call(name, prompt, totals, tier, schema=None, avoid=(), session_state=None):
 
 # Delivery
 
+# Legacy work is discovered from committed integration and retained branch trees.
+def tree_file(ref, path):
+    result = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def review_complete(review):
+    """A Review is complete when its status says so and no finding remains open."""
+    if not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+        return False
+    return not re.search(r"(?i)\*\*Status:\*\*\s*(?:open|pending|corrections pending)\b", review.split("## Findings", 1)[-1])
+
+
+def historical_completion(item, ref, legacy_id):
+    """A committed complete review plus an integrated delivery marker proves old work."""
+    marker = RUN / f"{item[:3]}.delivered"
+    if not marker.is_file():
+        return False
+    sha = marker.read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or not is_ancestor(sha, f"refs/heads/{BASE}"):
+        return False
+    root = ".sdd-lite/specs" if ref == f"refs/heads/{BASE}" else ".specs/features"
+    if not review_complete(tree_file(ref, f"{root}/{legacy_id}/review.md") or ""):
+        return False
+    return ref == f"refs/heads/{BASE}" or is_ancestor(ref, sha)
+
+
+def replacement_for(item):
+    context = tree_file(f"refs/heads/{BASE}", ".sdd-lite/project-context.md") or ""
+    rows = []
+    section = context.split("## Legacy replacement mappings", 1)[-1].split("\n## ", 1)[0] if "## Legacy replacement mappings" in context else ""
+    for line in section.splitlines():
+        cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 4 and re.fullmatch(r"\d{3}-[A-Za-z0-9._-]+", cells[0]):
+            rows.append(cells)
+    if len({row[0] for row in rows}) != len(rows) or len({row[1] for row in rows}) != len(rows):
+        raise Stop("conflicting legacy replacement mappings")
+    mapping = next((row for row in rows if row[0] == item), None)
+    refs = git("for-each-ref", "--format=%(refname:short)", "refs/heads/feature/").splitlines()
+    matches = []
+    for ref in refs:
+        listing = git("ls-tree", "-r", "--name-only", ref, "--", ".specs/features/").splitlines()
+        candidates = [path for path in listing if re.fullmatch(r"\.specs/features/[^/]+/feature\.md", path)]
+        found = False
+        for path in candidates:
+            legacy_id = path.split("/")[2]
+            content = tree_file(ref, path) or ""
+            if legacy_id == item or re.search(r"(?m)^\*\*Original backlog ID:\*\*\s*`?" + re.escape(item) + r"`?\s*$", content):
+                matches.append((ref, legacy_id, content)); found = True
+        if ref == f"feature/{item}" and not found:
+            raise Stop(f"retained legacy branch {ref} has no readable intake")
+    integration = f"refs/heads/{BASE}"
+    for path in git("ls-tree", "-r", "--name-only", integration, "--", ".sdd-lite/specs/").splitlines():
+        if not re.fullmatch(r"\.sdd-lite/specs/[^/]+/feature\.md", path):
+            continue
+        legacy_id = path.split("/")[2]
+        content = tree_file(integration, path) or ""
+        if legacy_id == item or re.search(r"(?m)^\*\*Original backlog ID:\*\*\s*`?" + re.escape(item) + r"`?\s*$", content):
+            matches.append((integration, legacy_id, content))
+    if len({(legacy_id, content) for _, legacy_id, content in matches}) > 1:
+        raise Stop("ambiguous legacy work: " + ", ".join(ref for ref, _, _ in matches))
+    if matches and not mapping:
+        if not all(historical_completion(item, ref, legacy_id) for ref, legacy_id, _ in matches):
+            raise Stop(f"{item}: unfinished legacy work requires a registered replacement and Refine")
+    if not mapping:
+        return item, None
+    if not matches:
+        raise Stop(f"{item}: replacement mapping has no matching legacy intake")
+    original, replacement, seed, readiness = mapping
+    if not re.fullmatch(r"\d{3}-[A-Za-z0-9._-]+", replacement) or not re.fullmatch(r"[0-9a-f]{40}", seed) or readiness != "ready":
+        raise Stop(f"{item}: invalid or unready legacy replacement mapping")
+    return replacement, seed
+
+
+def state_path(item, suffix):
+    replacement, seed = replacement_for(item)
+    key = f"v2-{item}--{replacement}" if seed else item[:3]
+    return RUN / f"{key}.{suffix}"
+
+
+def verify_seed(item, replacement, seed):
+    branch = f"spec/{replacement}"
+    if git("rev-parse", "--verify", f"refs/heads/{branch}") != seed:
+        raise Stop(f"{item}: replacement head differs from pinned seed")
+    parents = git("rev-list", "--parents", "-n", "1", seed).split()
+    if len(parents) != 2 or not is_ancestor(parents[1], f"refs/heads/{BASE}"):
+        raise Stop(f"{item}: invalid replacement seed parent")
+    if tree_file(parents[1], ".sdd-lite/project-context.md") is None or subprocess.run(["git", "cat-file", "-e", f"{parents[1]}:.specs"], capture_output=True).returncode == 0 or tree_file(parents[1], ".sdd-lite-migration.json") is not None:
+        raise Stop(f"{item}: seed parent is not a migrated integration commit")
+    path = f".sdd-lite/specs/{replacement}/spec.md"
+    if git("diff-tree", "--no-commit-id", "--name-status", "-r", seed).splitlines() != [f"A\t{path}"]:
+        raise Stop(f"{item}: seed must contain only its proposed spec")
+    content = tree_file(seed, path) or ""
+    if not re.search(r"\*\*Status:\*\*\s*proposed\b", content) or not re.search(r"(?m)^\*\*Original backlog ID:\*\*\s*`?" + re.escape(item) + r"`?\s*$", content):
+        raise Stop(f"{item}: replacement seed lacks proposed status or original backlink")
+    if git("status", "--porcelain"):
+        raise Stop(f"{item}: replacement seed requires a clean checkout")
+
+
 def status(path):
     found = re.search(r"\*\*Status:\*\* *([^·\n]+)", path.read_text()) if path.exists() else None
     return found[1].strip() if found else "missing"
@@ -426,14 +562,15 @@ def commit(message, paths):
         git("commit", "-qm", message, "--only", "--", *map(str, paths))
 
 
-def plan(item, folder, rules, totals):
-    number, paths = item[:3], [folder / f"{stage}.md" for stage in ("feature", "spec", "plan")]
-    authors, draft_session, extra = set(), {}, "The three artifacts already exist; complete and revise them. " if paths[0].exists() else ""
+def plan(item, folder, rules, totals, original=None):
+    original = original or item
+    number, paths = item[:3], [folder / f"{stage}.md" for stage in ("spec", "plan")]
+    authors, draft_session, extra = set(), {}, "The two artifacts already exist; complete and revise them. " if paths[0].exists() else ""
     for attempt in (1, 2, 3):
-        _, author = call(f"{number} feature+spec+plan",
-                         f"{{skill}} feature {number}, then spec {number}, then plan {number}\n\n{rules}"
-                         "This is the skill's autopilot run: in this one session follow the three command files in order and write feature.md, spec.md and plan.md. "
-                         "One approver judges the three together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
+        _, author = call(f"{number} spec+plan",
+                         f"{{skill}} spec {number}, then plan {number}\n\n{rules}"
+                         "This is the skill's autopilot run: in this one session follow the two command files in order and write spec.md and plan.md. "
+                         "One approver judges both together afterwards, so go on to the next command with every Status left as proposed, and never approve your own artifacts. " + extra,
                          totals, "top" if attempt == 3 else CONFIG.get("author_row", "strong"), session_state=draft_session)
         authors.add(author)
         authors.update(totals.get("authors", set()))
@@ -441,12 +578,14 @@ def plan(item, folder, rules, totals):
         if missing:
             raise Stop(f"not created: {', '.join(missing)}")
         written = {path: path.read_text() for path in paths}
+        if any(status(path) != "proposed" for path in paths):
+            raise Stop("author must leave spec and plan proposed")
         judged_head, judged_branch = git("rev-parse", "HEAD"), git("branch", "--show-current")
         try:
             answer, _ = call(f"{number} approver",
-                         f"You are the independent approver. Read feature.md, spec.md and plan.md in {folder}, item {number} of the project backlog, .specs/project-context.md, .specs/implementation.md and the files the plan touches. Do not edit anything. "
-                         "Approve if the three are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
-                         "The three are still proposed because you approve them together; this is not a defect. "
+                         f"You are the independent approver. Read spec.md and plan.md in {folder}, original item {original} of the project backlog, replacement {item}, .sdd-lite/project-context.md, .sdd-lite/implementation.md and the files the plan touches. Do not edit anything. "
+                         "Approve if both are complete and consistent with each other and with the decided backlog. Choose revise only for concrete defects that would cause a wrong delivery, including a backlog decision left out, work the backlog did not ask for, a task that joins behaviors that can be delivered apart, or a task that leaves a decision to Code, and list them all; never ask for revision because the Spec is detailed; block only if a user decision is indispensable. "
+                         "Both are still proposed because you approve them together; this is not a defect. "
                          "Set mechanical to true only if the whole plan is repetitive work that needs no judgment, such as renames or boilerplate.",
                          totals, "top", SCHEMA, authors)
         finally:
@@ -459,29 +598,46 @@ def plan(item, folder, rules, totals):
         if answer["decision"] == "approve":
             break
         if answer["decision"] == "block" or attempt == 3:
-            raise Stop("feature, spec and plan not approved")
-        extra = "The three artifacts already exist; revise them as the approver asked: " + reason
+            raise Stop("spec and plan not approved")
+        extra = "The two artifacts already exist; revise them as the approver asked: " + reason
     if answer["mechanical"]:
-        (RUN / f"{number}.mechanical").touch()
+        state_path(original, "mechanical").touch()
     for path, text in written.items():
         text, count = re.subn(r"(\*\*Status:\*\* *)[^·\n]*?( *(?:·|\n))", r"\1approved\2", text, count=1)
         if not count:
             raise Stop(f"{path} has no Status")
         path.write_text(text)
-    if not git("branch", "--show-current").startswith(f"feature/{number}"):
-        raise Stop("the feature branch was not created")
-    commit(f"docs({number}): approve feature, spec and plan", paths)
-    (RUN / f"{number}.approval").write_text(git("rev-parse", "HEAD"))
-    (RUN / f"{number}.owner").write_text(json.dumps({"branch": git("branch", "--show-current"), "head": git("rev-parse", "HEAD")}))
+    if not git("branch", "--show-current").startswith(f"spec/{number}"):
+        raise Stop("the spec branch was not created")
+    commit(f"docs({number}): approve spec and plan", paths)
+    state_path(original, "approval").write_text(git("rev-parse", "HEAD"))
+    state_path(original, "owner").write_text(json.dumps({"branch": git("branch", "--show-current"), "head": git("rev-parse", "HEAD")}))
 
 
-def deliver(item, totals, defer_integrate=False):
-    number, folder = item[:3], pathlib.Path(".specs/features", item)
-    rules = (f"You run unattended; nobody can answer questions. Backlog item {number} is ready: the user already approved its decisions and delegated stage approval to a separate approver. "
+def verify_approved_snapshot(folder, approval):
+    for stage in ("spec", "plan"):
+        path = folder / f"{stage}.md"
+        if git("show", f"{approval}:{path}") != path.read_text().strip():
+            raise Stop("approved snapshot changed")
+
+
+def deliver(item, totals, defer_integrate=False, host_batch=False):
+    replacement, seed = replacement_for(item)
+    number, folder = replacement[:3], pathlib.Path(".sdd-lite/specs", replacement)
+    rules = (f"Original backlog ID: {item}; replacement spec ID: {replacement}. "
+             f"You run unattended; nobody can answer questions. Backlog item {item} is ready: the user already approved its decisions and delegated stage approval to a separate approver. "
              "Decide the remaining technical details yourself, choosing the simplest solution, and record them. Deliver only what the item asks. "
              "Local commits are authorized; never push. Keep the `**Status:**` field and its values in English. Do only what is requested here. ")
-    branch = git("branch", "--list", f"feature/{number}-*", "--format=%(refname:short)").split("\n")[0]
-    owner = RUN / f"{number}.owner"
+    branch = git("branch", "--list", f"spec/{number}-*", "--format=%(refname:short)").split("\n")[0]
+    owner = state_path(item, "owner")
+    if seed and branch != f"spec/{replacement}":
+        raise Stop(f"{item}: registered replacement branch is missing or ambiguous")
+    if seed and branch and not owner.exists():
+        for suffix in ("approval", "mechanical", "ready-to-deliver", "private-ready", "delivered"):
+            if state_path(item, suffix).exists():
+                raise Stop(f"{item}: replacement has an existing checkpoint")
+        verify_seed(item, replacement, seed)
+        owner.write_text(json.dumps({"branch": branch, "head": seed}))
     if branch:
         if not owner.exists():
             raise Stop("retained branch is not owned by this run")
@@ -496,25 +652,22 @@ def deliver(item, totals, defer_integrate=False):
                 subprocess.run(["git", "merge", "--abort"], capture_output=True)
                 raise Stop(f"{branch} conflicts with the delivered items")
     else:
-        branch = f"feature/{item}"
+        branch = f"spec/{replacement}"
         git("switch", "-q", "-c", branch, f"origin/{BASE}")
         owner.write_text(json.dumps({"branch": branch, "head": git("rev-parse", "HEAD")}))
     # The approval is this script's own commit; a Status written by an author does not count.
-    approval = RUN / f"{number}.approval"
+    approval = state_path(item, "approval")
     if not approval.exists():
-        plan(item, folder, rules, totals)
+        plan(replacement, folder, rules, totals, original=item)
     elif not is_ancestor(approval.read_text().strip(), "HEAD"):
         raise Stop("approved snapshot is not an ancestor")
-    for stage in ("feature", "spec", "plan"):
-        path = folder / f"{stage}.md"
-        if git("show", f"{approval.read_text().strip()}:{path}") != path.read_text().strip():
-            raise Stop("approved snapshot changed")
+    verify_approved_snapshot(folder, approval.read_text().strip())
     for attempt in (1, 2):
         if not pending_tasks(folder):
             break
         # One task needs no orchestrator, worker or task review: the independent Review follows.
         direct = len(tasks_of(folder)) == 1
-        tier = "top" if attempt == 2 else "cheap" if (RUN / f"{number}.mechanical").exists() else "medium"
+        tier = "top" if attempt == 2 else "cheap" if state_path(item, "mechanical").exists() else "medium"
         totals["worker"] = not direct
         call(f"{number} code", f"{{skill}} code all {number} agent={'none' if direct else '{worker}'}\n\n{rules}Finish every task before ending."
              + (" The plan has a single task: implement it yourself and skip the separate task review." if direct else ""), totals, tier)
@@ -560,10 +713,7 @@ def deliver(item, totals, defer_integrate=False):
         state, failure = status(folder / "review.md"), gate()
         if state == "complete" and re.search(r"(?i)\*\*Status:\*\*\s*(?:open|pending|corrections pending)\b", review_path.read_text().split("## Findings", 1)[-1]):
             raise Stop("complete review has open findings")
-        for stage in ("feature", "spec", "plan"):
-            path = folder / f"{stage}.md"
-            if git("show", f"{approval.read_text().strip()}:{path}") != path.read_text().strip():
-                raise Stop("approved snapshot changed")
+        verify_approved_snapshot(folder, approval.read_text().strip())
         if git("status", "--porcelain"):
             raise Stop("quality gate changed the worktree")
         log(f"  review {state}; quality gate: {failure or 'OK'}")
@@ -575,16 +725,17 @@ def deliver(item, totals, defer_integrate=False):
     if defer_integrate:
         head = git("rev-parse", "HEAD")
         branch = git("branch", "--show-current")
-        (RUN / f"{number}.ready-to-deliver").write_text(json.dumps({"item": item, "branch": branch, "head": head}))
+        state_path(item, "ready-to-deliver").write_text(json.dumps({"item": item, "branch": branch, "head": head}))
         log(f"{item}: READY_FOR_DELIVERY ({branch} {head[:7]})")
     else:
         private_update(git("rev-parse", "HEAD"))
-        (RUN / f"{number}.delivered").write_text(git("rev-parse", "HEAD"))
+        state_path(item, "private-ready" if host_batch else "delivered").write_text(git("rev-parse", "HEAD"))
 
 
 def checkpoint(item, dry_run=False):
-    number, folder = item[:3], pathlib.Path(".specs/features", item)
-    owner = RUN / f"{number}.owner"
+    replacement, _ = replacement_for(item)
+    number, folder = replacement[:3], pathlib.Path(".sdd-lite/specs", replacement)
+    owner = state_path(item, "owner")
     if not owner.exists():
         return
     ownership = json.loads(owner.read_text())
@@ -633,7 +784,7 @@ def prepare(items):
     if changes:
         owned = False
         for item in items:
-            marker = RUN / f"{item[:3]}.owner"
+            marker = state_path(item, "owner")
             if marker.exists():
                 info = json.loads(marker.read_text())
                 owned = owned or (info["branch"] == branch and is_ancestor(info["head"], "HEAD"))
@@ -641,7 +792,7 @@ def prepare(items):
             problems.append("the project has uncommitted changes")
         else:
             try:
-                checkpoint(next(item for item in items if (RUN / f"{item[:3]}.owner").exists() and json.loads((RUN / f"{item[:3]}.owner").read_text())["branch"] == branch), dry_run=True)
+                checkpoint(next(item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch), dry_run=True)
             except Stop:
                 problems.append("uncommitted changes are outside the owned item scope")
     if pathlib.Path(git("remote", "get-url", "origin").removeprefix("file://")).resolve() != PRIVATE.resolve():
@@ -708,7 +859,7 @@ def is_private_ancestor(older, newer=None):
 
 
 def delivered(item):
-    marker = RUN / f"{item[:3]}.delivered"
+    marker = state_path(item, "delivered")
     if not marker.exists():
         return False
     sha = marker.read_text().strip()
@@ -717,6 +868,23 @@ def delivered(item):
     if private_has_base():
         return is_private_ancestor(sha)
     return is_ancestor(sha, f"origin/{BASE}")
+
+
+def privately_ready(item):
+    marker = state_path(item, "private-ready")
+    return marker.exists() and bool(marker.read_text().strip()) and private_has_base() and is_private_ancestor(marker.read_text().strip())
+
+
+def cmd_mark_batch_delivered(args):
+    for argument in args:
+        item = argument.partition(":")[0]
+        if privately_ready(item):
+            marker = state_path(item, "private-ready")
+            state_path(item, "delivered").write_text(marker.read_text())
+            marker.unlink()
+        elif not delivered(item):
+            raise Stop(f"{item}: missing private readiness")
+    return 0
 
 
 def cmd_is_delivered(args):
@@ -733,7 +901,7 @@ def cmd_ready_info(args):
         return 1
     item = args[0].partition(":")[0]
     number = item[:3]
-    ready_file = RUN / f"{number}.ready-to-deliver"
+    ready_file = state_path(item, "ready-to-deliver")
     if not ready_file.exists():
         print(f"{item}: missing {ready_file}", file=sys.stderr)
         return 1
@@ -741,7 +909,7 @@ def cmd_ready_info(args):
         data = json.loads(ready_file.read_text())
         branch = data["branch"]
         head = data["head"]
-        if data.get("item") != item or not isinstance(branch, str) or not branch.startswith(f"feature/{number}-") or not isinstance(head, str):
+        if data.get("item") != item or not isinstance(branch, str) or not branch == f"spec/{replacement_for(item)[0]}" or not isinstance(head, str):
             raise ValueError("invalid ready-to-deliver metadata")
         git("rev-parse", "--verify", f"{head}^{{commit}}")
     except (OSError, ValueError, KeyError, TypeError, Stop) as error:
@@ -767,9 +935,358 @@ def cmd_mark_delivered(args):
     remote_tip = remote.stdout.strip() if remote.returncode == 0 else ""
     target = remote_tip if (remote_tip and remote_tip != old and is_ancestor(old, remote_tip)) else head_sha
     private_update(target)
-    (RUN / f"{number}.delivered").write_text(target)
-    (RUN / f"{number}.ready-to-deliver").unlink(missing_ok=True)
+    state_path(item, "delivered").write_text(target)
+    state_path(item, "ready-to-deliver").unlink(missing_ok=True)
     log(f"{item}: MARKED_DELIVERED ({target[:7]})")
+    return 0
+
+
+def delivery_sections(args):
+    if not args:
+        raise Stop("delivery summary needs at least one item")
+    sections = []
+    for argument in args:
+        item, separator, expected_head = argument.partition("=")
+        replacement, _ = replacement_for(item)
+        branch = f"spec/{replacement}"
+        head = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+        if separator and head != git("rev-parse", "--verify", f"{expected_head}^{{commit}}"):
+            raise Stop(f"{item}: reviewed head changed before hook")
+        if not separator and not (delivered(item) or privately_ready(item)):
+            raise Stop(f"{item}: missing reviewed delivery evidence")
+        review_path = f".sdd-lite/specs/{replacement}/review.md"
+        review = tree_file(head, review_path)
+        if not review or not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+            raise Stop(f"{item}: committed complete Review is missing")
+        if git("log", "-1", "--format=%H", head, "--", review_path) != head:
+            raise Stop(f"{item}: branch advanced after Review")
+        summary = f"## {item}\n\nBranch: `{branch}`\nReviewed commit: `{head}`\n\n{review.rstrip()}\n"
+        sections.append({"item": item, "review": review, "pr": "# Delivery summary\n\n" + summary})
+    return sections
+
+
+def collect_local_draft_evidence(requested_items):
+    entries = []
+    seen = set()
+    for item in requested_items:
+        if item in seen:
+            continue
+        seen.add(item)
+        marker = state_path(item, "delivered")
+        if not marker.exists() or not marker.read_text().strip():
+            raise Stop(f"{item}: missing local delivery marker for draft")
+        marker_sha = marker.read_text().strip()
+        if not private_has_base() or not is_private_ancestor(marker_sha):
+            raise Stop(f"{item}: delivery marker is not reachable from private {BASE}")
+        replacement, _ = replacement_for(item)
+        branch = f"spec/{replacement}"
+        head = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+        if not is_private_ancestor(head):
+            raise Stop(f"{item}: reviewed commit {head[:7]} is not reachable from private {BASE}")
+        review_path = f".sdd-lite/specs/{replacement}/review.md"
+        review = tree_file(head, review_path)
+        if not review or not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+            raise Stop(f"{item}: committed complete Review is missing")
+        if git("log", "-1", "--format=%H", head, "--", review_path) != head:
+            raise Stop(f"{item}: branch advanced after Review")
+        entries.append({
+            "item": item,
+            "replacement": replacement if replacement != item else None,
+            "branch": branch,
+            "head": head,
+            "review_result": "complete",
+            "review": review.rstrip(),
+            "evidence": f"direct local delivery; private `refs/heads/{BASE}` contains `{head}` (marker `{marker_sha}`)",
+        })
+    return entries
+
+
+def render_consolidated_draft(entries, mode_label):
+    lines = [
+        f"# release: consolidated delivery draft ({BASE})",
+        "",
+        "## Delivered changes",
+        "",
+    ]
+    for entry in entries:
+        lines.append(f"### {entry['item']}")
+        lines.append("")
+        if entry.get("replacement"):
+            lines.append(f"- **Replacement spec:** `{entry['replacement']}`")
+        lines.append(f"- **Branch:** `{entry['branch']}`")
+        lines.append(f"- **Reviewed commit:** `{entry['head']}`")
+        lines.append(f"- **Review result:** {entry['review_result']}")
+        lines.append(f"- **Delivery evidence:** {entry['evidence']}")
+        lines.append("")
+        lines.append(entry["review"])
+        lines.append("")
+    lines.extend([
+        "## Open issues and decisions before merge",
+        "",
+        "None recorded by this automated draft. A draft conveys neither approval nor publication.",
+        "",
+        "## Verification",
+        "",
+        f"- **Mode:** {mode_label}",
+        f"- **Integration target:** `{BASE}`",
+        f"- **Items included ({len(entries)}):** {', '.join(e['item'] for e in entries)}",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def draft_dest_path():
+    return pathlib.Path(".sdd-lite/specs", RELEASE_SLUG, "pr.md")
+
+
+def draft_meta_dir():
+    git_path = git("rev-parse", "--git-path", f"sdd-lite-release-draft/{RELEASE_SLUG}")
+    return pathlib.Path(git_path)
+
+
+def _is_untracked_regular_file(path):
+    if not os.path.lexists(path) or os.path.islink(path) or not os.path.isfile(path):
+        return False
+    tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", str(path)], capture_output=True)
+    if tracked.returncode == 0:
+        return False
+    porcelain = git("status", "--porcelain", "--", str(path))
+    return porcelain.startswith("?? ")
+
+
+def _write_bytes_atomic(dest, data):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".sdd.", suffix=".tmp", dir=str(dest.parent))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, dest)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def write_draft_atomic(dest, content):
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    _write_bytes_atomic(dest, data)
+
+
+def park_owned_draft():
+    dest = draft_dest_path()
+    meta = draft_meta_dir()
+    receipt_path = meta / "receipt.json"
+    parking_path = meta / "parking.json"
+    parked_path = meta / "parked.md"
+    if parking_path.exists() and parked_path.exists():
+        if not os.path.lexists(dest):
+            return
+        # Reconcile if dest was left behind on an interrupted write while parking still existed.
+    if not os.path.lexists(dest):
+        return
+    if not receipt_path.exists():
+        return
+    try:
+        receipt = json.loads(receipt_path.read_text())
+    except (OSError, ValueError):
+        return
+    if receipt.get("branch") != BASE:
+        return
+    if not _is_untracked_regular_file(dest):
+        return
+    raw = dest.read_bytes()
+    file_hash = hashlib.sha256(raw).hexdigest()
+    expected = receipt.get("sha256")
+    pending = receipt.get("pending_sha256")
+    if file_hash == pending and pending:
+        receipt["sha256"] = pending
+        receipt["pending_sha256"] = None
+        _write_bytes_atomic(receipt_path, json.dumps(receipt).encode("utf-8"))
+    elif file_hash != expected:
+        return
+    _write_bytes_atomic(parked_path, raw)
+    parking = {"dest": str(dest), "sha256": file_hash, "branch": receipt["branch"], "run_id": receipt.get("run_id", "")}
+    _write_bytes_atomic(parking_path, json.dumps(parking).encode("utf-8"))
+    dest.unlink()
+    try:
+        dest.parent.rmdir()
+    except OSError:
+        pass
+
+
+def restore_parked_draft():
+    dest = draft_dest_path()
+    meta = draft_meta_dir()
+    parking_path = meta / "parking.json"
+    parked_path = meta / "parked.md"
+    if not parking_path.exists() or not parked_path.exists():
+        return
+    if os.path.lexists(dest):
+        raise Stop(f"cannot restore parked draft; destination already exists: {dest}")
+    _write_bytes_atomic(dest, parked_path.read_bytes())
+    parking_path.unlink(missing_ok=True)
+    parked_path.unlink(missing_ok=True)
+
+
+def write_owned_draft(content, run_id=None):
+    dest = draft_dest_path()
+    meta = draft_meta_dir()
+    receipt_path = meta / "receipt.json"
+    parking_path = meta / "parking.json"
+    parked_path = meta / "parked.md"
+    if os.path.lexists(dest):
+        raise Stop(f"release draft destination already exists: {dest}")
+    new_bytes = content.encode("utf-8") if isinstance(content, str) else content
+    new_hash = hashlib.sha256(new_bytes).hexdigest()
+    run_id = run_id or uuid.uuid4().hex
+    prior_sha = ""
+    if receipt_path.exists():
+        try:
+            prior_sha = json.loads(receipt_path.read_text()).get("sha256", "")
+        except (OSError, ValueError):
+            prior_sha = ""
+    meta.mkdir(parents=True, exist_ok=True)
+    pending_receipt = {"branch": BASE, "run_id": run_id, "sha256": prior_sha, "pending_sha256": new_hash}
+    _write_bytes_atomic(receipt_path, json.dumps(pending_receipt).encode("utf-8"))
+    _write_bytes_atomic(dest, new_bytes)
+    final_receipt = {"branch": BASE, "run_id": run_id, "sha256": new_hash, "pending_sha256": None}
+    _write_bytes_atomic(receipt_path, json.dumps(final_receipt).encode("utf-8"))
+    parking_path.unlink(missing_ok=True)
+    parked_path.unlink(missing_ok=True)
+    return dest
+
+
+def finalize_local_draft(requested_items):
+    entries = collect_local_draft_evidence(requested_items)
+    content = render_consolidated_draft(entries, "direct local")
+    dest = write_owned_draft(content)
+    log(f"RELEASE_DRAFT {dest}")
+
+
+def _verified_review_at_head(item, expected_branch=None, expected_head=None):
+    replacement, _ = replacement_for(item)
+    branch = f"spec/{replacement}"
+    if expected_branch and branch != expected_branch:
+        raise Stop(f"{item}: branch mismatch ({branch} != {expected_branch})")
+    head = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+    if expected_head and head != expected_head:
+        raise Stop(f"{item}: reviewed head mismatch ({head[:7]} != {expected_head[:7]})")
+    review_path = f".sdd-lite/specs/{replacement}/review.md"
+    review = tree_file(head, review_path)
+    if not review or not re.search(r"\*\*Status:\*\*\s*complete\b", review, re.I):
+        raise Stop(f"{item}: committed complete Review is missing")
+    if git("log", "-1", "--format=%H", head, "--", review_path) != head:
+        raise Stop(f"{item}: branch advanced after Review")
+    return replacement, branch, head, review.rstrip()
+
+
+def _parse_verifier_evidence(evidence_path, item=None, branch=None, head=None):
+    if not evidence_path:
+        return None, None
+    path = pathlib.Path(evidence_path)
+    if not path.exists():
+        return None, None
+    raw = path.read_text().strip()
+    if not raw:
+        return None, None
+    data = json.loads(raw)
+    if item and data.get("item") and data["item"] != item:
+        raise Stop(f"{item}: verifier evidence item mismatch")
+    if branch and data.get("branch") and data["branch"] != branch:
+        raise Stop(f"{item}: verifier evidence branch mismatch")
+    if head and data.get("head") and data["head"] != head:
+        raise Stop(f"{item}: verifier evidence head mismatch")
+    v_ref = data.get("ref")
+    v_sha = data.get("sha")
+    if not v_ref or not v_sha or not re.fullmatch(r"[0-9a-f]{40}", str(v_sha)):
+        raise Stop(f"{item or 'batch'}: invalid verifier evidence ref/sha")
+    return str(v_ref), str(v_sha)
+
+
+def record_host_proof(mode, items_spec, branch, head, deliver_hook, verify_hook, evidence_path=None):
+    meta = draft_meta_dir() / "items"
+    meta.mkdir(parents=True, exist_ok=True)
+    item_list = [arg.partition(":")[0] for arg in items_spec if arg]
+    v_ref, v_sha = _parse_verifier_evidence(
+        evidence_path,
+        item=item_list[0] if len(item_list) == 1 else None,
+        branch=branch if len(item_list) == 1 else None,
+        head=head if len(item_list) == 1 else None,
+    )
+    for item in item_list:
+        replacement, item_branch, item_head, _ = _verified_review_at_head(
+            item,
+            expected_branch=branch if len(item_list) == 1 else None,
+            expected_head=head if len(item_list) == 1 else None,
+        )
+        record = {
+            "item": item,
+            "replacement": replacement if replacement != item else None,
+            "branch": item_branch,
+            "head": item_head,
+            "mode": mode,
+            "deliver_hook": deliver_hook,
+            "verify_hook": verify_hook or None,
+            "batch_items": item_list,
+            "batch_last_branch": branch,
+            "batch_last_head": head,
+            "verified_ref": v_ref,
+            "verified_sha": v_sha,
+        }
+        _write_bytes_atomic(meta / f"{item}.json", json.dumps(record).encode("utf-8"))
+
+
+def finalize_host_draft(mode, requested_items):
+    meta = draft_meta_dir() / "items"
+    entries = []
+    seen = set()
+    for arg in requested_items:
+        item = arg.partition(":")[0]
+        if item in seen:
+            continue
+        seen.add(item)
+        if not delivered(item):
+            raise Stop(f"{item}: missing host delivery marker")
+        proof_file = meta / f"{item}.json"
+        if not proof_file.exists():
+            raise Stop(f"{item}: missing verified host hook proof")
+        proof = json.loads(proof_file.read_text())
+        replacement, branch, head, review = _verified_review_at_head(
+            item,
+            expected_branch=proof.get("branch"),
+            expected_head=proof.get("head"),
+        )
+        hooks = f"`{proof['deliver_hook']}` succeeded"
+        if proof.get("verify_hook"):
+            hooks += f"; `{proof['verify_hook']}` succeeded"
+        else:
+            hooks += "; no separate verifier configured"
+        if proof.get("verified_ref") and proof.get("verified_sha"):
+            hooks += f"; verified `{proof['verified_ref']}` at `{proof['verified_sha']}`"
+        entries.append({
+            "item": item,
+            "replacement": replacement if replacement != item else None,
+            "branch": branch,
+            "head": head,
+            "review_result": "complete",
+            "review": review,
+            "evidence": f"host {mode}; {hooks}",
+        })
+    content = render_consolidated_draft(entries, f"host {mode}")
+    dest = write_owned_draft(content)
+    log(f"RELEASE_DRAFT {dest}")
+
+
+def cmd_delivery_summary(args):
+    sections = delivery_sections(args)
+    print("# Delivery summary\n\n" + "\n".join(section["pr"].removeprefix("# Delivery summary\n\n") for section in sections))
+    return 0
+
+
+def cmd_projection_data(args):
+    print(json.dumps(delivery_sections(args)))
     return 0
 
 
@@ -778,12 +1295,12 @@ def cmd_delivered_list(args):
     entries = []
     for idx, arg in enumerate(args):
         item = arg.partition(":")[0]
-        if not delivered(item):
+        if not delivered(item) and not privately_ready(item):
             continue
-        number = item[:3]
-        sha = (RUN / f"{number}.delivered").read_text().strip()
-        branches = [b for b in git("branch", "--list", f"feature/{number}-*", "--format=%(refname:short)").splitlines() if b]
-        branch = branches[0] if branches else f"feature/{item}"
+        number = replacement_for(item)[0][:3]
+        sha = state_path(item, "delivered" if delivered(item) else "private-ready").read_text().strip()
+        branches = [b for b in git("branch", "--list", f"spec/{number}-*", "--format=%(refname:short)").splitlines() if b]
+        branch = branches[0] if branches else f"spec/{replacement_for(item)[0]}"
         entries.append((idx, item, branch, sha))
 
     def compare(a, b):
@@ -800,8 +1317,96 @@ def cmd_delivered_list(args):
     return 0
 
 
+# Release bootstrap: v1 delivered 021 and paused before v2 selection (S021-07).
+
+def bootstrap_checkpoint_present():
+    return (RUN / f"{BOOTSTRAP_ITEM[:3]}.delivered").exists() or bootstrap_record().exists()
+
+
+def bootstrap_record():
+    return RUN / f"{BOOTSTRAP_ITEM[:3]}.bootstrap"
+
+
+def committed_migration(ref):
+    """The committed Init migration has the new layout and neither the legacy root nor the marker."""
+    if tree_file(ref, ".sdd-lite/project-context.md") is None or tree_file(ref, ".sdd-lite-migration.json") is not None:
+        return False
+    return not git("ls-tree", "-r", "--name-only", ref, "--", ".specs").strip()
+
+
+def bootstrap_proof():
+    """Validate the v1 checkpoint against the marker, the reviewed branch and the public release; return its record."""
+    item, marker = BOOTSTRAP_ITEM, RUN / f"{BOOTSTRAP_ITEM[:3]}.delivered"
+    marked = marker.read_text().strip() if marker.is_file() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", marked):
+        raise Stop(f"{item}: v1 delivery marker is missing or invalid")
+    if not private_has_base() or not is_private_ancestor(marked):
+        raise Stop(f"{item}: v1 marked commit is not reachable from private {BASE}")
+    reviewed = git("rev-parse", "--verify", f"refs/heads/{BOOTSTRAP_BRANCH}^{{commit}}")
+    if not is_ancestor(reviewed, marked):
+        raise Stop(f"{item}: reviewed {BOOTSTRAP_BRANCH} head is not in the v1 marked history")
+    if not review_complete(tree_file(reviewed, f".specs/features/{item}/review.md") or ""):
+        raise Stop(f"{item}: v1 Review on {BOOTSTRAP_BRANCH} is missing or incomplete")
+    public = subprocess.run(["git", "rev-parse", "--verify", f"refs/remotes/origin/{BASE}^{{commit}}"], capture_output=True, text=True)
+    if public.returncode:
+        raise Stop(f"{item}: fetched public {BASE} is missing; the host preflight must fetch origin")
+    public = public.stdout.strip()
+    if not is_ancestor(marked, public):
+        raise Stop(f"{item}: v1 marked commit is not in fetched public {BASE}")
+    for ref in (f"refs/heads/{BASE}", f"refs/remotes/origin/{BASE}"):
+        if not committed_migration(ref):
+            raise Stop(f"{item}: {ref} lacks the committed Init migration")
+    return {"item": item, "branch": BOOTSTRAP_BRANCH, "reviewed": reviewed, "marked": marked, "public": public}
+
+
+def cmd_bootstrap_import(args):
+    """Host preflight: the host passes the counts and branch of its v1 logbook lines, the container verifies the rest."""
+    if len(args) != 3:
+        print("usage: deliver.py --bootstrap-import DELIVERED_LINES PAUSE_LINES BRANCH", file=sys.stderr)
+        return 1
+    delivered_lines, pause_lines, branch = args
+    if not bootstrap_checkpoint_present() and delivered_lines == "0" and pause_lines == "0":
+        print("bootstrap: no v1 checkpoint for 021")
+        return 0
+    try:
+        if (delivered_lines, pause_lines, branch) != ("1", "1", BOOTSTRAP_BRANCH):
+            raise Stop(f"host logbook needs one DELIVERED_AND_VERIFIED and one BOOTSTRAP_PAUSE line for {BOOTSTRAP_ITEM} on {BOOTSTRAP_BRANCH}")
+        proof = bootstrap_proof()
+    except Stop as error:
+        print(f"bootstrap: {error}", file=sys.stderr)
+        return 1
+    bootstrap_record().write_text(json.dumps(proof, sort_keys=True))
+    log(f"{BOOTSTRAP_ITEM}: BOOTSTRAP_IMPORTED (marked {proof['marked'][:7]}, reviewed {proof['reviewed'][:7]})")
+    print(f"bootstrap: imported verified v1 delivery of {BOOTSTRAP_ITEM}")
+    return 0
+
+
+def bootstrap_guard():
+    """Before selection, a present v1 checkpoint needs its imported record, which must still match."""
+    if not bootstrap_checkpoint_present():
+        return
+    keys = ("item", "branch", "reviewed", "marked")
+    try:
+        recorded = json.loads(bootstrap_record().read_text())
+    except (OSError, ValueError):
+        recorded = {}
+    if not recorded:
+        raise Stop(f"{BOOTSTRAP_ITEM}: v1 bootstrap checkpoint is not imported; run sh \"$SDD_SKILL/scripts/host-deliver.sh\" --bootstrap-import on the host first")
+    current = bootstrap_proof()
+    if any(recorded.get(key) != current[key] for key in keys):
+        raise Stop(f"{BOOTSTRAP_ITEM}: imported v1 proof changed; rerun the host bootstrap preflight")
+
+
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--bootstrap-import":
+        return cmd_bootstrap_import(argv[1:])
+    if argv and argv[0] == "--projection-data":
+        return cmd_projection_data(argv[1:])
+    if argv and argv[0] == "--delivery-summary":
+        return cmd_delivery_summary(argv[1:])
+    if argv and argv[0] == "--mark-batch-delivered":
+        return cmd_mark_batch_delivered(argv[1:])
     if argv and argv[0] == "--is-delivered":
         return cmd_is_delivered(argv[1:])
     if argv and argv[0] == "--ready-info":
@@ -810,50 +1415,89 @@ def main():
         return cmd_mark_delivered(argv[1:])
     if argv and argv[0] == "--delivered-list":
         return cmd_delivered_list(argv[1:])
+    if argv and argv[0] == "--draft-park":
+        park_owned_draft()
+        return 0
+    if argv and argv[0] == "--draft-restore":
+        restore_parked_draft()
+        return 0
+    if argv and argv[0] == "--record-host-proof":
+        # --record-host-proof <mode> <branch> <head> <deliver_hook> <verify_hook> <evidence_file> <item>...
+        mode, branch, head, d_hook, v_hook, ev_file = argv[1:7]
+        record_host_proof(mode, argv[7:], branch, head, d_hook, v_hook, ev_file)
+        return 0
+    if argv and argv[0] == "--finalize-host-draft":
+        finalize_host_draft(argv[1], argv[2:])
+        return 0
+    host_batch = "--host-batch" in argv
     defer_integrate = "--defer-integrate" in argv
-    arguments = [argument for argument in argv if argument not in ("--check", "--defer-integrate")]
+    arguments = [argument for argument in argv if argument not in ("--check", "--defer-integrate", "--host-batch")]
     items = {name: [need for need in needs.split(",") if need] for name, _, needs in (argument.partition(":") for argument in arguments)}
     if not items:
         raise Stop("no items given")
+    bootstrap_guard()
+    for item, needs in items.items():
+        replacement, seed = replacement_for(item)
+        if seed and not state_path(item, "owner").exists() and not state_path(item, "delivered").exists():
+            verify_seed(item, replacement, seed)
+        for need in needs:
+            replacement_for(need)
+    park_owned_draft()
     problems = prepare(items)
     if problems or "--check" in sys.argv:
+        if not host_batch and not defer_integrate:
+            restore_parked_draft()
         log("CHECK " + ("; ".join(problems) or "OK"))
         return bool(problems)
-    if git("status", "--porcelain"):
-        branch = git("branch", "--show-current")
-        checkpoint(next(item for item in items if (RUN / f"{item[:3]}.owner").exists() and json.loads((RUN / f"{item[:3]}.owner").read_text())["branch"] == branch))
-    began, blocked = time.time(), []
-    log(f"STARTED {', '.join(items)}")
-    for item, needs in items.items():
-        if delivered(item):
-            log(f"{item}: already delivered")
-            continue
-        if set(needs) & set(blocked):
-            log(f"{item}: skipped, depends on {', '.join(set(needs) & set(blocked))}")
-            blocked.append(item)
-            continue
-        if any(not delivered(need) for need in needs):
-            blocked.append(item)
-            log(f"{item}: skipped, missing dependency")
-            continue
-        totals = {"start": time.time()}
-        log(f"{item}: start")
-        try:
-            deliver(item, totals, defer_integrate=defer_integrate)
-            result = "DELIVERED"
-        except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
-            blocked.append(item)
-            result = f"BLOCKED: {excerpt(error)}"
-            if git("branch", "--show-current").startswith(f"feature/{item[:3]}-"):
-                checkpoint(item)
-            elif git("status", "--porcelain"):
-                raise Stop(f"{result}; it left uncommitted changes outside its feature branch")
-        log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
-    log(f"FINISHED in {(time.time() - began) / 60:.1f} min, blocked: {', '.join(blocked) or 'none'}")
-    return bool(blocked)
+    try:
+        if git("status", "--porcelain"):
+            branch = git("branch", "--show-current")
+            checkpoint(next(item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch))
+        began, blocked = time.time(), []
+        log(f"STARTED {', '.join(items)}")
+        for item, needs in items.items():
+            if delivered(item) or (host_batch and privately_ready(item)):
+                log(f"{item}: already delivered or privately ready")
+                continue
+            if set(needs) & set(blocked):
+                log(f"{item}: skipped, depends on {', '.join(set(needs) & set(blocked))}")
+                blocked.append(item)
+                continue
+            if any(not delivered(need) and not (host_batch and privately_ready(need)) for need in needs):
+                blocked.append(item)
+                log(f"{item}: skipped, missing dependency")
+                continue
+            totals = {"start": time.time()}
+            log(f"{item}: start")
+            try:
+                deliver(item, totals, defer_integrate=defer_integrate, host_batch=host_batch)
+                result = "DELIVERED"
+            except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
+                blocked.append(item)
+                result = f"BLOCKED: {excerpt(error)}"
+                if git("branch", "--show-current").startswith(f"spec/{replacement_for(item)[0][:3]}-"):
+                    checkpoint(item)
+                elif git("status", "--porcelain"):
+                    raise Stop(f"{result}; it left uncommitted changes outside its spec branch")
+            log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
+        if not blocked and not host_batch and not defer_integrate:
+            finalize_local_draft(list(items))
+        elif not host_batch and not defer_integrate:
+            restore_parked_draft()
+        log(f"FINISHED in {(time.time() - began) / 60:.1f} min, blocked: {', '.join(blocked) or 'none'}")
+        return bool(blocked)
+    except BaseException:
+        if not host_batch and not defer_integrate:
+            try:
+                restore_parked_draft()
+            except Exception as restore_error:
+                log(f"DRAFT_RESTORE_ERROR: {excerpt(restore_error)}")
+        raise
 
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] in ("--draft-park", "--draft-restore"):
+        sys.exit(main())
     RUN.mkdir(parents=True, exist_ok=True)
     with (RUN / "lock").open("w") as lock:
         try:

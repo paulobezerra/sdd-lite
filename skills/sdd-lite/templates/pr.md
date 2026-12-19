@@ -1,4 +1,4 @@
-# <type: concise title of the delivered change (feature ID)>
+# <type: concise title of the delivered change (spec ID)>
 
 ## Delivered changes
 
