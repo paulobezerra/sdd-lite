@@ -1,38 +1,27 @@
 # PLAN — Thorough, one-item-at-a-time refine
 
-**Spec:** [spec.md](spec.md) · **Date:** 2026-12-19 · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** 2026-12-19 · **Status:** approved
 
 ## Delivery strategy
 
-Two tasks, sequenced because both write `skills/sdd-lite/commands/refine.md`: T023-01 restructures the readiness flow; T023-02 adds the independently deliverable Git authorization and checkpoint policy on top. Each leaves `refine.md` coherent and the gate passing.
+One proportional documentation task implements the complete ordered refine flow, including its authorization rules and independently scoped checkpoint completion requirements. The Spec remains proposed; independent joint approval of both artifacts is required before Code.
 
 ## Tasks
 
-- **T023-01 — `refine` audits contracts first, then refines one item at a time with a defined readiness proof.**
-  - **Requirements:** S023-01, S023-02, S023-03, S023-04, S023-06, S023-07.
-  - **Precondition:** Spec and Plan jointly approved; branch `spec/023-thorough-refine` clean.
-  - **Scope:** In `skills/sdd-lite/commands/refine.md`: (1) put a shared contract audit first, before any step that generates or validates `.autopilot/` files, naming the governing installed sources (`commands/autopilot.md`, `scripts/host-deliver.sh`, `scripts/deliver.py`, `scripts/routing.py`, the compose recipe) as authoritative for first-time setup, with existing project files audited against them; (2) keep the shared isolation, gate, CLI and routing steps after the audit; (3) turn item handling into a sequential per-item loop with a recommendation plus selectable alternatives (interactive choice prompt when supported) for each open point and bounded POC proposals on remaining uncertainty; (4) state the readiness proof (routing loads via `routing.py`, isolation checks, quality gate, CLI probes, host `--check` dry run) and that any failure keeps the item `pending`; `--check` runs only after reading `check_delivery` and obtaining authorization for any branch creation or push it performs. Replace compressed text rather than appending; preserve other behavior. Update `README.md` / `docs/index.html` `refine` rows only if inaccurate.
+- **T023-01 — Refine one item at a time using an authorized, executable readiness proof.**
+  - **Requirements:** S023-01, S023-02, S023-03, S023-04, S023-05, S023-06, S023-07.
+  - **Precondition:** Spec and Plan independently approved together; inspect the current command, governing installed runner contracts, project context and existing diff.
+  - **Scope:** In `skills/sdd-lite/commands/refine.md`, replace the compressed sequence with the Spec's shared contract audit, shared decision and setup sequence, then deep sequential item loop. State recommendations and alternatives, uncertainty/POC handling, and the full authorization rule where the setup and proof invoke host code: audit the entire sourced hook and transitive preflight helpers and their effects; reuse applicable grants, obtain and record missing grants, enforce the Telegram prohibition on `origin` mutations and inline confirmation for every local commit even through wrappers. Specify a runnable hook and authorized integration branch creation/publication before host bootstrap, clean setup and decisions, isolation before container routing validation, gate and mode-appropriate CLI probes. Specify actual host preflight for host delivery, existing container-only preflight for legacy `local` without a hook, and the isolated ready-overlay rehearsal for mapped originals with preserved seed and separately verified real host prerequisites. Require transition automation and verified completion for each applicable checkpoint independently of the authorization wording; a pause or printed reminder alone is insufficient. Preserve existing contracts and update the `refine` descriptions in `README.md` or `docs/index.html` only if inaccurate. Do not add a mandatory runner test suite.
   - **Write paths:** `skills/sdd-lite/commands/refine.md`, `README.md`, `docs/index.html`.
-  - **Acceptance:** given the edited files, when read, then the audit precedes every `.autopilot/` generate/validate step, the proof and its `pending` failure rules are explicit, the per-item loop and recommendation format are explicit, other refine behavior is unchanged, and `python3 .autopilot/check.py` exits 0.
-  - **TDD/characterization:** Record current section order and preserved rules (legacy mapping, compose recipe, CLI probes, Definition of Done, routing); a checklist of the points above fails on the current text and passes after.
-  - **Gate:** `python3 .autopilot/check.py`; manual requirement-by-requirement read and diff review.
+  - **Acceptance:** Given first-time setup, branch establishment precedes bootstrap fetch and isolation precedes container validation; uncommitted decisions or setup are settled with authorization and a clean checkout without discarding unrelated changes. Given a pending mapped overlay, the rehearsal passes only with a matching clean copy and unchanged pinned seed, real prerequisites independently verified, and no real readiness change until success. Legacy `local` without a hook uses container preflight. Unauthorized source-time/helper effects, forbidden Telegram origin mutations, missing commit confirmation, unavailable offline bridge, or incomplete checkpoint transitions block readiness. Subscription and offline proofs have their distinct criteria. Each selected item is settled and proved before marking it ready; existing behavior remains compatible.
+  - **TDD/characterization:** Before editing, review existing section order and preserve legacy mapping, delivery modes, compose isolation, dependency, POC and CLI contracts. Use a requirements checklist and the Spec's first-time, pending-overlay, dirty-checkout, missing-remote, bridge, source-time authorization, Telegram and reminder-only checkpoint scenarios; verify the existing text fails the new requirements and the result addresses each without changing runner contracts.
+  - **Gate:** `python3 .autopilot/check.py`; manual scenario, requirement coverage, documentation consistency and diff review. This gate checks links and command coverage, not semantics.
   - **Dependencies:** none.
-
-- **T023-02 — `refine` obtains missing Git authorization and codifies checkpoints instead of handing manual steps to the owner.**
-  - **Requirements:** S023-05.
-  - **Precondition:** T023-01 delivered and its diff verified (same file).
-  - **Scope:** In `skills/sdd-lite/commands/refine.md`: refine runs Git setup (branch creation, commits, pushes) directly; existing grants (Definition of Done "Autopilot may do alone", the owner's current instruction, recorded project-context decisions) are preserved and reused without re-asking; when an operation is not covered, ask the owner for that exact action (branch/remote) before running it and record the grant in project context; never hand manual Git commands or bootstrap/transition reminders to the owner; any required mid-run pause or bootstrap checkpoint is codified in `.autopilot/delivery.sh` using the existing `BOOTSTRAP_PAUSE` verifier mechanism.
-  - **Write paths:** `skills/sdd-lite/commands/refine.md`.
-  - **Acceptance:** given the edited file, when read, then the grant-reuse, ask-when-missing, record, no-manual-hand-off and codified-checkpoint rules are explicit, T023-01 content is intact, and `python3 .autopilot/check.py` exits 0.
-  - **TDD/characterization:** A checklist of those rules fails on the post-T023-01 text and passes after; T023-01 sections diff-unchanged.
-  - **Gate:** `python3 .autopilot/check.py`; manual read and diff review.
-  - **Dependencies:** T023-01.
 
 ## Execution waves
 
 - **Wave 1:** T023-01.
-- **Wave 2:** T023-02 (depends on T023-01; both write `refine.md`).
 
 ## Risks and final verification
 
-Wording drift across `refine.md`, README and docs, and the two tasks contradicting each other in the same file; covered by the diff review and the gate after each task.
+A disposable rehearsal must not be confused with proof of the actual remote or hook effects, and must not change the pinned seed; review both boundaries explicitly. Check that each S023 requirement and each failure scenario is covered and that unrelated instructions are preserved. No Code work is authorized until independent joint approval.
