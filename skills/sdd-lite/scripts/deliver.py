@@ -5,6 +5,7 @@ Configuration: .autopilot/autopilot.json. Run files: $SDD_RUN (default /workspac
 `origin` is a private bare repository in the run folder; nothing here reaches the user's remote.
 """
 import dataclasses
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -89,6 +90,95 @@ def excerpt(text, tail=False):
 
 
 LOG_LOCK = threading.Lock()
+SNAPSHOT_LOCK = threading.Lock()
+SNAPSHOT_STATE = {
+    "run_id": os.environ.get("SDD_RUN_ID") or uuid.uuid4().hex,
+    "state": "idle",
+    "active_item": None,
+    "stage": None,
+    "wave": None,
+    "tasks": [],
+    "cli": None,
+    "model": None,
+}
+
+
+def _iso_utc(ts):
+    return datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _quotas_snapshot():
+    quotas = {}
+    with SCHED:
+        readings = dict(READINGS)
+    for cli_name in sorted(CFG.clis):
+        cli_cfg = CFG.clis[cli_name]
+        if cli_cfg.quota is None:
+            quotas[cli_name] = {
+                "status": "unlimited",
+                "remaining_pct": 100,
+                "reserve_pct": 0,
+                "resets_at": None,
+                "sampled_at": None,
+            }
+            continue
+        reading = readings.get(cli_name)
+        if reading is None:
+            quotas[cli_name] = {
+                "status": "unknown",
+                "remaining_pct": None,
+                "reserve_pct": cli_cfg.quota.reserve,
+                "resets_at": None,
+                "sampled_at": None,
+            }
+        else:
+            quotas[cli_name] = {
+                "status": "ok",
+                "remaining_pct": reading.remaining,
+                "reserve_pct": cli_cfg.quota.reserve,
+                "resets_at": _iso_utc(reading.resets_at) if reading.resets_at is not None else None,
+                "sampled_at": _iso_utc(reading.taken_at),
+            }
+    return quotas
+
+
+def write_status_snapshot(*, add_task=None, remove_task=None, **updates):
+    """Atomically write /workspace/run/status-snapshot.json per the S024-03 schema."""
+    with SNAPSHOT_LOCK:
+        SNAPSHOT_STATE.update(updates)
+        tasks = list(SNAPSHOT_STATE["tasks"])
+        if add_task and add_task not in tasks:
+            tasks.append(add_task)
+        if remove_task and remove_task in tasks:
+            tasks.remove(remove_task)
+        SNAPSHOT_STATE["tasks"] = tasks
+        payload = {
+            "version": 1,
+            "run_id": SNAPSHOT_STATE["run_id"],
+            "state": SNAPSHOT_STATE["state"],
+            "updated_at": _iso_utc(time.time()),
+            "active_item": SNAPSHOT_STATE["active_item"],
+            "stage": SNAPSHOT_STATE["stage"],
+            "wave": SNAPSHOT_STATE["wave"],
+            "tasks": list(tasks),
+            "cli": SNAPSHOT_STATE["cli"],
+            "model": SNAPSHOT_STATE["model"],
+            "quotas": _quotas_snapshot(),
+        }
+        RUN.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".status-snapshot.", dir=str(RUN))
+        tmp_path = pathlib.Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, RUN / "status-snapshot.json")
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
 
 def log(text):
@@ -188,7 +278,9 @@ def update_quota(name, reading):
             if previous is not None:
                 PACER.observe(name, previous, reading)
             READINGS[name] = reading
-        return READINGS[name]
+        result = READINGS[name]
+    write_status_snapshot()
+    return result
 
 
 def describe(reading):
@@ -329,11 +421,13 @@ def call(name, prompt, totals, stage, *, complexity=None, schema=None, avoid=(),
             if session_state is not None:
                 totals.setdefault("authors", set()).add(node.model)
         began = time.time()
+        write_status_snapshot(stage=stage, cli=node.cli, model=node.model)
         try:
             failure, output = run_invocation(inv, node.cli, name, cwd, label, totals)
         finally:
             inv.cleanup()
         after = observe(node.cli) if cli.quota is not None else None
+        write_status_snapshot(cli=None, model=None)
         log(f"{name} [{label}]: {time.time() - began:.0f}s, quota {describe(before)} -> {describe(after)}")
         answer = ""
         if not failure:
@@ -637,48 +731,53 @@ def code_waves(number, folder, rules, totals, approval):
 
     def worker(assignment):
         task, path = assignment.task, assignment.workspace
-        # The prior wave has already integrated before this worker is dispatched.
-        head = git("rev-parse", "HEAD")
-        branch = f"sdd-task/{number}-{task.id}-{uuid.uuid4().hex[:8]}"
-        git("worktree", "add", "-q", "-b", branch, str(path), head)
-        branches[str(path)] = branch
-        prompt = (f"{{skill}} code {task.id} agent=none\n\n{rules}"
-                  f"You are one worker of a wave: implement only {task.id} in this worktree, record its execution entry, "
-                  "commit the work and the entry, then stop.")
-        call(f"{number} {task.id}", prompt, totals, "code", complexity=assignment.complexity, cwd=str(path))
-        if wgit(path, "status", "--porcelain"):
-            return waves.WorkerResult(ok=False, error="uncommitted changes left in the worker workspace")
-        commit = wgit(path, "rev-parse", "HEAD")
-        if commit == head:
-            return waves.WorkerResult(ok=False, error="worker made no commit")
-        if not is_ancestor(head, commit):
-            return waves.WorkerResult(ok=False, error="worker commit is not based on its wave HEAD")
-        evidence = subprocess.run(["git", "show", f"{commit}:{execution}"], capture_output=True, text=True)
-        if evidence.returncode:
-            return waves.WorkerResult(ok=False, error="worker commit has no task evidence")
-        entries = re.split(r"(?m)^#+ (?=T\d+-\d+)", evidence.stdout)
-        task_entries = [entry for entry in entries if re.search(r"(?m)^T\d+-\d+ —", entry)
-                        and re.search(r"(?m)^T" + re.escape(task.id[1:]) + r" —", entry)]
-        if not task_entries:
-            return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
-        task_entry = task_entries[-1]
-        if not re.search(r"(?m)^- \*\*Status:\*\* *`?SUCCESS`? *$", task_entry):
-            return waves.WorkerResult(ok=False, error="latest task evidence is not SUCCESS")
-        commit_match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`?(?:[ \t]+\([^\n]+\))? *$", task_entry)
-        if not commit_match:
-            return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
-        task_commit = commit_match[1]
-        if not is_ancestor(head, task_commit) or not is_ancestor(task_commit, commit):
-            return waves.WorkerResult(ok=False, error="task evidence commit is outside the approved worker history")
-        checks = re.search(r"(?ms)^- \*\*Checks and results:\*\*(.*?)(?=^- \*\*|\Z)", task_entry)
-        check_text = checks[1] if checks else ""
-        expected_checks = [check for check in waves.BACKTICKED.findall(task.gate) if " " in check]
-        if not checks or not re.search(r"(?i)(?:pass|\bok\b|exit 0)", check_text) or any(
-            expected not in check_text for expected in expected_checks
-        ):
-            return waves.WorkerResult(ok=False, error="task lacks successful gate evidence")
-        changed = tuple(line for line in wgit(path, "diff", "--name-only", head, commit).splitlines() if line != execution)
-        return waves.WorkerResult(ok=True, commit=commit, changed_paths=changed)
+        wave_num = next((idx + 1 for idx, wave in enumerate(subset.waves) if task.id in wave), None)
+        write_status_snapshot(stage="code", wave=wave_num, add_task=task.id)
+        try:
+            # The prior wave has already integrated before this worker is dispatched.
+            head = git("rev-parse", "HEAD")
+            branch = f"sdd-task/{number}-{task.id}-{uuid.uuid4().hex[:8]}"
+            git("worktree", "add", "-q", "-b", branch, str(path), head)
+            branches[str(path)] = branch
+            prompt = (f"{{skill}} code {task.id} agent=none\n\n{rules}"
+                      f"You are one worker of a wave: implement only {task.id} in this worktree, record its execution entry, "
+                      "commit the work and the entry, then stop.")
+            call(f"{number} {task.id}", prompt, totals, "code", complexity=assignment.complexity, cwd=str(path))
+            if wgit(path, "status", "--porcelain"):
+                return waves.WorkerResult(ok=False, error="uncommitted changes left in the worker workspace")
+            commit = wgit(path, "rev-parse", "HEAD")
+            if commit == head:
+                return waves.WorkerResult(ok=False, error="worker made no commit")
+            if not is_ancestor(head, commit):
+                return waves.WorkerResult(ok=False, error="worker commit is not based on its wave HEAD")
+            evidence = subprocess.run(["git", "show", f"{commit}:{execution}"], capture_output=True, text=True)
+            if evidence.returncode:
+                return waves.WorkerResult(ok=False, error="worker commit has no task evidence")
+            entries = re.split(r"(?m)^#+ (?=T\d+-\d+)", evidence.stdout)
+            task_entries = [entry for entry in entries if re.search(r"(?m)^T\d+-\d+ —", entry)
+                            and re.search(r"(?m)^T" + re.escape(task.id[1:]) + r" —", entry)]
+            if not task_entries:
+                return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
+            task_entry = task_entries[-1]
+            if not re.search(r"(?m)^- \*\*Status:\*\* *`?SUCCESS`? *$", task_entry):
+                return waves.WorkerResult(ok=False, error="latest task evidence is not SUCCESS")
+            commit_match = re.search(r"(?m)^- \*\*Commit:\*\* *`?([0-9a-f]{7,40})`?(?:[ \t]+\([^\n]+\))? *$", task_entry)
+            if not commit_match:
+                return waves.WorkerResult(ok=False, error="task lacks committed SUCCESS evidence for its commit")
+            task_commit = commit_match[1]
+            if not is_ancestor(head, task_commit) or not is_ancestor(task_commit, commit):
+                return waves.WorkerResult(ok=False, error="task evidence commit is outside the approved worker history")
+            checks = re.search(r"(?ms)^- \*\*Checks and results:\*\*(.*?)(?=^- \*\*|\Z)", task_entry)
+            check_text = checks[1] if checks else ""
+            expected_checks = [check for check in waves.BACKTICKED.findall(task.gate) if " " in check]
+            if not checks or not re.search(r"(?i)(?:pass|\bok\b|exit 0)", check_text) or any(
+                expected not in check_text for expected in expected_checks
+            ):
+                return waves.WorkerResult(ok=False, error="task lacks successful gate evidence")
+            changed = tuple(line for line in wgit(path, "diff", "--name-only", head, commit).splitlines() if line != execution)
+            return waves.WorkerResult(ok=True, commit=commit, changed_paths=changed)
+        finally:
+            write_status_snapshot(remove_task=task.id)
 
     def integrate(assignment, result):
         path = str(assignment.workspace)
@@ -811,7 +910,26 @@ def deliver(item, totals, defer_integrate=False, host_batch=False):
         state_path(item, "private-ready" if host_batch else "delivered").write_text(git("rev-parse", "HEAD"))
 
 
+def configured_backlog_path():
+    ctx_path = pathlib.Path(".sdd-lite/project-context.md")
+    if ctx_path.is_file():
+        text = ctx_path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"(?im)^-\s*\*\*Project backlog:\*\*\s*disabled\b", text):
+            return None
+        match = re.search(r"(?im)^-\s*\*\*Backlog path:\*\*\s*`?([^`\n]+?)`?\s*$", text)
+        if match:
+            return match.group(1).strip()
+    return ".sdd-lite/backlog.md"
+
+
+def guard_dirty_backlog():
+    bpath = configured_backlog_path()
+    if bpath and git("status", "--porcelain", "--", bpath):
+        raise Stop(f"uncommitted backlog flush in {bpath} must be committed or stashed before continuing")
+
+
 def checkpoint(item, dry_run=False):
+    guard_dirty_backlog()
     replacement, _ = replacement_for(item)
     number, folder = replacement[:3], pathlib.Path(".sdd-lite/specs", replacement)
     owner = state_path(item, "owner")
@@ -972,6 +1090,14 @@ def cmd_is_delivered(args):
         return 1
     item = args[0].partition(":")[0]
     return 0 if delivered(item) else 1
+
+
+def cmd_is_privately_ready(args):
+    if len(args) != 1:
+        print("usage: deliver.py --is-privately-ready ITEM", file=sys.stderr)
+        return 1
+    item = args[0].partition(":")[0]
+    return 0 if privately_ready(item) else 1
 
 
 def cmd_ready_info(args):
@@ -1492,6 +1618,8 @@ def main():
         return cmd_mark_batch_delivered(argv[1:])
     if argv and argv[0] == "--is-delivered":
         return cmd_is_delivered(argv[1:])
+    if argv and argv[0] == "--is-privately-ready":
+        return cmd_is_privately_ready(argv[1:])
     if argv and argv[0] == "--ready-info":
         return cmd_ready_info(argv[1:])
     if argv and argv[0] == "--mark-delivered":
@@ -1534,9 +1662,17 @@ def main():
         return bool(problems)
     try:
         if git("status", "--porcelain"):
+            guard_dirty_backlog()
             branch = git("branch", "--show-current")
-            checkpoint(next(item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch))
+            owner_item = next(
+                (item for item in items if (state_path(item, "owner")).exists() and json.loads((state_path(item, "owner")).read_text())["branch"] == branch),
+                None,
+            )
+            if owner_item is None:
+                raise Stop("uncommitted changes on non-owned branch")
+            checkpoint(owner_item)
         began, blocked = time.time(), []
+        write_status_snapshot(state="active", active_item=None, stage="started", wave=None, tasks=[], cli=None, model=None)
         log(f"STARTED {', '.join(items)}")
         for item, needs in items.items():
             if delivered(item) or (host_batch and privately_ready(item)):
@@ -1552,6 +1688,7 @@ def main():
                 continue
             totals = {"start": time.time(), "waited": 0.0}
             log(f"{item}: start")
+            write_status_snapshot(state="active", active_item=item, stage="deliver", wave=None, tasks=[])
             try:
                 deliver(item, totals, defer_integrate=defer_integrate, host_batch=host_batch)
                 result = "DELIVERED"
@@ -1562,6 +1699,7 @@ def main():
                     checkpoint(item)
                 elif git("status", "--porcelain"):
                     raise Stop(f"{result}; it left uncommitted changes outside its spec branch")
+            write_status_snapshot(active_item=None, stage=None, wave=None, tasks=[], cli=None, model=None)
             log(f"{item}: {result} ({(time.time() - totals['start']) / 60:.1f} min, {totals.get('calls', 0)} sessions)")
         if not blocked and not host_batch and not defer_integrate:
             finalize_local_draft(list(items))
@@ -1576,6 +1714,8 @@ def main():
             except Exception as restore_error:
                 log(f"DRAFT_RESTORE_ERROR: {excerpt(restore_error)}")
         raise
+    finally:
+        write_status_snapshot(state="idle", active_item=None, stage=None, wave=None, tasks=[], cli=None, model=None)
 
 
 if __name__ == "__main__":

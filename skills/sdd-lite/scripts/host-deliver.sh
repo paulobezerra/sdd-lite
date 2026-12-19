@@ -61,7 +61,10 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   exit 1
 fi
 RUN_ID="$$-$(date +%s)"
+TG_RUN_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
 printf 'pid=%s run=%s checkout=%s\n' "$$" "$RUN_ID" "$CHECKOUT" > "$LOCK_DIR/owner"
+RUNTIME_ACTIVE=0
+STOP_RUN=0
 SUMMARY_FILE=""
 PROJECTION_EXCLUDES=""
 PROJECTION_ACTIVE=0
@@ -114,6 +117,12 @@ $_bridge_rows
 BRIDGES
 }
 
+rt() {
+  if [ -n "${SCRIPT_DIR:-}" ] && [ -f "$SCRIPT_DIR/telegram_runtime.py" ]; then
+    SDD_HOST_RUN="$HOST_RUN" SDD_STATE_DIR="$STATE_DIR" python3 "$SCRIPT_DIR/telegram_runtime.py" "$@"
+  fi
+}
+
 cleanup() {
   _cleanup_status=$?
   bridge_stop
@@ -122,6 +131,9 @@ cleanup() {
     # A verifier that marks and exits 0 pauses the run; any other exit is an interruption.
     if [ "$_cleanup_status" -eq 0 ]; then
       log "BOOTSTRAP_PAUSE after $MARK_PENDING_ITEM: verifier exited after its verified mark; draft finalization skipped, next run resumes with it"
+      if [ "$RUNTIME_ACTIVE" -eq 1 ]; then
+        rt emit-event --run-id "$TG_RUN_ID" --event BOOTSTRAP_PAUSE --pace "${DELIVERY_PACE:-unknown}" --item "$MARK_PENDING_ITEM" --detail "verifier exited after its verified mark" || true
+      fi
     else
       log "INTERRUPTED after verified mark of $MARK_PENDING_ITEM (exit $_cleanup_status); next run resumes with it"
     fi
@@ -134,6 +146,9 @@ cleanup() {
   if [ -n "$PROJECTION_EXCLUDES" ]; then rm -f -- "$PROJECTION_EXCLUDES"; fi
   rm -f -- "$LOCK_DIR/owner"
   rmdir "$LOCK_DIR" 2>/dev/null || true
+  if [ "$RUNTIME_ACTIVE" -eq 1 ]; then
+    rt run-end --run-id "$TG_RUN_ID" || true
+  fi
   rmdir "$STATE_DIR" 2>/dev/null || true
   if [ "$_cleanup_rc" -ne 0 ]; then printf '%s\n' "projection cleanup failed; preserve $JOURNAL and resolve the collision" >&2; return 1; fi
 }
@@ -493,10 +508,158 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
   exit 0
 fi
 
+rt run-start --run-id "$TG_RUN_ID" --pace "$DELIVERY_PACE" --pid "$$" || true
+RUNTIME_ACTIVE=1
+
+configured_backlog_path() {
+  python3 -c '
+import pathlib, re
+p = pathlib.Path(".sdd-lite/project-context.md")
+if p.is_file():
+    t = p.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"(?im)^-\s*\*\*Project backlog:\*\*\s*disabled\b", t):
+        raise SystemExit(0)
+    m = re.search(r"(?im)^-\s*\*\*Backlog path:\*\*\s*`?([^`\n]+?)`?\s*$", t)
+    if m:
+        print(m.group(1).strip())
+        raise SystemExit(0)
+print(".sdd-lite/backlog.md")
+'
+}
+
+safe_point_and_controls() {
+  rt safe-point-enter --run-id "$TG_RUN_ID" || true
+  if [ -n "${SDD_HOST_SAFE_POINT_HOOK:-}" ]; then
+    sh -c "$SDD_HOST_SAFE_POINT_HOOK" || true
+  fi
+  rt safe-point-leave --run-id "$TG_RUN_ID" || true
+
+  _bpath=$(configured_backlog_path || true)
+  while [ -n "$(git status --porcelain 2>/dev/null)" ]; do
+    if [ -n "$_bpath" ] && [ -n "$(git status --porcelain -- "$_bpath" 2>/dev/null)" ]; then
+      _dirty_msg="uncommitted backlog flush in $_bpath must be committed or stashed before continuing"
+    else
+      _dirty_msg="uncommitted changes in worktree must be committed or stashed before continuing"
+    fi
+    log "$_dirty_msg"
+    rt run-update --run-id "$TG_RUN_ID" --state paused || true
+    _d_choice=$(rt wait-decision --run-id "$TG_RUN_ID" --kind dirty_backlog --pace "$DELIVERY_PACE" --reason "$_dirty_msg" --choices "Retomar|Parar execução") || {
+      STOP_RUN=1
+      return 1
+    }
+    if [ "$_d_choice" = "Parar execução" ]; then
+      STOP_RUN=1
+      return 1
+    fi
+  done
+  rt run-update --run-id "$TG_RUN_ID" --state running || true
+
+  _ctrls=$(rt check-controls --run-id "$TG_RUN_ID" 2>/dev/null || printf '0 0')
+  _want_pause=${_ctrls%% *}
+  _want_stop=${_ctrls#* }
+  if [ "$_want_stop" = "1" ]; then
+    STOP_RUN=1
+    log "RUN_STOPPED by Telegram control"
+    return 1
+  fi
+  if [ "$_want_pause" = "1" ]; then
+    rt run-update --run-id "$TG_RUN_ID" --state paused || true
+    _p_choice=$(rt wait-decision --run-id "$TG_RUN_ID" --kind paused --pace "$DELIVERY_PACE" --reason "Run paused by owner" --choices "Retomar") || _p_choice=""
+    rt clear-pause --run-id "$TG_RUN_ID" || true
+    rt run-update --run-id "$TG_RUN_ID" --state running || true
+    _ctrls2=$(rt check-controls --run-id "$TG_RUN_ID" 2>/dev/null || printf '0 0')
+    _want_stop2=${_ctrls2#* }
+    if [ "$_want_stop2" = "1" ] || [ "$_p_choice" = "Parar execução" ]; then
+      STOP_RUN=1
+      log "RUN_STOPPED by Telegram control"
+      return 1
+    fi
+  fi
+  return 0
+}
+
 if [ "$DELIVERY_PACE" = "end-of-run" ]; then
+  BLOCKED=""
+  for _spec in $ITEMS; do
+    if ! safe_point_and_controls; then
+      break
+    fi
+    case "$_spec" in
+      *:*)
+        _item=${_spec%%:*}
+        _deps=${_spec#*:}
+        ;;
+      *)
+        _item=$_spec
+        _deps=""
+        ;;
+    esac
+
+    if run_deliver --is-delivered "$_item" || run_deliver --is-privately-ready "$_item"; then
+      log "$_item: already delivered or privately ready"
+      continue
+    fi
+
+    _dep_failed=0
+    if [ -n "$_deps" ]; then
+      _old_ifs=$IFS
+      IFS=','
+      for _dep in $_deps; do
+        [ -n "$_dep" ] || continue
+        if is_in_list "$_dep" "$BLOCKED"; then
+          log "$_item: skipped, depends on blocked $_dep"
+          _dep_failed=1
+          break
+        fi
+        if ! run_deliver --is-delivered "$_dep" && ! run_deliver --is-privately-ready "$_dep"; then
+          log "$_item: skipped, missing dependency $_dep"
+          _dep_failed=1
+          break
+        fi
+      done
+      IFS=$_old_ifs
+    fi
+    if [ "$_dep_failed" -eq 1 ]; then
+      BLOCKED="${BLOCKED:+$BLOCKED }$_item"
+      continue
+    fi
+
+    while true; do
+      rt run-update --run-id "$TG_RUN_ID" --state running --active-item "$_item" || true
+      _item_rc=0
+      run_deliver --host-batch "$_item" || _item_rc=$?
+      if [ "$_item_rc" -eq 0 ]; then
+        break
+      fi
+      log "$_item: BLOCKED (container exit $_item_rc)"
+      rt emit-event --run-id "$TG_RUN_ID" --event BLOCKED --pace "$DELIVERY_PACE" --item "$_item" --detail "container exit $_item_rc" || true
+      rt run-update --run-id "$TG_RUN_ID" --state blocked --active-item "$_item" || true
+      _b_choice=$(rt wait-decision --run-id "$TG_RUN_ID" --kind blocked_item --pace "$DELIVERY_PACE" --item "$_item" --reason "container exit $_item_rc" --choices "Retomar|Pular item|Parar execução") || _b_choice=""
+      if [ "$_b_choice" = "Retomar" ]; then
+        continue
+      fi
+      BLOCKED="${BLOCKED:+$BLOCKED }$_item"
+      if [ "$_b_choice" = "Parar execução" ]; then
+        STOP_RUN=1
+      fi
+      break
+    done
+    rt run-update --run-id "$TG_RUN_ID" --state running --clear-active-item || true
+    if [ "$STOP_RUN" -eq 1 ]; then
+      break
+    fi
+  done
+
+  if [ "$STOP_RUN" -eq 1 ]; then
+    rt emit-event --run-id "$TG_RUN_ID" --event HOST_FINISHED --pace "$DELIVERY_PACE" --detail "stopped early; blocked: ${BLOCKED:-none}" || true
+    log "HOST_FINISHED (stopped early; blocked: ${BLOCKED:-none})"
+    exit 1
+  fi
+
   _batch_rc=0
-  # shellcheck disable=SC2086
-  run_deliver --host-batch $ITEMS || _batch_rc=$?
+  if [ -n "$BLOCKED" ]; then
+    _batch_rc=1
+  fi
   fetch_origin || true
 
   _delivered_lines=$(
@@ -528,6 +691,7 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
     prepare_projection $_delivered_items
     if ! deliver_run "$_delivered_items" "$_last_branch"; then
       call_on_failure "run" "$_last_branch" "deliver" "deliver_run failed"
+      rt emit-event --run-id "$TG_RUN_ID" --event DELIVERY_FAILED --pace "$DELIVERY_PACE" --branch "$_last_branch" --detail "deliver_run failed" || true
       die "DELIVERY_FAILED (deliver_run)"
     fi
     verify_summary
@@ -539,6 +703,7 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
       if ! SDD_LITE_VERIFIED_EVIDENCE="$_ev_file" verify_run "$_delivered_items" "$_last_branch"; then
         rm -f -- "$_ev_file"
         call_on_failure "run" "$_last_branch" "verify" "verify_run failed"
+        rt emit-event --run-id "$TG_RUN_ID" --event DELIVERY_FAILED --pace "$DELIVERY_PACE" --branch "$_last_branch" --detail "verify_run failed" || true
         die "DELIVERY_FAILED (verify_run)"
       fi
     fi
@@ -551,6 +716,9 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
     # shellcheck disable=SC2086
     run_deliver --record-host-proof end-of-run "$_last_branch" "$_last_head" deliver_run "$_verify_hook" "$_ev_file" $_delivered_items
     [ -z "$_ev_file" ] || rm -f -- "$_ev_file"
+    for _d_item in $_delivered_items; do
+      rt emit-event --run-id "$TG_RUN_ID" --event DELIVERED_AND_VERIFIED --pace "$DELIVERY_PACE" --item "$_d_item" --branch "$_last_branch" || true
+    done
   fi
 
   if [ "$_batch_rc" -eq 0 ]; then
@@ -560,6 +728,7 @@ if [ "$DELIVERY_PACE" = "end-of-run" ]; then
     fi
   fi
 
+  rt emit-event --run-id "$TG_RUN_ID" --event HOST_FINISHED --pace "$DELIVERY_PACE" --detail "container exit $_batch_rc" || true
   log "HOST_FINISHED (container exit $_batch_rc)"
   exit "$_batch_rc"
 fi
@@ -567,6 +736,9 @@ fi
 # per-feature pace
 BLOCKED=""
 for _spec in $ITEMS; do
+  if ! safe_point_and_controls; then
+    break
+  fi
   case "$_spec" in
     *:*)
       _item=${_spec%%:*}
@@ -607,13 +779,34 @@ for _spec in $ITEMS; do
     continue
   fi
 
-  fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
-
-  _item_rc=0
-  run_deliver --defer-integrate "$_item" || _item_rc=$?
-  if [ "$_item_rc" -ne 0 ]; then
-    BLOCKED="${BLOCKED:+$BLOCKED }$_item"
+  _item_delivered=0
+  while true; do
+    fetch_origin || die "git fetch origin $INTEGRATION_BRANCH failed"
+    rt run-update --run-id "$TG_RUN_ID" --state running --active-item "$_item" || true
+    _item_rc=0
+    run_deliver --defer-integrate "$_item" || _item_rc=$?
+    if [ "$_item_rc" -eq 0 ]; then
+      _item_delivered=1
+      break
+    fi
     log "$_item: BLOCKED (container exit $_item_rc)"
+    rt emit-event --run-id "$TG_RUN_ID" --event BLOCKED --pace "$DELIVERY_PACE" --item "$_item" --detail "container exit $_item_rc" || true
+    rt run-update --run-id "$TG_RUN_ID" --state blocked --active-item "$_item" || true
+    _b_choice=$(rt wait-decision --run-id "$TG_RUN_ID" --kind blocked_item --pace "$DELIVERY_PACE" --item "$_item" --reason "container exit $_item_rc" --choices "Retomar|Pular item|Parar execução") || _b_choice=""
+    if [ "$_b_choice" = "Retomar" ]; then
+      continue
+    fi
+    BLOCKED="${BLOCKED:+$BLOCKED }$_item"
+    if [ "$_b_choice" = "Parar execução" ]; then
+      STOP_RUN=1
+    fi
+    break
+  done
+  if [ "$_item_delivered" -eq 0 ]; then
+    rt run-update --run-id "$TG_RUN_ID" --state running --clear-active-item || true
+    if [ "$STOP_RUN" -eq 1 ]; then
+      break
+    fi
     continue
   fi
 
@@ -626,6 +819,7 @@ for _spec in $ITEMS; do
   prepare_projection "$_item=$_head"
   if ! deliver_item "$_item" "$_branch" "$_head"; then
     call_on_failure "$_item" "$_branch" "deliver" "deliver_item failed"
+    rt emit-event --run-id "$TG_RUN_ID" --event DELIVERY_FAILED --pace "$DELIVERY_PACE" --item "$_item" --branch "$_branch" --detail "deliver_item failed" || true
     die "DELIVERY_FAILED $_item (deliver_item)"
   fi
 
@@ -634,6 +828,7 @@ for _spec in $ITEMS; do
   if ! SDD_LITE_VERIFIED_EVIDENCE="$_ev_file" verify_item "$_item" "$_branch" "$_head"; then
     rm -f -- "$_ev_file"
     call_on_failure "$_item" "$_branch" "verify" "verify_item failed"
+    rt emit-event --run-id "$TG_RUN_ID" --event DELIVERY_FAILED --pace "$DELIVERY_PACE" --item "$_item" --branch "$_branch" --detail "verify_item failed" || true
     die "DELIVERY_FAILED $_item (verify_item)"
   fi
 
@@ -645,17 +840,20 @@ for _spec in $ITEMS; do
   rm -f -- "$_ev_file"
   MARK_PENDING_ITEM=""
   log "DELIVERED_AND_VERIFIED $_item ($_branch)"
+  rt emit-event --run-id "$TG_RUN_ID" --event DELIVERED_AND_VERIFIED --pace "$DELIVERY_PACE" --item "$_item" --branch "$_branch" || true
+  rt run-update --run-id "$TG_RUN_ID" --state running --clear-active-item || true
 done
 
-if [ -z "$BLOCKED" ]; then
+if [ -z "$BLOCKED" ] && [ "$STOP_RUN" -eq 0 ]; then
   # shellcheck disable=SC2086
   if ! run_deliver --finalize-host-draft per-feature $ITEMS; then
     log "DRAFT_NOT_FINALIZED: proof unavailable or destination conflict"
   fi
 fi
 
+rt emit-event --run-id "$TG_RUN_ID" --event HOST_FINISHED --pace "$DELIVERY_PACE" --detail "blocked: ${BLOCKED:-none}" || true
 log "HOST_FINISHED blocked: ${BLOCKED:-none}"
-if [ -n "$BLOCKED" ]; then
+if [ -n "$BLOCKED" ] || [ "$STOP_RUN" -eq 1 ]; then
   exit 1
 fi
 exit 0
