@@ -28,6 +28,14 @@ Before each delivery hook and its verifier, the host exports `SDD_LITE_DELIVERY_
 The host validates JSON `integration_branch` with the runner’s branch validator and requires an exact match with `INTEGRATION_BRANCH` from the hook declarations before preflight hooks, fetches, container execution or private-ref preparation. Correct a mismatch before retrying.
 3. On the host, fetch the integration branch, then preflight without AI:
    `sh "$SDD_SKILL/scripts/host-deliver.sh" --check 001-name 002-name:001-name` (`ITEM[:DEPENDS_ON,...]`). Direct `docker compose -f .autopilot/compose.yml exec -T agent python3 /skill/scripts/deliver.py --check ...` remains supported for legacy `local` runs without `.autopilot/delivery.sh`. Fix any reported issues.
+
+## Release bootstrap handoff (v1 to v2)
+
+When bootstrapping `release/v2.0` from v1:
+1. Deliver and verify `021-unify-feature-and-spec` under v1; the host pauses with `BOOTSTRAP_PAUSE after 021-unify-feature-and-spec` (the `021` branch keeps the legacy `.specs/` tree and item `020` for v1 compatibility).
+2. Select v2 as the active skill/runner.
+3. Run `$sdd-lite init` to migrate `.specs/` to `.sdd-lite/`, commit the migration on `release/v2.0`, and push `release/v2.0` to `origin` before starting `022`.
+4. Resume `$sdd-lite autopilot`; `host-deliver.sh --bootstrap-import` validates the `021` checkpoint and skips rebuilding or republishing `021`.
 4. Run the same `host-deliver.sh` command detached on the host (without `--check`), redirecting output to a host logbook outside the repo (or follow the host logbook under `${TMPDIR:-/tmp}/sdd-lite-host-*/logbook.md` and the container logbook via `docker compose -f .autopilot/compose.yml exec -T agent tail -f /workspace/run/logbook.md`). Tell the user not to edit the project during the run.
 
 ## Loop and finish

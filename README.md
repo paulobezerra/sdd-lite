@@ -110,6 +110,13 @@ docs/index.html   project home (GitHub Pages)
 
 Project-specific artifacts live in the consuming repository. An existing backlog can keep its documented location outside `.sdd-lite/`.
 
+## Upgrading from v1 to v2
+
+When bootstrapping `release/v2.0` from v1:
+1. Deliver and verify `021-unify-feature-and-spec` under v1 until the host pauses with `BOOTSTRAP_PAUSE after 021-unify-feature-and-spec` (`021` keeps the legacy `.specs/` tree and item `020` on its branch for v1 compatibility).
+2. Switch to v2, run `$sdd-lite init` to migrate `.specs/` to `.sdd-lite/`, and commit and push the migration on `release/v2.0` before running `022`.
+3. Resume `$sdd-lite autopilot` to import the verified `021` checkpoint and continue with `022+`.
+
 ## License
 
 SDD Lite is available under the [MIT License](./LICENSE).
