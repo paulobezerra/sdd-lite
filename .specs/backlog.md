@@ -106,7 +106,7 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
 - **Review:** it also audits commits `1976b9b` and `a92aa1d`, merged with PR #12 without a Review. They wrote the `Autopilot delivery` text that this item extends; the user chose to keep that text and review it.
 - **Open:** None.
 
-### 021-unify-feature-and-spec · `ready`
+### 021-unify-feature-and-spec · `delivered`
 
 - **Need:** Maintaining separate `feature` and `spec` commands, stages, and documents adds an extra step and bureaucracy to every change, working against SDD Lite's goal of staying lightweight, efficient, and effective. The default `.specs/` root folder and `.specs/features/` subfolder also reflect the old split rather than the tool name and unified spec stage.
 - **Intended outcome:** `feature` and `spec` are unified into a single document, stage, and command (`spec`) whose artifact captures both business intent and technical specification. The default root artifact directory is `.sdd-lite/` and the internal spec folder is `.sdd-lite/specs/`, removing `feature` completely from the workflow.
@@ -120,6 +120,19 @@ SDD Lite stays lite: no parallel flow, size classes, time targets for tests, or 
   - Update all commands, guidelines, templates, `SKILL.md`, agent adapters, `README.md`, `docs/index.html`, and Autopilot runner/tests accordingly. Keep `020-short-feature-path` deprioritized at the end of the backlog.
 - **Depends on:** None.
 - **Open:** None.
+
+### 024-telegram-host-control-daemon · `pending`
+
+- **Need:** During unattended Autopilot runs (including overnight runs), the owner has no remote way to monitor live progress, receive pause or block alerts on their phone, decide how to proceed when an item stops, capture new ideas into the backlog, or invoke SDD Lite commands without returning to the workstation.
+- **Intended outcome:** A lightweight host-only Telegram bot daemon (zero credentials inside the repository or Docker container) notifies the owner on deliveries, pauses, and blocks; lets the owner resolve stops remotely via interactive buttons; and supports live `/status`, `/backlog`, and `/sdd` commands from mobile without interfering with active Autopilot runs.
+- **Decisions:**
+  - Run strictly on the host using Telegram long-polling (`getUpdates` — no inbound ports or public server), with bot token and owner `chat_id` stored outside the repo and container (`~/.config/sdd-lite/telegram.env`, `chmod 600`) and strict `chat_id` authorization so only the owner can interact.
+  - Push notifications on `DELIVERED_AND_VERIFIED`, `BOOTSTRAP_PAUSE`, `BLOCKED`, `DELIVERY_FAILED`, and `HOST_FINISHED`.
+  - Interactive stop-decision buttons (`Retomar`, `Pular item`, `Parar execução`) integrated with `host-deliver.sh` whenever an item blocks.
+  - Interactive host commands from Telegram: `/status` (live wave/task, recent commits, active CLI, and 5h quota summary), `/backlog <idea>` (appends or safely queues new ideas without dirtying the workspace while Autopilot is active), and `/sdd <command>` (invokes SDD Lite commands on the host and returns responses/choices).
+  - Keep it optional and pluggable in `refine` so projects without Telegram keep working unchanged.
+- **Depends on:** `021-unify-feature-and-spec`.
+- **Open:** Settle exact `/sdd` command allowlist, queue-and-flush behavior for `/backlog` during an active Autopilot run, and `refine` opt-in setup flow.
 
 ### 022-generic-cli-and-routing-graph · `ready`
 
