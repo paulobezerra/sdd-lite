@@ -1,6 +1,6 @@
 # SPEC — Continuous integration
 
-**ID:** 001-continuous-integration · **Status:** proposed · **Date:** 2026-12-19
+**ID:** 001-continuous-integration · **Status:** approved · **Date:** 2026-12-19
 
 **Branch:** `spec/001-continuous-integration` (existing local branch, reused; clean at the `release/v2.0` tip when proposed. `origin/main` was fetched on 2026-12-19 and is declared as the integration branch in project context.)
 

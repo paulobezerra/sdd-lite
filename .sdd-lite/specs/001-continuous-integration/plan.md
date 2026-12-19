@@ -1,6 +1,6 @@
 # PLAN — Continuous integration
 
-**Spec:** [spec.md](spec.md) · **Date:** 2026-12-19 · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** 2026-12-19 · **Status:** approved
 
 ## Delivery strategy
 
