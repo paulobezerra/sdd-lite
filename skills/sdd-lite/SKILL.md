@@ -20,6 +20,7 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 | `backlog` | [commands/backlog.md](commands/backlog.md) | Turn a prompt, Markdown file, or intention into ordered entries | configured project backlog |
 | `refine` | [commands/refine.md](commands/refine.md) | Settle Definition of Done, delivery means, and isolated unattended setup | configured backlog, Init artifacts, `.autopilot/`, backlog `pocs/` |
 | `autopilot` | [commands/autopilot.md](commands/autopilot.md) | Deliver ready items to the project's Definition of Done (host-only creds) | Spec branches, logbooks, `.autopilot/delivery.sh` |
+| `telegram-bot` | [commands/telegram-bot.md](commands/telegram-bot.md) | Manage the optional host-only Telegram control daemon (`status=on\|off\|status`) | `~/.config/sdd-lite/` (outside checkout) |
 | `spec` | [commands/spec.md](commands/spec.md) | Define the product need and technical contract (readiness gate; POC last resort) | `.../spec.md`, optional `pocs/POC-NN-slug.md` |
 | `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks with write paths and execution waves | `.../plan.md` |
 | `bug` | [commands/bug.md](commands/bug.md) | One-step flow for a pinpoint bug (replaces spec → plan) | `.sdd-lite/bugs/NNN-name/bug.md` |
