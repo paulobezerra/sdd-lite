@@ -54,3 +54,31 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Upstream deficiency:** None
 - **Limits:** No automated test runner or CI exists in this repository; verification is manual link/grep audit, section-by-section zero-leakage and read-header audit, documented end-to-end walkthroughs, and diff review.
 - **Remaining work / next step:** None
+
+## T002-04 — Align public documentation (`README.md` and `docs/index.html`) with the updated guideline organization (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S002-08, T002-04
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `c85f862`
+- **Changed paths:** `README.md`, `docs/index.html`
+- **Checks and results:**
+  - Pre-change baseline (red): `grep -nE "specification|guidelines/|implementation\.md|Read by" README.md docs/index.html` confirmed stale guideline enumeration (`workflow, specification, poc, quality, review`) at `README.md:92` and stale `.sdd/implementation.md` readers list (`Read by spec, code, bug and review.`, missing `plan`) at `docs/index.html:156`, while `ls -1 skills/sdd-lite/guidelines/` confirmed the 4 live files (`branching.md`, `poc.md`, `quality.md`, `workflow.md`).
+  - Post-change (green): repository-wide Python audit across `skills/sdd-lite/`, `README.md`, and `docs/index.html` returned `STALE_HITS: 0` (zero references to `specification.md`, `guidelines/review.md`, `workflow, specification`, or `Read by spec, code, bug and review`), `README_LINKS: total=1 broken=0`, and `HTML_CHECK: errors=0 broken_anchors=[] missing_controls=[]` (balanced HTML tags via `html.parser`, all `#id` anchor targets resolved, `#theme`, `#cmd`, and `#copy` controls intact); `git diff` reviewed on `README.md` (+5/-3) and `docs/index.html` (+2/-2).
+- **Decisions:** None
+- **Task review:** orchestrator, pass (0 rounds) — verified commit `c85f862` paths match declared write paths, re-ran stale-reference grep (`ZERO_STALE_REFS`), Python `html.parser` check (`HTML_ERRORS: NONE`, `UNCLOSED: NONE`, `HAS_CONTROLS: True`), and reviewed full `git show c85f862` diff.
+- **Upstream deficiency:** None
+- **Limits:** No automated test runner or CI exists in this repository; verification is repository-wide stale-reference grep, Markdown link and Python `html.parser` structure/control validation, and diff review.
+- **Remaining work / next step:** None
+
+## Run summary — all 002
+
+- **Scope:** `all 002` (`.sdd/specs/002-stage-scoped-rules/plan.md`: Waves 1–3, tasks `T002-01` through `T002-04`)
+- **Agents:** workers: `self` (4 tasks across 3 waves); reviewer: orchestrator
+- **Tasks:**
+  - `T002-01` — `SUCCESS` — `fe2ca7f` — attempt 1
+  - `T002-02` — `SUCCESS` — `61602b5` — attempt 1
+  - `T002-03` — `SUCCESS` — `874b079` — attempt 1
+  - `T002-04` — `SUCCESS` — `c85f862` — attempt 1
+- **Pending:** None
