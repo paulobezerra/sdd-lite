@@ -45,17 +45,22 @@ No command, an unknown command, or `help`: list this table and ask which one to 
 - `code` runs through an orchestrator and worker subagents; `all` follows the Plan's execution waves, and each task ends in a local commit that is never pushed. Without `agent=<name>` it asks first, and it refuses or needs `agent=none` when the agent cannot start subagents.
 - `code` and `review` serve both flows: the ID tells them which (`T…` = feature task, `B…` = bug task) and they work inside that item's folder.
 
-## Shared rules (read when needed, not on every call)
+## Stage-to-files map
 
-- [guidelines/workflow.md](guidelines/workflow.md) — approval gates, immutability between steps, context guidance, stage write boundaries, branches, and change policy. **Every command applies it.**
-- [guidelines/specification.md](guidelines/specification.md) — used by `spec`.
-- [guidelines/poc.md](guidelines/poc.md) — used by `spec` only when analysis cannot settle a doubt.
-- [guidelines/quality.md](guidelines/quality.md) — used by `code`, `bug`, `review`.
-- [guidelines/review.md](guidelines/review.md) — used by `review`.
-- [templates/](templates/) — one per artifact (including `poc.md` for a feature's optional `pocs/` records).
+This map is fixed and static: each stage reads only its own command file (which holds its stage-exclusive rules and procedure), its listed shared guideline(s), its project-knowledge file(s), and its artifact template(s) in [templates/](templates/). No script and no dynamic agent selection of core rule files is used. [guidelines/poc.md](guidelines/poc.md) is the sole conditional guideline (`spec` only, when analysis cannot settle a doubt).
+
+| Stage | Command file (exclusive rules + procedure) | Shared guidelines (always read) | Conditional guideline | Project knowledge |
+|---|---|---|---|---|
+| `init` | [commands/init.md](commands/init.md) | [guidelines/workflow.md](guidelines/workflow.md) | — | `.sdd/project-context.md`, `.sdd/implementation.md` (if present) |
+| `feature` | [commands/feature.md](commands/feature.md) | [guidelines/workflow.md](guidelines/workflow.md), [guidelines/branching.md](guidelines/branching.md) | — | `.sdd/project-context.md` |
+| `spec` | [commands/spec.md](commands/spec.md) | [guidelines/workflow.md](guidelines/workflow.md) | [guidelines/poc.md](guidelines/poc.md) (only when analysis cannot settle a doubt) | `.sdd/project-context.md`, `.sdd/implementation.md` |
+| `plan` | [commands/plan.md](commands/plan.md) | [guidelines/workflow.md](guidelines/workflow.md), [guidelines/quality.md](guidelines/quality.md) | — | `.sdd/project-context.md`, `.sdd/implementation.md` |
+| `bug` | [commands/bug.md](commands/bug.md) | [guidelines/workflow.md](guidelines/workflow.md), [guidelines/branching.md](guidelines/branching.md), [guidelines/quality.md](guidelines/quality.md) | — | `.sdd/project-context.md`, `.sdd/implementation.md` |
+| `code` | [commands/code.md](commands/code.md) | [guidelines/workflow.md](guidelines/workflow.md), [guidelines/quality.md](guidelines/quality.md) | — | `.sdd/project-context.md`, `.sdd/implementation.md` |
+| `review` | [commands/review.md](commands/review.md) | [guidelines/workflow.md](guidelines/workflow.md), [guidelines/quality.md](guidelines/quality.md) | — | `.sdd/project-context.md`, `.sdd/implementation.md` |
 
 ## Project-specific knowledge
 
-This skill is project-agnostic. Project knowledge lives in two files created by `init`: `.sdd/project-context.md` (stack, structure, commands, limits) and `.sdd/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `code`, `bug` and `review` also read the second; if it is missing, tell the user to run `$sdd-lite init` (or proceed with a warning if they insist).
+This skill is project-agnostic. Project knowledge lives in two files created by `init`: `.sdd/project-context.md` (stack, structure, commands, limits) and `.sdd/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `plan`, `bug`, `code`, and `review` also read the second; if it is missing, tell the user to run `$sdd-lite init` (or proceed with a warning if they insist).
 
-Init also saves independent backlog and feature PR draft preferences in project context. It initializes an enabled backlog from [templates/backlog.md](templates/backlog.md), or reuses its documented active in-project path. Existing files and manual entries survive refresh or decline. Init creates no PR draft; other commands do not ask preference questions. See the shared workflow and Init procedure for resolution rules.
+Init also saves independent backlog and feature PR draft preferences in project context. It initializes an enabled backlog from [templates/backlog.md](templates/backlog.md), or reuses its documented active in-project path. Existing files and manual entries survive refresh or decline. Init creates no PR draft; other commands do not ask preference questions. See [commands/init.md](commands/init.md) for preference resolution rules.

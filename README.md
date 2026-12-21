@@ -87,12 +87,14 @@ With feature PR drafts enabled, Review writes a copyable title and description t
 
 ```
 skills/sdd-lite/
-  SKILL.md        router: dispatches on the command
-  commands/       one file per command
-  guidelines/     workflow, specification, poc, quality, review
+  SKILL.md        router and fixed, static stage → files map
+  commands/       one file per command (procedure + stage-exclusive rules)
+  guidelines/     shared rules: workflow, quality, branching, poc (conditional for spec only)
   templates/      one per artifact
 docs/index.html   project home (GitHub Pages)
 ```
+
+`SKILL.md` declares a fixed, static stage → files map so each stage loads only its own command file (procedure and stage-exclusive rules), its applicable shared `guidelines/` file(s) (`workflow`, `quality`, `branching`, and conditional `poc` for `spec` only when analysis cannot settle a doubt), and its project-knowledge files (`.sdd/project-context.md` for every command; `.sdd/implementation.md` for `spec`, `plan`, `bug`, `code`, and `review`).
 
 Project-specific artifacts live in the consuming repository. An existing backlog can keep its documented location outside `.sdd/`.
 
