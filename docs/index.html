@@ -115,7 +115,7 @@ footer{padding:38px 0 60px;border-top:1px solid var(--line);color:var(--mut);tex
 
 <section id="commands"><div class="wrap">
   <h2>Commands</h2>
-  <p class="sub">Each command reads only its own instructions, so a session loads just what it needs.</p>
+  <p class="sub">A fixed, static stage-to-files map in <code>SKILL.md</code> gives each command only its own file (procedure and stage-exclusive rules) plus its applicable shared guidelines (<code>workflow</code>, <code>quality</code>, <code>branching</code>, and conditional <code>poc</code> for <code>spec</code> only), so a session loads just what it needs.</p>
   <div class="scroll"><table>
     <tr><th>Command</th><th>What it does</th><th>Writes</th></tr>
     <tr><td><code>init</code></td><td>Creates or refreshes the project context and conventions. Interview mode for a new project, analysis mode for an existing one, refresh mode when files already exist. Separates observed facts from assumptions, saves both optional preferences independently, initializes an enabled backlog and never records secrets.</td><td><code>.sdd/project-context.md</code><br><code>.sdd/implementation.md</code><br>Enabled backlog (default <code>.sdd/backlog.md</code>)</td></tr>
@@ -153,7 +153,7 @@ footer{padding:38px 0 60px;border-top:1px solid var(--line);color:var(--mut);tex
       └─ review.md</code></pre>
     <div class="grid">
       <div class="card"><h3><code>project-context.md</code></h3><p>Purpose, stack, structure, verified commands, authorization limits, current state, open questions, and independent backlog and feature PR draft preferences. Read by every command.</p></div>
-      <div class="card"><h3><code>implementation.md</code></h3><p>Conventions on boundaries, contracts, security, data and testing. Each rule is <code>observed</code> (with evidence), <code>decided</code> (confirmed by you) or <code>assumption</code>; review enforces only the first two. Read by spec, code, bug and review.</p></div>
+      <div class="card"><h3><code>implementation.md</code></h3><p>Conventions on boundaries, contracts, security, data and testing. Each rule is <code>observed</code> (with evidence), <code>decided</code> (confirmed by you) or <code>assumption</code>; review enforces only the first two. Read by spec, plan, bug, code and review.</p></div>
     </div>
   </div>
 </div></section>
