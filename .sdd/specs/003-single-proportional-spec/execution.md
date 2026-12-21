@@ -21,3 +21,43 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Upstream deficiency:** None
 - **Limits:** No automated test runner or CI in repository; verification relied on shell existence/link/grep checks and `git diff` review.
 - **Remaining work / next step:** None
+
+
+## T003-02 — Implement proportional `spec` template, entry-point `spec` command, risk-triggered `Alternatives`, `Open items` gate, and two-level investigation with aligned POC files (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S003-03, S003-04, S003-05, T003-02
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `2b3d565` (`feat(T003-02): implement proportional spec and two-level investigation`)
+- **Changed paths:** `skills/sdd-lite/templates/spec.md`, `skills/sdd-lite/commands/spec.md`, `skills/sdd-lite/guidelines/poc.md`, `skills/sdd-lite/templates/poc.md`
+- **Checks and results:**
+  - Pre-change characterization (`grep -n -E 'feature\.md|Open product questions|Proofs of concept|decision brief|Credentials, permissions'`): confirmed retired `feature.md` requirement, empty `None` readiness headings, default option cards/matrix, and single-level POC policy across all 4 files.
+  - Relative Markdown link check across all 4 modified files: PASS (0 broken links).
+  - Section contract verification (`grep -n -E '^## ' skills/sdd-lite/templates/spec.md`): PASS (exact 5 fixed sections: `Origin`, `Need`, `Scope`, `Acceptance criteria`, `Impacts and verifications`; exact 6 optional sections: `Technical decision`, `Alternatives`, `Tasks`, `Dependencies`, `Rollback`, `Open items`).
+  - Stale reference audit (`grep -n -i -E 'feature\.md|Proofs of concept|Open product questions|decision brief|Credentials, permissions, and access|sdd-lite feature'` + `grep -n -i 'feature'`): PASS (0 stale references; only `feature/NNN-name` and `feature branch` remain; POC branch isolation `poc/NNN-POC-NN-slug`, no-secrets rule, no-POC-reuse rule, and existing status values preserved).
+  - `git diff --stat` and commit check: PASS (4 declared write paths committed in `2b3d565`; `execution.md` unstaged).
+- **Decisions:** None
+- **Task review:** orchestrator — PASS (0 correction rounds; verified commit paths, 5 fixed + 6 optional sections, links, and zero stale references)
+- **Upstream deficiency:** None
+- **Limits:** No automated test runner or CI in repository; verification relied on relative-link script, section/stale-reference `grep` audits, and `git diff` review.
+- **Remaining work / next step:** None
+
+## T003-03 — Align backlog template, `init` command, and project-knowledge templates to `spec` entry point (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S003-09, T003-03
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `c268d36` (`refactor(T003-03): align backlog and init templates to spec entry point`)
+- **Changed paths:** `skills/sdd-lite/templates/backlog.md` (`skills/sdd-lite/commands/init.md`, `skills/sdd-lite/templates/project-context.md`, and `skills/sdd-lite/templates/implementation.md` audited and left unchanged — zero stale references)
+- **Checks and results:**
+  - Pre-change characterization (`grep -n -i 'feature'` across the 4 files): confirmed `templates/backlog.md` referenced `$sdd-lite feature <ID>`, `/sdd-lite feature <ID>`, `feature.md`, and `feature created`, while `commands/init.md`, `templates/project-context.md`, and `templates/implementation.md` contained only valid product-capability / feature PR draft / feature Review references.
+  - Relative Markdown link check across all 4 files: PASS (6 links checked, 0 broken).
+  - Post-change `grep -n -i 'feature'` audit across all 4 files: PASS (0 stale references to retired `feature` stage, command, or `feature.md`; `init` preference precedence, independent backlog and feature PR draft preferences, non-destructive backlog refresh rules, and project-knowledge structure preserved).
+  - `git diff` and `git show --stat` review: PASS (only `skills/sdd-lite/templates/backlog.md` committed in `c268d36`; `execution.md` unstaged).
+- **Decisions:** D-01 — Left `skills/sdd-lite/commands/init.md`, `skills/sdd-lite/templates/project-context.md`, and `skills/sdd-lite/templates/implementation.md` unmodified. Basis: T003-03 / S003-09. Reason: audit confirmed zero stale references to the retired `feature` stage, command, or `feature.md` artifact. Alternatives: none.
+- **Task review:** orchestrator — PASS (0 correction rounds; verified commit paths, links, and zero stale references)
+- **Upstream deficiency:** None
+- **Limits:** No automated test runner or CI in repository; verification relied on link check, `grep` audit, and `git diff` review.
+- **Remaining work / next step:** None
