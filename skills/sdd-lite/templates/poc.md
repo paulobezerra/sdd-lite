@@ -40,7 +40,7 @@
 
 ## Environment and safety
 
-<environment, isolation, data used (no real user data), credentials the user provided (names only), destructive or external effects (none)>
+<environment, isolation, data used (no real user data), authorized credentials by reference only (environment variable name or existing secret store; references/names only, never secret values), destructive or external effects (none)>
 
 ## Execution log
 
