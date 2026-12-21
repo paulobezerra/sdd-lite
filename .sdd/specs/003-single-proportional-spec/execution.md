@@ -122,3 +122,45 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Upstream deficiency:** None
 - **Limits:** No automated test runner or CI in repository; verification relied on relative-link script, stale-reference/field `grep` audits, and `git diff` review.
 - **Remaining work / next step:** None
+
+
+## T003-07 — Align public documentation (`README.md`, `docs/index.html`) and execute end-to-end scenario walkthroughs and cross-repository consistency audit (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S003-10, S003-11, T003-07
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `493520d` (`docs(T003-07): align README and docs site with proportional spec`)
+- **Changed paths:** `README.md`, `docs/index.html`
+- **Checks and results:**
+  - Pre-change characterization (`grep -n -E 'feature\.md|sdd-lite feature|feature → spec' README.md docs/index.html`): confirmed 7 stale 7-command / `feature`-stage lines across both files before editing.
+  - Cross-repo stale-reference audit (`grep -rn -i 'feature'` + stale-pattern grep across `skills/sdd-lite/`, `README.md`, `docs/index.html`): PASS (0 matches for `feature.md`, `sdd-lite feature`, `feature → spec`, `Open product questions`, `Proofs of concept`, `decision brief`, `SNNN-XX`; all 67 remaining `feature` lines manually inspected and confirmed valid — `feature/NNN-name` branch prefix, feature capability/flow/folder/task vs. bug, feature PR drafts, or `Economical` value wording).
+  - Relative Markdown link verification across `skills/sdd-lite/` and `README.md` (22 `.md` files): PASS (68 links checked, 7 template-instantiation placeholders skipped, 0 broken links).
+  - Cross-file alignment check (`SKILL.md` ↔ `agents/openai.yaml` ↔ `README.md` ↔ `docs/index.html`): PASS (all 4 list the 6 commands `init`, `spec`, `plan`, `bug`, `code`, `review` and flows `spec → plan (optional) → code → review` and `bug → code → review`; `Goal`, `Values`, and `Decision rule` verified verbatim across `SKILL.md`, `README.md`, and `docs/index.html`; `docs/index.html` single-file HTML/CSS/JS with inline theme toggle `#theme` / `sdd-theme` and copy button `#copy` / `navigator.clipboard.writeText` preserved intact).
+  - Documented dry-run walkthroughs of all 6 acceptance scenarios from `spec.md`:
+    1. **Small low-risk feature** (`commands/spec.md` §1–4, `templates/spec.md`, `commands/code.md` §3.2 & §7.2): PASS — `spec` creates `feature/NNN-name`, writes only the 5 fixed sections (`Origin`, `Need`, `Scope`, `Acceptance criteria` with `AC-01…`, `Impacts and verifications` with `Risk triggers: none`) + inline `Tasks` (`TNNN-01` with `Criteria`, `Write paths`, `Acceptance`, `Test`, `Gate`), omits `Alternatives`, viability matrix, and all empty optional headings, creates no `feature.md` or `plan.md`; single `Status: approved` on `spec.md` authorizes `code` directly to run inline `TNNN-XX` tasks sequentially.
+    2. **Public contract change** (`commands/spec.md` §2.2 & §3.1–3.4, `templates/spec.md`): PASS — risk-trigger check records `Risk triggers: public contract change` under `Impacts and verifications`, triggers `## Alternatives` with complete option cards + `✓`/`✗`/`⚠` viability matrix (no scores/totals) + nonbinding recommendation, sets `Status: decision pending`, and waits for user choice before writing `## Technical decision` (choice does not approve Spec).
+    3. **Locally resolvable technical doubt** (`SKILL.md` Stage-to-files map, `commands/spec.md` §2.3): PASS — local test in a temporary directory outside the repo working tree with no external access, credentials, cost, or project edits executes as quick verification without user approval, never reads `guidelines/poc.md`, and records what was tested + result in 1 line under `Impacts and verifications`.
+    4. **Readiness gate with `Open items`** (`commands/spec.md` §4.3, `commands/plan.md` §1.1, `commands/code.md` §3.2): PASS — while `## Open items` exists (open question, undefined credential/permission, or proposed/authorized/undecided POC), `spec` refuses `Status: approved`, and both `plan` and `code` stop, list blockers, and send the user back to `spec`; once resolved and moved to `Dependencies` / `Impacts and verifications` / `Scope` / `Acceptance criteria` / `Technical decision` and `## Open items` is deleted, approval and downstream execution succeed with zero empty headings.
+    5. **Risk-triggered `bug` triage redirect** (`commands/bug.md` §1 & §2.4, `templates/bug.md`): PASS — triage checks all 5 risk triggers (`external library swap`, `data schema change`, `public contract change (API, schema, events, CLI)`, `security`, `irreversible operation`) plus product decision, non-local/cross-cutting cause, and POC need, refusing the bug flow and redirecting to `$sdd-lite spec`.
+    6. **Investigation tie-breaker** (`commands/spec.md` §2.3, `guidelines/poc.md`): PASS — when unsure whether quick verification suffices (or external access, credentials, cost, or spec viability is involved), the tie-breaker ("when in doubt, treat it as a POC") escalates to POC, places it in `Open items`, requires explicit user authorization after cost-benefit analysis, and loads `guidelines/poc.md` + `templates/poc.md` only at this level.
+  - Full `git diff` and commit check (`493520d`): PASS (only declared write paths `README.md` and `docs/index.html` committed; `execution.md` unstaged).
+- **Decisions:** None
+- **Task review:** orchestrator — PASS (0 correction rounds; verified commit paths, cross-repo grep, 69 links across 22 files, verbatim Goal/Values/Decision rule, docs/index.html controls, and all 6 scenario walkthroughs)
+- **Upstream deficiency:** None
+- **Limits:** No automated test runner or CI in repository; verification relied on cross-repo stale-reference `grep`, relative-link verification script, cross-file verbatim/HTML alignment checks, documented dry-run walkthroughs of all 6 scenarios, and `git diff` review.
+- **Remaining work / next step:** None
+
+## Run summary — all 003
+
+- **Scope:** `all 003` (`.sdd/specs/003-single-proportional-spec`, Waves 1–5: `T003-01` through `T003-07`)
+- **Agents:** worker `self`; reviewer `orchestrator`
+- **Tasks:**
+  - `T003-01` — SUCCESS — `20e2894` — attempt 1
+  - `T003-02` — SUCCESS — `2b3d565` — attempt 1
+  - `T003-03` — SUCCESS — `c268d36` — attempt 1
+  - `T003-04` — SUCCESS — `1163991` — attempt 1
+  - `T003-05` — SUCCESS — `6ea3d39` — attempt 1
+  - `T003-06` — SUCCESS — `58a2001` — attempt 1
+  - `T003-07` — SUCCESS — `493520d` — attempt 1
+- **Pending:** None
