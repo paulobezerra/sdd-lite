@@ -17,7 +17,7 @@ Starting point for Spec, Code, Bug and Review. `observed` rules are supported by
 
 ## Data and persistence
 
-- Project-specific knowledge is stored in the consuming project's `.specs/project-context.md` and `.specs/implementation.md`; feature and bug records remain in their own folders. No database or migration convention applies to this repository. — `observed`; `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`, `README.md`.
+- Project-specific knowledge is stored in the consuming project's `.sdd/project-context.md` and `.sdd/implementation.md`; feature and bug records remain in their own folders. No database or migration convention applies to this repository. — `observed`; `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`, `README.md`.
 
 ## Client and interface
 

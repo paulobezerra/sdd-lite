@@ -10,13 +10,13 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 
 - **Languages/runtime:** Markdown instructions and templates; a standalone HTML/CSS/JavaScript documentation page. No application runtime, package manifest, or versioned toolchain is present.
 - **Infrastructure:** `docs/` is described as a GitHub Pages site deployed from `main` / `/docs`; repository hosting configuration was not verified. The README documents consumer installation with `npx skills add paulobezerra/sdd-lite -g` (not run here).
-- **Constraint:** The skill is project-agnostic; a consuming project's knowledge belongs in that project's `.specs/`, not in this skill. Evidence: `README.md`, `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`.
+- **Constraint:** The skill is project-agnostic; a consuming project's knowledge belongs in that project's `.sdd/`, not in this skill. Evidence: `README.md`, `skills/sdd-lite/SKILL.md`, `skills/sdd-lite/guidelines/workflow.md`.
 
 ## Structure and boundaries
 
 - `skills/sdd-lite/SKILL.md` routes invocations to one command file in `commands/`. Shared behavior lives in `guidelines/`; artifact shapes live in `templates/`; `agents/openai.yaml` is an agent adapter.
 - `docs/index.html` is the standalone public documentation page; `README.md` explains installation, commands, and publishing.
-- `.specs/` records this repository's own context. No application source, database, tests, CI, or deployment configuration is tracked.
+- `.sdd/` records this repository's own context. No application source, database, tests, CI, or deployment configuration is tracked.
 
 ## Commands
 
