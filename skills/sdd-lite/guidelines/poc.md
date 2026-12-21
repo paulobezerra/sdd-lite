@@ -1,22 +1,22 @@
 # POC policy
 
-A proof of concept (POC) is a last resort for Spec. It answers one question that analysis cannot, so the user can choose between the options already in the Spec. The user authorizes and decides every POC; the agent never does. The Bug flow does not use POCs: needing one fails bug triage criterion 3.
+A proof of concept (POC) is Spec's second investigation level (after analysis and local quick verification). It answers one question that analysis and quick verification cannot — because verification requires external access, credentials, or cost, or determines whether the spec is viable (including comparing alternatives when `Alternatives` is triggered). When in doubt between quick verification and POC, treat it as a POC. The user authorizes and decides every POC; the agent never does. The Bug flow does not use POCs: needing one fails bug triage and redirects to `$sdd-lite spec`.
 
 ## Analysis first
 
-- Analysis is always the primary method and is never skipped in favour of a POC. Spec first analyses the alternatives it proposes using repository code, tests, project documents, and authoritative sources.
-- Propose a POC only when that analysis is demonstrably insufficient in data to compare the alternatives in the Spec: the evidence needed to tell them apart cannot be obtained by reading or reasoning.
-- Before proposing a POC, record in the Spec's decision brief what was analysed, which data is missing, and why analysis cannot obtain it.
-- Never propose a POC for convenience, to save analysis effort, or to explore beyond the Spec's alternatives. A doubt that analysis can settle produces no POC.
+- Analysis (reading repository code, tests, project documents, and authoritative sources) and safe local quick verification always come first and are never skipped in favour of a POC.
+- Propose a POC only when analysis and quick verification cannot settle the doubt: external access, credentials, or cost are required, or the result determines spec viability or distinguishes alternatives in the Spec.
+- Before proposing a POC, record in `spec.md` under `Open items` what was analysed, which data is missing, and why analysis and quick verification cannot obtain it.
+- Never propose a POC for convenience, to save analysis effort, or to explore beyond the Spec's need. A doubt that analysis or local quick verification can settle produces no POC.
 
 ## Before running
 
-- Formulate the question and a falsifiable hypothesis per option.
+- Formulate the question and a falsifiable hypothesis (one per option when comparing alternatives, or a viability hypothesis when validating a single approach).
 - Define the measure and the success criteria **before** execution.
 - Propose the cheapest experiment that can answer the question, with a budget in time, steps, or cost.
 - Run a **cost-benefit analysis** and present it to the user before anything runs:
   - **Estimated cost:** agent time and steps, paid services, infrastructure or licences, setup effort, and any risk the experiment carries.
-  - **Value:** what the answer changes in the Spec, the cost and reversibility of choosing wrong without it, and how many requirements depend on it.
+  - **Value:** what the answer changes in the Spec, the cost and reversibility of choosing wrong without it, and how many criteria or requirements depend on it.
   - **Cheaper alternatives:** deeper analysis or authoritative sources, a reduced POC answering only the decisive part, or deciding now on a stated assumption with a design that keeps the choice reversible.
   - **Recommendation:** whether the POC is justified, saying explicitly when it is too costly for its value.
 - The user decides: run as proposed, run a reduced version, or decide without the POC. Never run a POC the user has not authorized, and never exceed the authorized budget without asking again.
@@ -35,7 +35,7 @@ A proof of concept (POC) is a last resort for Spec. It answers one question that
 
 ## Deciding
 
-Present the raw evidence measured against the pre-set criteria, the options, and their consequences. The user decides. The agent never decides and never moves criteria after seeing results.
+Present the raw evidence measured against the pre-set criteria, the options or viability outcome, and their consequences. The user decides. The agent never decides and never moves criteria after seeing results.
 
 ## Preservation
 
@@ -43,7 +43,7 @@ Present the raw evidence measured against the pre-set criteria, the options, and
 - The record names the branch and the commit of each run.
 - A rerun with a change proposed by the user checks out the same branch, commits a new run, and appends a new run section to the same record, keeping earlier runs.
 - POC code is never an input to Plan or Code: it is not copied, adapted, cherry-picked, merged, or referenced as a starting point. Only the recorded learning and the user's decision flow into the Spec; Code implements from the approved contract alone.
-- **Purpose:** the branch exists only for reruns and traceability of the evidence. It follows the prototype side of the prototype-versus-tracer distinction ([Hunt and Thomas](https://www.artima.com/articles/tracer-bullets-and-prototypes)): prototype code answers a question and is not grown into the system; code meant to stay is written in Code under the Plan. Keeping the branch preserves learning, not a starting point for delivery.
+- **Purpose:** the branch exists only for reruns and traceability of the evidence. It follows the prototype side of the prototype-versus-tracer distinction ([Hunt and Thomas](https://www.artima.com/articles/tracer-bullets-and-prototypes)): prototype code answers a question and is not grown into the system; code meant to stay is written in Code under the approved contract. Keeping the branch preserves learning, not a starting point for delivery.
 
 ## Cleanup
 
@@ -51,7 +51,7 @@ Remove the temporary worktree after each run; keep the branch. Delete a POC bran
 
 ## Records
 
-Write each POC to `.sdd/specs/NNN-name/pocs/POC-NN-slug.md` from the [POC template](../templates/poc.md). The Spec's "Proofs of concept" section lists each POC with its question, the user's decision, and a link, or states `None`. A POC without a record, without the user's go/no-go, or (when run) without the user's decision on its result blocks Spec approval.
+Write each POC to `.sdd/specs/NNN-name/pocs/POC-NN-slug.md` from the [POC template](../templates/poc.md). While a POC is proposed, authorized, or undecided, list it in `spec.md`'s `Open items` section with its question, status, user decision, and link. A POC without a record, without the user's go/no-go, or (when run) without the user's decision on its result blocks Spec approval. Once resolved (concluded or declined with the user's decision), move its link and outcome to `Impacts and verifications` and remove it from `Open items`.
 
 ## Sources
 

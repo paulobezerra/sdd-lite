@@ -1,29 +1,29 @@
 # POC-NN — <slug>
 
-**Feature:** NNN-name · **Status:** proposed | authorized | declined | concluded · **Date:** YYYY-MM-DD
+**Spec:** NNN-name · **Status:** proposed | authorized | declined | concluded · **Date:** YYYY-MM-DD
 
 <Follow the SDD Lite POC policy (`guidelines/poc.md`). Never write secret values or user data here.>
 
 ## Question and decision driver
 
-<the single question to answer and the Spec decision it feeds>
+<the single question to answer — spec viability, external/credential/cost doubt, or distinguishing alternatives — and the Spec decision it feeds>
 
 ## Cost-benefit analysis and go/no-go
 
 - **Estimated cost:** <agent time and steps, paid services, infrastructure or licences, setup effort, risk>
-- **Value:** <what the answer changes in the Spec, cost and reversibility of choosing wrong, requirements that depend on it>
+- **Value:** <what the answer changes in the Spec, cost and reversibility of choosing wrong, criteria that depend on it>
 - **Cheaper alternatives:** <deeper analysis or sources, reduced POC, or deciding now on a stated assumption with a reversible design>
 - **Recommendation:** <justified or not; say explicitly when too costly for its value>
 - **User go/no-go (name, date):** <run as proposed | reduced version | decide without the POC; if declined, the alternative chosen and the assumption or risk accepted>
 
 ## Context
 
-<what analysis covered and the data it could not obtain; link the decision brief>
+<what analysis (and any quick verification) covered, the data it could not obtain, and why external access, credentials, cost, or spec viability requires a POC; link `spec.md`>
 
-## Options and hypotheses
+## Hypotheses
 
-- **Option A — <name>:** <falsifiable hypothesis>
-- **Option B — <name>:** <falsifiable hypothesis>
+- **<Viability hypothesis or Option A — name>:** <falsifiable hypothesis>
+- **<Option B — name (if comparing alternatives)>:** <falsifiable hypothesis>
 
 ## Method
 
@@ -64,7 +64,7 @@
 
 ## Spec impact
 
-<requirement IDs or sections changed by the decision>
+<acceptance criteria IDs (AC-XX) or `spec.md` sections changed by the decision>
 
 ## Code location and runs history
 
