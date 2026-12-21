@@ -1,6 +1,6 @@
 # PROJECT CONTEXT — SDD Lite
 
-**Updated:** 2026-12-12 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
+**Updated:** 2026-11-08 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
 
 ## Purpose
 
@@ -21,27 +21,8 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 ## Commands
 
 - **Consumer installation (documented, unverified):** `npx skills add paulobezerra/sdd-lite -g` on the host (`README.md`).
-- **Full quality gate:** `python3 .autopilot/check.py` (links resolve; every command is documented in `SKILL.md`, `README.md`, and `docs/index.html`). It does not judge content: documentation changes also require a manual consistency and diff review.
-- **Repository run/focused test/lint/format/static analysis:** no project command is defined; there is no CI.
+- **Repository run/test/focused test/lint/format/static analysis/full gate:** no project command is defined in tracked manifests, scripts, or CI. Documentation changes require a manual consistency, link, and diff review; no automated gate is established.
 - **Publishing (documented, unverified):** configure GitHub Pages to deploy `main` / `/docs` in repository settings (`README.md`).
-
-## Optional SDD artifacts
-
-- **Project backlog:** enabled
-- **Backlog path:** `.specs/backlog.md`
-- **Feature PR drafts:** enabled
-- **Autopilot delivery:** `pr` (one pull request per run; the user merges)
-
-## Agent model table
-
-Decided by the user on 2026-12-12; $ per million tokens, input/output. The role sets the row and the remaining quota sets the column. `.autopilot/autopilot.json` holds the model IDs, the reserves and the order. Codex is out of that file until it passes the `refine` probes in the current container.
-
-| Level | Use for | Codex | Claude Code | Antigravity |
-|---|---|---|---|---|
-| Top | approve in one call; last attempt | GPT-6.3 Astra ($8/$40) | Opus 5.5 ($4/$20) | Gemini 4 Carbon ($4/$20) |
-| Strong | Feature, Spec, and Plan; Review with corrections | GPT-6.2 Sol ($2/$10) | Sonnet 5.5 ($2/$10) | Gemini 4 Neon ($3/$15) |
-| Medium | Code; corrections inside Review | GPT-6.1 Terra ($1/$5) | Sonnet 5.5, low effort | Gemini 4 Hydrogen ($1.50/$7.50) |
-| Cheap | Code when the whole plan is mechanical | GPT-6 Luna ($0.10/$0.50) | Haiku 5.5 ($0.10/$0.50) | Hydrogen, low effort |
 
 ## Conventions
 
@@ -56,10 +37,10 @@ Do not commit, push, publish, deploy, send messages, or perform destructive oper
 ## Current state and known risks
 
 - The seven command procedures, four shared guidelines, and eight artifact templates are present; the README and one-page site describe the workflow. Feature workflows use five files (`feature.md`, `spec.md`, `plan.md`, `execution.md`, `review.md`); bug workflows use three (`bug.md`, `execution.md`, `review.md`).
-- The quality gate checks only links and command coverage; no CI runs it.
+- No automated tests or CI gate are present, so documentation and cross-file consistency are not automatically checked.
 - The README's GitHub Pages publishing instructions describe a manual setup; its live configuration was not verified.
 
 ## Open questions
 
 - Confirm English as the language for this repository's SDD artifacts.
-- Decide whether to add CI and a repository publishing configuration.
+- Decide whether to add an automated documentation/consistency gate and a repository publishing configuration.

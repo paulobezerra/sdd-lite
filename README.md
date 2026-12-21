@@ -10,31 +10,11 @@ Lightweight **spec-driven development** as a single, globally installable agent 
 npx skills add paulobezerra/sdd-lite -g
 ```
 
-## Security: what runs on your machine
-
-**The installer shows security warnings for this skill, and that is expected.** As of December 2026:
-
-- **Socket, 1 alert:** `autopilot` runs agents with permission prompts turned off and runs your project's quality gate command.
-- **Snyk, medium risk:** `refine` starts a Docker container that stays running.
-
-Both come from the optional unattended mode. Neither report found malicious code. The installer preselects "No" when a skill has warnings; choose "Yes" if you accept the risk described here.
-
-- **Manual commands** (`init`, `backlog`, `feature`, `spec`, `plan`, `bug`, `code`, `review`) are Markdown instructions. They run no script from this skill, need no Docker, and leave your agent's own permission settings as they are.
-- **`refine` and `autopilot` are opt-in and higher risk.** `refine` builds a Docker container that stays running. Inside it, `autopilot` runs coding agents **with their permission prompts turned off**, plus your project's quality gate command, so that work can continue without you.
-
-What the container setup limits: agents run as a non-root user with no extra privileges and no Docker socket; `.env.local` and Git's hooks and configuration are protected; API keys are removed from agent processes; `origin` points to a private copy, so agents do not push to your remote.
-
-What it does **not** limit: agents can change or delete files in the mounted project folder, use the network, and read the agent logins stored in the container. Delivery steps that you approve in `refine` run on your host, outside the container, with your access.
-
-Use `autopilot` only on projects you trust, with your work committed and pushed. Never run `scripts/deliver.py` outside the container. The code is short and open: [`deliver.py`](skills/sdd-lite/scripts/deliver.py), [`host-deliver.sh`](skills/sdd-lite/scripts/host-deliver.sh). Scan results: [skills.sh](https://skills.sh/paulobezerra/sdd-lite/sdd-lite).
-
 ## Quick start
 
 1. `$sdd-lite init`: creates `.specs/project-context.md` and `.specs/implementation.md`. Interviews you on an empty project; analyzes the code on an existing one. Saves independent choices for a project backlog and feature PR drafts; initializes the backlog when enabled.
-2. `$sdd-lite backlog <prompt or intention>` (or `<path.md>`) turns product intent into ordered feature entries. If the backlog preference is unresolved, a successful write enables it.
-3. `$sdd-lite refine [ID]` prepares one or all pending/ready backlog items for unattended delivery with the owner. Docker is required for refinement; manual workflows remain available without it.
-4. New capability: `$sdd-lite feature` → `spec` → `plan` → `code` → `review`.
-5. Pinpoint defect: `$sdd-lite bug` → `code` → `review`.
+2. New capability: `$sdd-lite feature` → `spec` → `plan` → `code` → `review`.
+3. Pinpoint defect: `$sdd-lite bug` → `code` → `review`.
 
 Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> ...` in Claude Code and similar agents. A new chat or cleared context (`/clear`) is recommended for each command, but not required. You may explicitly request multiple commands in one chat. `code` takes parameters: `$sdd-lite code all 005 agent=general-purpose` (see Code below).
 
@@ -43,9 +23,6 @@ Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> .
 | Command | What it does | Writes |
 |---|---|---|
 | `init` | Creates/refreshes the project context and implementation conventions (interview, analysis or refresh mode) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
-| `backlog` | Turns a prompt, short intention, or Markdown file into ordered feature items with need, outcome, user decisions, agent proposals, and open points. A valid write enables an unresolved backlog preference; a saved disabled choice stops it | Configured project backlog; unresolved preference in `.specs/project-context.md` |
-| `autopilot` | Delivers ready items unattended to the project's Definition of Done (`end-of-run` or `per-feature` pace; production credentials stay on the host) | Feature branches, `.autopilot/delivery.sh`, logbooks |
-| `refine` | Studies current delivery, settles Definition of Done and delivery means with the owner, and prepares the isolated environment, CLIs, and model table | configured backlog, Init artifacts, `.autopilot/`, optional backlog POCs |
 | `feature` | Defines the product need; creates `feature/NNN-name` | `.specs/features/NNN-name/feature.md` |
 | `spec` | Grounds recommendations in Feature constraints; presents complete cards and a viability matrix for multiple viable options, or evidence for the single viable option. A readiness gate blocks approval while decisions are open or credentials, permissions and access are undefined. A POC is a last resort, authorized and decided by you | `…/spec.md`, optional `…/pocs/POC-NN-slug.md` |
 | `plan` | Splits the spec into vertical tasks (`TNNN-XX`) with write paths and execution waves | `…/plan.md` |
@@ -61,11 +38,9 @@ With `all`, the Plan's execution waves decide what runs together: tasks in a wav
 
 When Spec cannot settle a doubt by analysis, you may authorize a proof of concept: a small, throwaway experiment recorded in `pocs/` and kept on a local `poc/NNN-POC-NN-slug` branch that is never pushed or merged. POC code is never an input to Plan or Code. Review's decision audit checks Code's decisions and POC reuse, and a blocking `P-NN` point keeps the Review from `complete`.
 
-Init resolves each optional preference from a saved enabled/disabled value first, then documented active use in either existing project document, then a separate yes/no question. It saves each answer immediately. An existing in-project target must be referenced as actively used; samples, stale links and unreferenced files leave the question open. A saved decline wins over detected use. Init reuses a documented backlog path or creates `.specs/backlog.md` in the configured artifact language, preserving existing files and manual entries on refresh or decline. Init records the PR preference without creating a PR draft. The `backlog` command may enable an unresolved backlog preference after a successful write; a saved decline still wins. Missing preferences otherwise leave legacy commands usable.
+Init resolves each optional preference from a saved enabled/disabled value first, then documented active use in either existing project document, then a separate yes/no question. It saves each answer immediately. An existing in-project target must be referenced as actively used; samples, stale links and unreferenced files leave the question open. A saved decline wins over detected use. Init reuses a documented backlog path or creates `.specs/backlog.md` in the configured artifact language, preserving existing files and manual entries on refresh or decline. Init records the PR preference without creating a PR draft. Missing preferences leave legacy commands usable; only Init asks these questions.
 
 With a backlog enabled, `$sdd-lite feature 012` starts a feature from the unique item with ID 012 at the configured backlog path. A missing or ambiguous item, or a number shared by an existing feature and a different backlog item, is reported before creating a branch; use the full ID to choose. Free-text features skip numbers reserved by backlog items. You can also describe a need directly with `$sdd-lite feature add a calendar export`.
-
-Use `$sdd-lite backlog add a calendar export for team leads` or `$sdd-lite backlog product-brief.md` to draft backlog entries. The command preserves existing items and statuses, assigns the lowest free IDs, and leaves the source file unchanged. Unconfirmed choices stay in proposals; unresolved technical points are left for `refine`. Use `$sdd-lite refine 012` for one item or `$sdd-lite refine` for all pending and ready items.
 
 ## Flows
 
@@ -118,5 +93,3 @@ SDD Lite is available under the [MIT License](./LICENSE).
 ## Publishing the docs
 
 GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
-
-Run `$sdd-lite autopilot` after refinement to deliver ready items to the project's Definition of Done (`end-of-run` or `per-feature` pace, keeping production credentials strictly on the host). See [autopilot](skills/sdd-lite/commands/autopilot.md). Manual workflows do not require Docker.

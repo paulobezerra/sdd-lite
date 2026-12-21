@@ -1,19 +1,21 @@
 # BACKLOG — <project name>
 
-**Updated:** YYYY-MM-DD · **Artifact language:** <language>
+**Updated:** YYYY-MM-DD · **Artifact language:** <e.g. pt-BR, en>
 
-Feature intake for SDD Lite. Start a feature with `$sdd-lite feature <ID>`; the need and intended outcome provide its initial context. Backlog status does not grant approval.
+Feature intake for SDD Lite. Start a feature with `$sdd-lite feature <ID>` (or `/sdd-lite feature <ID>`); its need and intended outcome supply the initial context. Free-text intake remains available.
 
-**Item statuses:** `pending` → `ready` → `feature created` → `delivered`
+Backlog status does not grant approval. Approval belongs to `Status: approved` in the resulting `feature.md`; starting a feature follows the usual branch and approval workflow.
+
+**Item statuses:** `pending` → `feature created` → `delivered`. Record the project's delivery criterion before marking an item delivered. Preserve stable, unique IDs and contributor-authored content.
 
 ## Items
 
-### NNN-slug · `pending`
+### <unique ID and short name> · `<status>`
 
 - **Need:** <who needs what and why>
 - **Intended outcome:** <observable result>
-- **Decisions:** <choices the user confirmed, or None>
-- **Proposals:** <unconfirmed agent suggestions, or None>
-- **Open:** <unresolved product and technical questions, or None. Leave technical questions for `refine`.>
+- **Includes:** <optional scope>
+- **Excludes:** <optional exclusions>
+- **Success signal:** <optional evidence of the outcome>
 
-<Remove this example and add real items in delivery order. Preserve existing text and statuses when adding items.>
+<Replace this placeholder with real items; do not invent project needs. Add links to project context or related features where useful, relative to this backlog's actual location.>
