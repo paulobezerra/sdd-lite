@@ -29,7 +29,7 @@ A proof of concept (POC) is a last resort for Spec. It answers one question that
 - Work on an isolated local branch `poc/NNN-POC-NN-slug`, created from the feature branch and checked out in a separate worktree outside the feature's working tree. When the agent cannot use worktrees and the feature tree is clean, use a plain checkout instead. The feature branch is never modified.
 - Use no real user data or secret values.
 - No destructive operations or unauthorized external effects.
-- Use only credentials the user explicitly provides for the POC.
+- Use only credentials the user explicitly authorizes for the POC, supplied by reference only (an environment variable name or an existing secret store). Keep raw secret values out of agent context, prompts, recorded commands, and artifacts.
 - Record every command so the result can be reproduced.
 - Stop at the budget and report what was learned.
 
