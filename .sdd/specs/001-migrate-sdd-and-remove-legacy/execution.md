@@ -133,13 +133,38 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 
 - **Kind:** feature task
 - **Requirements / task / finding:** `S001-06`, `T001-07`
-- **Status:** PENDING
+- **Status:** SUCCESS
 - **Agent:** self
-- **Commit:** none
-- **Changed paths:** none
-- **Checks and results:** Not yet run.
+- **Commit:** `0fc06ff`
+- **Changed paths:** `.specs/project-context.md` → `.sdd/project-context.md`, `.specs/implementation.md` → `.sdd/implementation.md`, `.specs/features/001-migrate-sdd-and-remove-legacy/{execution,feature,plan,spec}.md` → `.sdd/specs/001-migrate-sdd-and-remove-legacy/{execution,feature,plan,spec}.md`
+- **Checks and results:**
+  - Pre-check `git status --porcelain`: empty (pass).
+  - Pre-check `git ls-files .specs/`: confirmed exactly 6 tracked files — `.specs/project-context.md`, `.specs/implementation.md`, and `.specs/features/001-migrate-sdd-and-remove-legacy/{execution,feature,plan,spec}.md` (pass).
+  - Pre-check SHA-256 baseline recorded for `feature.md` (`f098f5a6...438f97`), `spec.md` (`66b8e08f...8576c1`), `plan.md` (`8b203d67...db5d27`), `CHANGELOG.md` (`ee817228...faa7adb`), `tools/migrate-v1.py` (`e9b0697e...92c4ec1`), `tools/README.md` (`7e67af24...47b6e49`), and `sdd-lite-backlog-de-melhorias.md` (`b2dd60ab...da46ee0`) (pass).
+  - Preview `python3 tools/migrate-v1.py`: exited `0`; planned 6 moves, 2 living root-file updates (`.sdd/implementation.md:20`, `.sdd/project-context.md:13,19` — 3 lines), 0 gitignored `.specs/` files, and warned on 4 external files (55 lines: `CHANGELOG.md`, `sdd-lite-backlog-de-melhorias.md`, `tools/README.md`, `tools/migrate-v1.py`); `git status --porcelain` remained empty (pass).
+  - Apply `python3 tools/migrate-v1.py --apply` (without `--update-external`): exited `0`; moved all 6 tracked files via `git mv`, updated 3 lines across `.sdd/implementation.md` and `.sdd/project-context.md`, left external files untouched with warning (pass).
+  - Staged diff inspection (`git diff`, `git diff --staged --stat`, `git diff --staged -- .sdd/project-context.md .sdd/implementation.md`): unstaged `git diff` empty; `git diff --staged --stat` showed `6 files changed, 3 insertions(+), 3 deletions(-)` with only `.sdd/implementation.md` (1 line) and `.sdd/project-context.md` (2 lines) modified and 4 `001` files renamed with 0 content changes (pass).
+  - Post-apply SHA-256 verification: `feature.md`, `spec.md`, `plan.md`, `CHANGELOG.md`, `tools/migrate-v1.py`, `tools/README.md`, and `sdd-lite-backlog-de-melhorias.md` all matched pre-migration SHA-256 hashes byte-for-byte (pass).
+  - Local commit `0fc06ff` (`chore(T001-07): migrate repository .specs artifacts to .sdd and .sdd/specs`): `6 files changed, 3 insertions(+), 3 deletions(-)`, 6 renames, zero deletions (pass).
+  - Post-commit `git ls-files .specs/ .sdd/`: 0 tracked files under `.specs/`, 6 tracked files under `.sdd/` (pass).
+  - Post-commit `git log --follow --oneline -n 3 -- .sdd/project-context.md`: `0fc06ff`, `eb49e0e`, `44a74cf` (rename history preserved, pass).
+  - Post-commit `git log --follow --oneline -n 3 -- .sdd/specs/001-migrate-sdd-and-remove-legacy/feature.md`: `0fc06ff`, `4e66c99` (rename history preserved, pass).
 - **Decisions:** None
-- **Task review:** pending
+- **Task review:** orchestrator, passed (0 correction rounds); re-verified `git show --stat -M 0fc06ff` (6 renames, 3 insertions/3 deletions strictly in `.sdd/project-context.md` and `.sdd/implementation.md`, 0 changes in `001` artifacts), `git ls-files .specs/ .sdd/` (0 `.specs/`, 6 `.sdd/`), and `git log --follow` history preservation.
 - **Upstream deficiency:** None
-- **Limits:** Interrupted
-- **Remaining work / next step:** Verify clean tree, record SHA-256 hashes, run preview and `--apply` (without `--update-external`), inspect `git diff --staged`, commit locally, verify `git log --follow`, update migrated slot at `.sdd/specs/001-migrate-sdd-and-remove-legacy/execution.md`, and pass task review.
+- **Limits:** None
+- **Remaining work / next step:** None
+
+## Run summary — all 001
+
+- **Scope:** `all 001` (`.sdd/specs/001-migrate-sdd-and-remove-legacy/plan.md`, Waves 1–4: `T001-01` through `T001-07`)
+- **Agents:** worker `self` (subagents per task), reviewer `orchestrator`
+- **Tasks:**
+  - `T001-01` — SUCCESS — `4e66c99` — attempt 1
+  - `T001-02` — SUCCESS — `a5a1bcc` — attempt 1
+  - `T001-03` — SUCCESS — `797da5b` — attempt 1
+  - `T001-04` — SUCCESS — `001ce5c` — attempt 1
+  - `T001-05` — SUCCESS — `ebdfa6e` — attempt 1
+  - `T001-06` — SUCCESS — `66dabba` — attempt 1
+  - `T001-07` — SUCCESS — `0fc06ff` — attempt 1
+- **Pending:** None
