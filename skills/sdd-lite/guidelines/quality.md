@@ -1,6 +1,6 @@
 # Validation and quality gates
 
-Validation checks the implemented scope and the risks at its boundaries. Consult the commands and limits in `.specs/project-context.md` and the testing and contract conventions in `.specs/implementation.md` before running checks; do not assume that required services or tools are available. The Plan defines acceptance, focused tests, and applicable gates for each task. Code proves that task; the first Review validates the feature as a whole.
+Validation checks the implemented scope and the risks at its boundaries. Consult the commands and limits in `.sdd/project-context.md` and the testing and contract conventions in `.sdd/implementation.md` before running checks; do not assume that required services or tools are available. The Plan defines acceptance, focused tests, and applicable gates for each task. Code proves that task; the first Review validates the feature as a whole.
 
 In the [Code](workflow.md) step, record a red and green test for new or corrected behavior. Before refactoring, use characterization tests to capture the existing contract that must remain. Code records each attempt, changed paths, checks, results, limits, and handoff in the feature or bug folder's `execution.md`; its latest status must match the user-facing delivery.
 

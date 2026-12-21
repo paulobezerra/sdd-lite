@@ -28,11 +28,11 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 
 | Command | File | Purpose | Artifact (in the user's project) |
 |---|---|---|---|
-| `init` | [commands/init.md](commands/init.md) | Create or refresh the project context and implementation conventions (empty or existing project) | `.specs/project-context.md`, `.specs/implementation.md`, enabled backlog (default `.specs/backlog.md`) |
-| `feature` | [commands/feature.md](commands/feature.md) | Define the product need | `.specs/features/NNN-name/feature.md` |
+| `init` | [commands/init.md](commands/init.md) | Create or refresh the project context and implementation conventions (empty or existing project) | `.sdd/project-context.md`, `.sdd/implementation.md`, enabled backlog (default `.sdd/backlog.md`) |
+| `feature` | [commands/feature.md](commands/feature.md) | Define the product need | `.sdd/specs/NNN-name/feature.md` |
 | `spec` | [commands/spec.md](commands/spec.md) | Choose and write the technical contract; a Spec readiness gate blocks approval with open decisions or undefined credentials; a POC only as a last resort | `.../spec.md`, optional `pocs/POC-NN-slug.md` |
 | `plan` | [commands/plan.md](commands/plan.md) | Split the spec into tasks with write paths and execution waves | `.../plan.md` |
-| `bug` | [commands/bug.md](commands/bug.md) | One-step flow for a pinpoint bug (replaces feature → spec → plan) | `.specs/bugs/NNN-name/bug.md` |
+| `bug` | [commands/bug.md](commands/bug.md) | One-step flow for a pinpoint bug (replaces feature → spec → plan) | `.sdd/bugs/NNN-name/bug.md` |
 | `code` | [commands/code.md](commands/code.md) | Orchestrate worker subagents (`agent=<name>`) that implement a task, `all` tasks in execution waves, or Review corrections (feature **or** bug); asks for scope and agent when missing; local per-task commits | appends execution status, evidence, and decisions to `execution.md` in that workflow folder |
 | `review` | [commands/review.md](commands/review.md) | Audit the delivered work (feature **or** bug), including a decision audit (`P-NN`) | `review.md` in the feature/bug folder, plus `pr.md` for an enabled feature PR draft |
 
@@ -56,6 +56,6 @@ No command, an unknown command, or `help`: list this table and ask which one to 
 
 ## Project-specific knowledge
 
-This skill is project-agnostic. Project knowledge lives in two files created by `init`: `.specs/project-context.md` (stack, structure, commands, limits) and `.specs/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `code`, `bug` and `review` also read the second; if it is missing, tell the user to run `$sdd-lite init` (or proceed with a warning if they insist).
+This skill is project-agnostic. Project knowledge lives in two files created by `init`: `.sdd/project-context.md` (stack, structure, commands, limits) and `.sdd/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `code`, `bug` and `review` also read the second; if it is missing, tell the user to run `$sdd-lite init` (or proceed with a warning if they insist).
 
-Init also saves independent backlog and feature PR draft preferences in project context. It initializes an enabled backlog from [templates/backlog.md](templates/backlog.md), or reuses its documented active in-project path. Existing files and manual entries survive refresh or decline. Init creates no PR draft; other commands do not ask preference questions, and missing preferences preserve legacy behavior. See the shared workflow and Init procedure for resolution rules.
+Init also saves independent backlog and feature PR draft preferences in project context. It initializes an enabled backlog from [templates/backlog.md](templates/backlog.md), or reuses its documented active in-project path. Existing files and manual entries survive refresh or decline. Init creates no PR draft; other commands do not ask preference questions. See the shared workflow and Init procedure for resolution rules.

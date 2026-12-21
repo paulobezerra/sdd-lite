@@ -14,7 +14,7 @@
   - **Scope:** <complete path, including relevant data/API/UI/docs>.
   - **Write paths:** <files or directories this task may change, tests included>.
   - **Acceptance:** given <state>, when <action>, then <observable result and relevant failures>.
-  - **TDD/characterization:** <test expected to fail before the change; legacy behavior to preserve, if any>.
+  - **TDD/characterization:** <test expected to fail before the change; existing behavior to preserve, if any>.
   - **Gate:** <focused tests and task checks under quality.md; name any broad gate required for this task>.
   - **Dependencies:** <IDs or none>.
 
