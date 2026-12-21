@@ -4,7 +4,7 @@ Spec turns a validated product Feature into a technical contract. It does not im
 
 ## Understand before choosing
 
-- Read the Feature, `.specs/project-context.md`, `.specs/implementation.md`, and the current code/tests/contracts directly affected. Separate verified current behavior, assumptions, and the requested result.
+- Read the Feature, `.sdd/project-context.md`, `.sdd/implementation.md`, and the current code/tests/contracts directly affected. Separate verified current behavior, assumptions, and the requested result.
 - Clarify only missing product decisions that change the behavior, permissions, data, compatibility, or boundaries. Do not invent a contract from silence.
 - Extract the Feature's outcomes, scope boundaries, hard constraints, priorities, and explicit preferences before comparing solutions. Keep hard constraints distinct from preferences and other decision drivers; exclude candidates that violate hard constraints. A recommendation must respect every hard constraint and explicit preference and name the decisive Feature criteria and accepted tradeoffs. If no candidate fits the constraints and preferences, ask for the minimum decision instead of forcing a recommendation.
 - Present real technical alternatives only when meaningful tradeoffs exist. Include retaining the current design when viable; do not fabricate options or rank them mechanically. If one solution is clearly indicated, explain with evidence why relevant alternatives fail and proceed without cards or a matrix.

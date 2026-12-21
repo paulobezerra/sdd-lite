@@ -88,7 +88,7 @@
 - **Failure/boundary:** given <relevant invalid input, denied access, or partial failure>, when <action>, then <response/preserved state>. Test: <level and scenario>.
 - **Integration/compatibility:** <affected existing data, API, UI, API docs, or clean installation>. Test: <scenario and environment>.
 
-**Applicable gate:** <commands from ../guidelines/quality.md and risk-based additional checks; consult `.specs/implementation.md` and record execution/limits in Review>.
+**Applicable gate:** <commands from ../guidelines/quality.md and risk-based additional checks; consult `.sdd/implementation.md` and record execution/limits in Review>.
 
 ## Decisions and history
 

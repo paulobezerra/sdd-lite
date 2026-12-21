@@ -51,7 +51,7 @@ Remove the temporary worktree after each run; keep the branch. Delete a POC bran
 
 ## Records
 
-Write each POC to `.specs/features/NNN-name/pocs/POC-NN-slug.md` from the [POC template](../templates/poc.md). The Spec's "Proofs of concept" section lists each POC with its question, the user's decision, and a link, or states `None`. A POC without a record, without the user's go/no-go, or (when run) without the user's decision on its result blocks Spec approval.
+Write each POC to `.sdd/specs/NNN-name/pocs/POC-NN-slug.md` from the [POC template](../templates/poc.md). The Spec's "Proofs of concept" section lists each POC with its question, the user's decision, and a link, or states `None`. A POC without a record, without the user's go/no-go, or (when run) without the user's decision on its result blocks Spec approval.
 
 ## Sources
 

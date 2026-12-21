@@ -4,7 +4,7 @@ Review checks the delivered behavior against the validated Feature, Spec, and Pl
 
 ## Audit principles
 
-- Check each task's approved criteria and the relevant `execution.md` claims against implementation and applicable checks. A `SUCCESS` status alone is not proof; a failed or unrun applicable gate remains pending. For older Plans that actually use task checkboxes, verify each checkbox against implementation and tests. Follow the first-audit and re-audit gates in [quality.md](quality.md).
+- Check each task's approved criteria and the relevant `execution.md` claims against implementation and applicable checks. A `SUCCESS` status alone is not proof; a failed or unrun applicable gate remains pending. Follow the first-audit and re-audit gates in [quality.md](quality.md).
 - Separate direct observation, test results, inherited earlier evidence, and inference. Record the commands and environment that produced evidence.
 - Inspect only the branch, commit, diff, and remote state that can be verified. Missing publication evidence is a limit, not an automatic push request. Review never commits or pushes.
 - Prioritize data integrity and security, then HTTP/API contracts, compatibility, and predictable maintenance. Report reproducible conditions and concrete effects.
@@ -16,7 +16,7 @@ Use one `review.md` per feature or bug, inside its folder. Give each finding a s
 
 ## Decision audit
 
-Review audits what Code decided, not only what it delivered. Evaluate every `D-NN`, every Upstream deficiency, and every skipped or capped task review in `execution.md` against the Spec and Plan (acceptance and scope), the `observed` and `decided` conventions in `.specs/implementation.md`, and the business criteria in the Feature and Spec. Entries without decision fields are legacy history and need no audit. Each divergence becomes a `P-NN` point in `review.md` with the source entry, the criterion, the impact, and its classification.
+Review audits what Code decided, not only what it delivered. Evaluate every `D-NN`, every Upstream deficiency, and every skipped or capped task review in `execution.md` against the Spec and Plan (acceptance and scope), the `observed` and `decided` conventions in `.sdd/implementation.md`, and the business criteria in the Feature and Spec. Each divergence becomes a `P-NN` point in `review.md` with the source entry, the criterion, the impact, and its classification.
 
 - **Blocking:** conflicts with acceptance criteria, an `observed` or `decided` convention, or business criteria. Also blocking: any business or technology decision found in `execution.md` (those belong to the Feature, Spec, or Bug), and delivery code copied, adapted, or merged from a `poc/…` branch (check the history and diff against existing POC branches).
 - **Non-blocking:** disagrees only with an `assumption` or with non-binding guidance.
