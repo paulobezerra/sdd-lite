@@ -61,3 +61,43 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Upstream deficiency:** None
 - **Limits:** No automated test runner or CI in repository; verification relied on link check, `grep` audit, and `git diff` review.
 - **Remaining work / next step:** None
+
+
+## T003-04 — Make `plan` optional and align `plan` command and template with the new `spec.md` contract (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S003-06, T003-04
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `1163991` (`refactor(T003-04): make plan optional and align with proportional spec`)
+- **Changed paths:** `skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/templates/plan.md`
+- **Checks and results:**
+  - Pre-change characterization (`grep -n -E 'feature\.md|Feature|Open product questions|Credentials, permissions, and access|Proofs of concept|SNNN-XX'`): confirmed retired `feature.md`/`Feature` inputs and header, old `Open product questions` / `Credentials, permissions, and access` readiness gate, and `SNNN-XX` placeholder across both files.
+  - Relative Markdown link check (`skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/templates/plan.md`, skipping template placeholder `spec.md` in `templates/plan.md`): PASS (3 links checked, 0 broken).
+  - Stale reference audit (`grep -n -E 'feature\.md|Open product questions|Credentials, permissions, and access|Proofs of concept|SNNN-XX'` and `grep -n -i 'feature'` across both files): PASS (0 matches; `Write paths`, `Execution waves`, wave independence audit, nested bullet formatting, and no-POC-reuse rules preserved).
+  - `git diff` and commit check (`1163991`): PASS (only declared write paths committed; `execution.md` unstaged).
+- **Decisions:** D-01 — Renamed the task criterion field from `Requirements` (`SNNN-XX`) to `Criteria` (`AC-XX`) in `commands/plan.md` and `templates/plan.md`. Basis: S003-06 / T003-04 and `templates/spec.md`. Reason: aligns `plan.md` task fields with `spec.md`'s `Acceptance criteria` (`AC-XX`) and inline `Tasks` schema (`**Criteria:** <AC-XX covered>`). Alternatives: keeping the `Requirements` label while referencing `AC-XX` (less consistent with `templates/spec.md`).
+- **Task review:** orchestrator — PASS (0 correction rounds; verified commit paths, links, zero stale references, and `Criteria` alignment with `templates/spec.md`)
+- **Upstream deficiency:** None
+- **Limits:** No automated test runner or CI in repository; verification relied on relative-link script, stale-reference `grep` audits, and `git diff` review.
+- **Remaining work / next step:** None
+
+## T003-05 — Align `bug` triage and template with the 5 risk criteria redirecting to `$sdd-lite spec` (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S003-08, T003-05
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `6ea3d39` (`refactor(T003-05): align bug triage with risk triggers and spec redirect`)
+- **Changed paths:** `skills/sdd-lite/commands/bug.md`, `skills/sdd-lite/templates/bug.md`
+- **Checks and results:**
+  - Pre-change characterization (`grep -n -i 'feature' skills/sdd-lite/commands/bug.md skills/sdd-lite/templates/bug.md`): confirmed `$sdd-lite feature` redirect, `feature flow` wording, and incomplete risk-trigger alignment in `commands/bug.md`.
+  - Relative Markdown link check (`commands/bug.md`, `templates/bug.md`): PASS (5 links checked, 0 broken).
+  - Risk-trigger alignment check against `commands/spec.md` (`external library swap`, `data schema change`, `public contract change (API, schema, events, CLI)`, `security`, `irreversible operation`): PASS (all 5 triggers present verbatim in both files).
+  - Stale reference audit (`grep -n -i -E 'sdd-lite feature|feature\.md|feature flow'` and `grep -n -i 'feature'` across both files): PASS (0 matches; `bug → code → review` flow, `fix/NNN-name` branching, `BNNN-XX` task IDs, and `bug.md` `Open decisions` readiness gate preserved).
+  - `git diff` and `git show --stat` review: PASS (only declared write paths committed in `6ea3d39`; `execution.md` unstaged).
+- **Decisions:** None
+- **Task review:** orchestrator — PASS (0 correction rounds; verified commit paths, links, all 5 risk triggers, and zero stale references)
+- **Upstream deficiency:** None
+- **Limits:** No automated test runner or CI in repository; verification relied on link check, risk-trigger/stale-reference `grep` audits, and `git diff` review.
+- **Remaining work / next step:** None
