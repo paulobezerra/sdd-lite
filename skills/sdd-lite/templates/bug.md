@@ -18,13 +18,13 @@
 
 ## Fix
 
-<the smallest change that fixes the cause; files touched; what must NOT change (contracts, data)>
+<the smallest change that fixes the cause; files touched; what must NOT change (contracts, data). If the fix needs a POC or any of the 5 risk triggers — external library swap, data schema change, public contract change (API, schema, events, CLI), security, or an irreversible operation — stop and redirect to `$sdd-lite spec`.>
 
 Credentials, permissions, and access the fix needs belong in this Fix section: name each and where it is approved or supplied (never secret values), or write `None`.
 
 ## Open decisions
 
-<`None`, or each unresolved question or decision that blocks the fix. `bug.md` cannot be approved while this is not `None`.>
+<`None`, or each unresolved question or decision that blocks the fix. `bug.md` cannot be approved while this is not `None`. Product, scope, or design choices fail triage and redirect to `$sdd-lite spec`.>
 
 ## Tasks
 
@@ -34,4 +34,4 @@ Credentials, permissions, and access the fix needs belong in this Fix section: n
 
 ## Notes
 
-<deviations or decisions during the fix; omit if none>
+<deviations, triage exceptions recorded when the user insists on the bug flow over `$sdd-lite spec`, or decisions during the fix; omit if none>
