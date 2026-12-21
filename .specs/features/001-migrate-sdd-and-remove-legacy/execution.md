@@ -108,3 +108,23 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T001-06 — Create root `CHANGELOG.md` as the sole breaking-change notice (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** `S001-03`, `T001-06`
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `66dabba`
+- **Changed paths:** `CHANGELOG.md`
+- **Checks and results:**
+  - Pre-check (`test ! -e CHANGELOG.md && ls -la tools/migrate-v1.py tools/README.md`): confirmed `CHANGELOG.md` absent, `tools/migrate-v1.py` and `tools/README.md` present, and `skills/sdd-lite/SKILL.md` declares `metadata.version: "1.0"` (pass).
+  - Post-check Keep a Changelog & `S001-03` structure/content check (Python 3): verified `# Changelog`, Keep a Changelog 1.1.0 reference link, `## [Unreleased]`, explicit breaking/incompatible change notice, exact path mappings (`.specs/` → `.sdd/`, `.specs/features/` → `.sdd/specs/`, `.specs/bugs/` → `.sdd/bugs/`), removal of all legacy compatibility rules, prohibition against running mixed `.specs/` and `.sdd/` directories, and self-contained release-notes phrasing (pass).
+  - Post-check relative Markdown link check (Python 3): verified all relative links (`tools/migrate-v1.py`, `tools/README.md`) resolve to existing files (pass).
+  - Post-check `skills/sdd-lite/SKILL.md` frontmatter (`sed -n '1,8p' skills/sdd-lite/SKILL.md`): verified `metadata.version: "1.0"` untouched (pass).
+  - Local commit `66dabba` (`git show --stat --oneline HEAD` & `git status --porcelain`): `1 file changed, 45 insertions(+)` (`CHANGELOG.md` only); `execution.md` left unstaged for orchestrator review (pass).
+- **Decisions:** None
+- **Task review:** orchestrator, passed (0 correction rounds); re-verified `git show --stat 66dabba` (`CHANGELOG.md` only), Keep a Changelog `## [Unreleased]` structure and `S001-03` content, valid links to `tools/migrate-v1.py` and `tools/README.md`, and unchanged `SKILL.md` `metadata.version: "1.0"`.
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
