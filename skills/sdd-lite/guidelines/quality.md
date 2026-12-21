@@ -9,7 +9,7 @@ Validation checks the implemented scope and the risks at its boundaries. Consult
 - An aggregate gate verifies the feature across tasks; it does not replace focused checks. If it includes the complete suite, one run satisfies both requirements.
 - Do not add artificial exclusions, suppressions, or tests that only mirror implementation to make a gate pass.
 - Keep checks that write files (such as write-formatters) separate from verification gates.
-- A gate explicitly required by an existing validated Plan still applies to that task; change its scope through the normal artifact decision process, not by silently omitting it.
+- A gate explicitly required by an existing approved Spec or Plan still applies to that task; change its scope through the normal artifact decision process, not by silently omitting it.
 
 ## Evidence by change type
 
