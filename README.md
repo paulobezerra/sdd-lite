@@ -1,5 +1,15 @@
 # SDD Lite
 
+**Goal:** Being lite means delivering at the same level as other market players (Spec Kit, OpenSpec, Kiro) while eliminating their bureaucracy.
+
+**Values:**
+- **Economical:** more economical than other players (lower total token spend per delivered feature).
+- **Agile:** more agile than other players (fewer steps, approvals, and user interactions to delivery).
+- **Efficient:** same level as other players (nothing mechanical decided or performed by hand by the agent; no rework).
+- **Effective:** same level as other players (right, safe, reviewed, and documented delivery).
+
+**Decision rule:** Bureaucracy cuts that drop efficiency or effectiveness below market level do not enter; controls that only add a step without improving efficiency or effectiveness come out.
+
 Lightweight **spec-driven development** as a single, globally installable agent skill. Install once, run `$sdd-lite <command>` in any project.
 
 📖 **Docs:** https://paulobezerra.github.io/sdd-lite/
