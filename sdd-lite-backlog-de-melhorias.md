@@ -1,0 +1,191 @@
+# SDD Lite: backlog de melhorias
+
+**Data:** 21/12/2026 · **Base:** V1 atual (`main`, commit `eb49e0e`)
+
+## O que é ser lite
+
+**Entregar no mesmo patamar dos outros players de mercado (Spec Kit, OpenSpec, Kiro), eliminando a burocracia deles.**
+
+| Valor | Meta frente ao mercado | O que significa no processo | Como o desenho atende |
+|---|---|---|---|
+| **Econômico** | **Mais econômico** que os outros players | Menor gasto total de tokens por funcionalidade entregue, do pedido ao aceite. Não é o tamanho de um arquivo | Agente não reprocessa regra que não usa, não refaz trabalho, não explora o que um script já sabe |
+| **Ágil** | **Mais ágil** que os outros players | Menos passos, aprovações e interações suas até a entrega | Etapas só quando agregam; cerimônia proporcional ao risco da mudança |
+| **Eficiente** | **Mesmo patamar** dos outros players | Nada mecânico decidido ou executado à mão pelo agente; nada de retrabalho | Script para o determinístico, instrução para o julgamento; registro que o passo seguinte usa sem perguntar |
+| **Eficaz** | **Mesmo patamar** dos outros players | A entrega faz o que foi pedido, com segurança, revisada e documentada | Critérios de aceite verificáveis, aprovação vinculada à versão, review contra o diff real, documentação como parte da entrega |
+
+Regra para todo item: corte de burocracia que derrube eficiência ou eficácia abaixo do mercado não entra. Controle que só acrescenta passo sem ganho de eficiência ou eficácia sai.
+
+## Como usar
+
+- Um item por vez, no fluxo do próprio SDD Lite, na ordem abaixo. A ordem segue dependência: cada item trabalha sobre o formato que o anterior deixou.
+- Itens 000, 001 e 002 rodam no fluxo atual (`feature → spec → plan → code → review`). A partir do 003, no fluxo novo.
+- Medição ponta a ponta fica no item 013. Serve de referência, não decide o que entra.
+
+## Visão geral
+
+| ID | Item | Depende de | Valores |
+|---|---|---|---|
+| 000 | Meta e valores no README e no ponto de entrada | — | Os quatro |
+| 001 | Migrar para `.sdd/` e `specs/` e remover legado | 000 | Econômico, eficiente |
+| 002 | Cada etapa recebe só as próprias regras | 001 | Econômico, eficaz |
+| 003 | Spec única e proporcional | 002 | Ágil, econômico |
+| 004 | Estados e aprovação | 003 | Eficaz |
+| 005 | `code` direto com registro mínimo | 004 | Ágil, econômico, eficiente |
+| 006 | `review` com resultado objetivo | 005 | Eficaz |
+| 007 | Ferramenta `sdd` e índice gerado | 006 | Eficiente, econômico |
+| 008 | Contexto do projeto sem estado | 007 | Eficiente, econômico |
+| 009 | Backlog opcional por frente | 007 | Ágil |
+| 010 | Comando `doc` | 006 | Eficaz |
+| 011 | Regra contra testes de sobra | 005 | Econômico, ágil |
+| 012 | Contrato para extensões | 007 | Eficaz |
+| 013 | Medição ponta a ponta por funcionalidade | 007 | Referência dos quatro |
+
+---
+
+## 000 — Meta e valores no README e no ponto de entrada
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | A definição de lite e os quatro valores só existem neste backlog e no prompt. Quem trabalha no projeto (você ou qualquer agente) não os encontra no repositório, e cada decisão depende de lembrar ou colar o prompt |
+| **Decisões** | 1. O README abre com a definição: entregar no mesmo patamar dos outros players de mercado, eliminando a burocracia deles. 2. Logo abaixo, os quatro valores com a meta de cada um: econômico e ágil acima do mercado; eficiente e eficaz no mesmo patamar. 3. A regra de decisão: corte que derrube eficiência ou eficácia abaixo do mercado não entra; controle que só acrescenta passo sem ganho de eficiência ou eficácia sai. 4. O ponto de entrada da skill traz a mesma meta e os valores de forma curta, como critério que o agente aplica em toda etapa. 5. Uma única formulação, a mesma nos dois lugares. 6. Nada de fluxo, comando ou modelo muda neste item. O que hoje no README ou no ponto de entrada contradiga a meta é anotado como ponto em aberto, não corrigido aqui |
+| **Fora do escopo** | Mudanças de fluxo (itens seguintes) |
+| **Critério de aceite** | README e ponto de entrada com a mesma definição, os quatro valores com meta e a regra de decisão. Lista de contradições encontradas registrada no review, apontando o item do backlog que trata cada uma |
+
+## 001 — Migrar para `.sdd/` e `specs/` e remover legado
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | As instruções carregam compatibilidade com formato antigo (29 menções a `legacy`, `older` e `predating`). Em toda execução o agente avalia um caso que deveria ter sido resolvido uma vez |
+| **Decisões** | 1. Pasta de artefatos passa a ser `.sdd/`, e `features/` passa a ser `specs/`. 2. Toda compatibilidade com formato antigo sai das instruções. 3. Migração por um script Python (só biblioteca padrão) dentro da skill, rodado uma vez por projeto, por pedido explícito. Nenhuma etapa do fluxo o menciona. 4. O script simula antes (mostra o que vai mover), move com `git mv` para manter histórico, preserva IDs e referências entre artefatos, recusa rodar com alterações não salvas no Git e nunca apaga nada. 5. Este é o primeiro script da skill: o item também testa se a instalação gera alerta nos três agentes |
+| **Fora do escopo** | Mudar o fluxo, os modelos ou os estados |
+| **Critério de aceite** | Nenhuma regra de legado nas instruções. Projeto de teste no formato antigo migrado sem perda de artefato nem de referência. Instalação testada no Claude Code, no Codex e no Antigravity, com o resultado do alerta registrado |
+
+## 002 — Cada etapa recebe só as próprias regras
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | O `workflow.md` é lido em todas as etapas e mistura regras de todas. O agente interpreta regras que não se aplicam ao que está fazendo, o que gasta e abre espaço para aplicar a regra errada |
+| **Decisões** | 1. `workflow.md` vira um núcleo pequeno (o que toda etapa usa) mais um arquivo de regras por etapa. 2. Regra específica tem uma única fonte. Regra usada por duas etapas fica na que a produz, e a outra aponta para ela. 3. O que cada etapa lê é um mapa estático no `SKILL.md` (etapa → arquivos). Sem script, sem o agente escolher. 4. Fluxo, artefatos e estados não mudam neste item |
+| **Fora do escopo** | Fundir `feature` e `spec` (003) |
+| **Critério de aceite** | Nenhuma etapa recebe regra que só serve a outra. Uma funcionalidade e um bug de teste percorrem o fluxo sem regressão |
+
+## 003 — Spec única e proporcional
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | `feature` e `spec` separadas custam um documento, uma aprovação e uma etapa a mais. A spec gera cartões de opção e matriz por padrão, mesmo para mudança trivial |
+| **Decisões** | 1. A etapa `feature` deixa de existir. Fluxo: `spec → plan (opcional) → code → review`. Bug continua `bug → code → review`. 2. Modelo da spec, seções fixas: Origem (item do backlog ou intenção curta), Necessidade, Escopo, Critérios de aceite (`CA-01`…), Impactos e verificações. 3. Seções opcionais, só quando preenchidas (nunca título vazio): Decisão técnica, Alternativas, Tarefas, Dependências, Reversão. 4. Cartões de opção e matriz só entram se você pedir, ou se houver troca de biblioteca externa, mudança de esquema de dados, mudança de contrato público, segurança ou operação irreversível. O critério é risco, não tamanho. 5. `plan` só quando houver várias tarefas com dependência ou ondas. Sem `plan`, as tarefas ficam na seção Tarefas da spec. 6. A triagem do bug manda para `spec` o que cumprir o critério do item 4 |
+| **Fora do escopo** | Estados (004) |
+| **Critério de aceite** | Funcionalidade pequena de teste sai com spec sem Alternativas nem matriz, com tarefas dentro dela, e chega ao `code` com uma única aprovação. Mudança de contrato público de teste gera a seção de Alternativas |
+
+## 004 — Estados e aprovação
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | `Status: approved` não diz qual versão foi aprovada nem impede o agente de se aprovar. Sem estado de bloqueio, não há como retomar depois de uma correção |
+| **Decisões** | 1. Mantém os valores de `Status` da V1 e acrescenta `blocked` e `cancelled`. 2. Ao aprovar, a spec registra o commit da versão aprovada. 3. O agente nunca muda para `approved` sem você ter aprovado na sessão. 4. Se o contrato mudar depois de aprovado, volta ao estado anterior à aprovação e pede de novo. Mudança só no registro de execução não conta. 5. `blocked` exige motivo e etapa de retorno. Retomar não apaga histórico. 6. Nomes de estados, cabeçalhos e caminhos ficam **congelados** ao fim deste item |
+| **Fora do escopo** | Automatizar transições (007) |
+| **Critério de aceite** | Três cenários de teste funcionam: interrupção e retomada, spec alterada depois de aprovada, rejeição no review. Lista final de estados e cabeçalhos documentada |
+
+## 005 — `code` direto com registro mínimo
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | O `code` exige `agent=<nome>`, recusa sem suporte a subagentes e faz revisão por tarefa com até duas rodadas. Para tarefa pequena, custa mais que implementar |
+| **Decisões** | 1. O agente da sessão implementa direto. Subagentes só se você pedir. 2. Sem revisão por tarefa dentro do `code`. 3. `execution.md` com cinco campos: referências (commit aprovado da spec, commit de partida, commits da entrega); verificações (comando, `pass`/`fail`/`não executado`, código de saída, resumo só na falha); critérios de aceite cobertos e pendentes; desvios da spec (ou "nenhum"); pendências. 4. Não copiar diff nem saída completa de comandos: aponta para o Git. 5. Nunca registrar verificação que não rodou |
+| **Fora do escopo** | Coleta automática do registro (007) |
+| **Critério de aceite** | Funcionalidade de teste implementada sem subagente, com `execution.md` suficiente para o `review` rodar em seguida sem perguntar nada |
+
+## 006 — `review` com resultado objetivo
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | Sem a revisão por tarefa, o `review` vira o controle de qualidade da entrega e precisa de saída fixa |
+| **Decisões** | 1. Compara a versão aprovada da spec (pelo commit) com o diff real e o `execution.md`. 2. Resultado: `pass`, `changes_requested` ou `blocked`, com achados e severidade. 3. Verifica mudanças fora do escopo. 4. Se o mesmo agente implementou, o `review.md` diz que é autorrevisão. 5. `pass` não encerra: o aceite final é seu |
+| **Critério de aceite** | Entrega de teste com uma mudança fora do escopo plantada: o `review` aponta. Entrega limpa: `pass` |
+
+## 007 — Ferramenta `sdd` e índice gerado
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | Escolher ID, criar pasta e branch, conferir `git status`, conferir `Status` e montar o registro são descritos em prosa. O agente executa à mão, com variação e retrabalho |
+| **Decisões** | 1. Script Python, só biblioteca padrão, dentro da skill (ou pacote separado, se o 001 mostrar alerta na instalação). 2. Comandos: `new` (próximo ID, pasta a partir do modelo, branch a partir do branch base com árvore limpa); `list` (lista por estado e regenera `.sdd/index.md`); `check` (valida cabeçalhos, estado e pré-condição da etapa); `state` (muda estado validando a transição e atualiza o índice); `evidence` (preenche referências e arquivos alterados no `execution.md` a partir do Git). 3. Saída de texto curta, `--json` em todos. 4. Segurança: somente leitura por padrão, nunca sobrescreve, nunca apaga, nada fora da raiz do projeto, recusa criar branch existente. 5. Índice: uma linha por spec (ID, título, estado, frente, link), só a ferramenta escreve. Lido em `backlog`, `spec` e triagem de bug; nunca em `code` e `review`. 6. As instruções das etapas trocam os passos em prosa pela chamada ao comando |
+| **Critério de aceite** | Cada comando com teste de falha e de repetição (rodar duas vezes não muda nada). Nenhum passo mecânico descrito em prosa nas instruções. Funcionalidade de teste do começo ao fim sem o agente escolher ID, branch ou estado à mão |
+
+## 008 — Contexto do projeto sem estado
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | Sem lugar para andamento, o agente grava estado em `project-context.md` ou `implementation.md` e sugere `init` a cada funcionalidade |
+| **Decisões** | 1. Os dois arquivos só guardam stack, comandos e convenções. 2. O `init` só preenche o que AGENTS.md e CLAUDE.md do projeto não cobrem. 3. Sai toda instrução que grave andamento neles ou sugira `init` fora de mudança de stack. Andamento é o índice |
+| **Critério de aceite** | Funcionalidade de teste do começo ao fim sem tocar nos dois arquivos e sem sugestão de `init` |
+
+## 009 — Backlog opcional por frente
+
+| Campo | Conteúdo |
+|---|---|
+| **Decisões** | 1. Comando `backlog` cria `.sdd/backlog/<frente>.md`. 2. Cada item: intenção de negócio e, quando existir, ID da spec. 3. Sem estado de execução no backlog: o estado vem do índice. 4. Item vira spec com `sdd new`, que grava a origem. 5. Frente concluída pode ser apagada; o histórico fica no Git. 6. Demanda pode entrar direto na `spec` sem backlog |
+| **Critério de aceite** | Frente de teste com 3 itens, 2 viram spec; índice e backlog sem informação duplicada |
+
+## 010 — Comando `doc`
+
+| Campo | Conteúdo |
+|---|---|
+| **Decisões** | 1. `doc <id>` ou `doc <área>` descreve o sistema como está hoje. 2. Comportamento por capacidade em `docs/specs/<capacidade>.md`, formato OpenSpec: `### Requirement:` com SHALL/MUST e `#### Scenario:` com WHEN/THEN. 3. Decisões em `docs/decisions/`, formato MADR, só para decisão difícil de reverter. 4. Sem arc42. 5. Specs entregues não são atualizadas: são histórico. 6. Documentação que a mudança exige continua sendo critério de aceite da spec, não depende do `doc` |
+| **Critério de aceite** | `doc` de uma spec entregue gera o arquivo da capacidade sem copiar a spec |
+
+## 011 — Regra contra testes de sobra
+
+| Campo | Conteúdo |
+|---|---|
+| **Decisões** | Trazer a regra da funcionalidade 006 da tag `v1-autopilot` para as regras de `code` e `review`. Teste de regressão de bug reproduzível continua obrigatório |
+| **Critério de aceite** | Regra presente só nas regras de `code` e `review` |
+
+## 012 — Contrato para extensões
+
+| Campo | Conteúdo |
+|---|---|
+| **Decisões** | 1. Documentar a saída `--json` da ferramenta com campo de versão. 2. Documentar estados, cabeçalhos e caminhos congelados no 004. 3. Nada de execução sem supervisão, container, modelo ou canal de mensagem no `sdd-lite` |
+| **Critério de aceite** | Um consumidor de teste lista specs, valida uma e lê o estado só pelo JSON, sem ler Markdown |
+
+## 013 — Medição ponta a ponta por funcionalidade
+
+| Campo | Conteúdo |
+|---|---|
+| **Objetivo** | Verificar se o SDD Lite é mais econômico e mais ágil que os outros players, no mesmo patamar de eficiência e eficácia. Orienta os próximos ciclos, não decide o que entra |
+| **Decisões** | 1. Mesma funcionalidade real, mesmo commit de partida, mesmo agente e modelo, rodada no SDD Lite e no OpenSpec (Spec Kit se houver tempo). 2. Econômico: tokens totais da sessão, do pedido ao aceite. 3. Ágil: passos, aprovações e interações suas; tempo total. 4. Eficiente: retrabalho e passos mecânicos feitos à mão pelo agente. 5. Eficaz: critérios de aceite atendidos, review feito, documentação entregue, mesma exigência nos dois. 6. Referência que você definiu: mesma quantidade de passos ou menos, em 50% do tempo e 50% dos tokens, com eficiência e eficácia iguais |
+| **Critério de aceite** | Uma funcionalidade medida nos dois fluxos, com os números dos quatro valores registrados. Onde o concorrente for mais econômico ou mais ágil, anotar o motivo como candidato a item novo. Onde for mais eficiente ou eficaz, idem |
+
+---
+
+## Prompt para o agente de código: item 000
+
+```text
+Vamos tratar o item 000 do backlog de melhorias do sdd-lite, no fluxo do próprio sdd-lite.
+
+Objetivo: o README e o ponto de entrada da skill passam a girar em torno da meta do projeto e dos quatro valores.
+
+Meta: ser lite é entregar no mesmo patamar dos outros players de mercado (Spec Kit, OpenSpec, Kiro), eliminando a burocracia deles.
+
+Valores:
+- Econômico: mais econômico que os outros players (menor gasto total de tokens por funcionalidade entregue).
+- Ágil: mais ágil que os outros players (menos passos, aprovações e interações até a entrega).
+- Eficiente: mesmo patamar dos outros players (nada mecânico decidido à mão pelo agente, nada de retrabalho).
+- Eficaz: mesmo patamar dos outros players (entrega certa, segura, revisada e documentada).
+
+Regra de decisão: corte de burocracia que derrube eficiência ou eficácia abaixo do mercado não entra; controle que só acrescenta passo sem ganho de eficiência ou eficácia sai.
+
+Decisões já tomadas: mesma formulação nos dois lugares; no ponto de entrada, curta, como critério que o agente aplica em toda etapa; nenhum fluxo, comando ou modelo muda neste item. O que hoje contradiga a meta, registre como ponto em aberto em vez de corrigir.
+```
+
+## Prompt para o agente de código (itens 001 em diante)
+
+```text
+Vamos tratar o item <ID> do backlog de melhorias do sdd-lite, no fluxo do próprio sdd-lite.
+
+<cole aqui a tabela do item>
+
+As decisões listadas já estão tomadas; não reabra. O que estiver fora do escopo fica para o item indicado. O sdd-lite gira em torno de quatro valores: ser mais econômico e mais ágil que os outros players de mercado (Spec Kit, OpenSpec, Kiro), mantendo o mesmo patamar de eficiência e eficácia. Ou seja, entregar no mesmo nível eliminando a burocracia deles. Se uma escolha de implementação pesar contra algum desses quatro valores, aponte na spec.
+
+Se encontrar algo no projeto que contradiga uma decisão ou impeça o critério de aceite, registre como ponto em aberto na spec e me pergunte antes de seguir.
+```

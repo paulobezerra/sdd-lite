@@ -8,6 +8,18 @@ metadata:
 
 # SDD Lite
 
+## Goal and values
+
+Apply these criteria at every stage of the workflow:
+
+- **Goal:** Being lite means delivering at the same level as other market players (Spec Kit, OpenSpec, Kiro) while eliminating their bureaucracy.
+- **Values:**
+  - **Economical:** more economical than other players (lower total token spend per delivered feature).
+  - **Agile:** more agile than other players (fewer steps, approvals, and user interactions to delivery).
+  - **Efficient:** same level as other players (nothing mechanical decided or performed by hand by the agent; no rework).
+  - **Effective:** same level as other players (right, safe, reviewed, and documented delivery).
+- **Decision rule:** Bureaucracy cuts that drop efficiency or effectiveness below market level do not enter; controls that only add a step without improving efficiency or effectiveness come out.
+
 Invocation: `$sdd-lite <command> [ID or free text]` (Codex) · `/sdd-lite <command> [ID or free text]` (Claude Code and others). `code` takes parameters: `code <scope> agent=<name> [reviewer=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, or one `R-NN`/`P-NN`. If the agent has no native syntax, the user may say "run sdd-lite <command>".
 
 ## Dispatch
