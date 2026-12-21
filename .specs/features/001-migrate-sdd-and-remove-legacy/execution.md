@@ -128,3 +128,18 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T001-07 — Migrate this repository's remaining `.specs/` files to `.sdd/` and `.sdd/specs/` using `tools/migrate-v1.py` (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** `S001-06`, `T001-07`
+- **Status:** PENDING
+- **Agent:** self
+- **Commit:** none
+- **Changed paths:** none
+- **Checks and results:** Not yet run.
+- **Decisions:** None
+- **Task review:** pending
+- **Upstream deficiency:** None
+- **Limits:** Interrupted
+- **Remaining work / next step:** Verify clean tree, record SHA-256 hashes, run preview and `--apply` (without `--update-external`), inspect `git diff --staged`, commit locally, verify `git log --follow`, update migrated slot at `.sdd/specs/001-migrate-sdd-and-remove-legacy/execution.md`, and pass task review.
