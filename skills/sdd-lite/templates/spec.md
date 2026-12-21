@@ -1,24 +1,48 @@
-# SPEC — <feature name>
+# SPEC — <short title>
 
-**ID:** NNN-name · **Status:** decision pending | proposed · **Date:** YYYY-MM-DD
+**ID:** NNN-name · **Status:** proposed | decision pending · **Date:** YYYY-MM-DD
+**Branch:** `feature/NNN-name`
 
-## Problem, baseline, and goal
+<!-- Render in the project's configured artifact language (e.g., AC-01… in English, CA-01… in Portuguese). Fixed sections (5) are always included. Optional sections (6) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 
-<who is affected; verified current behavior and code/contract reference; expected outcome>
+## Origin
 
-## Scope and constraints
+<Relative link to the backlog item and its ID (e.g. `[012-slug](../../backlog.md)`), or a short statement of intent.>
+
+## Need
+
+<Who is affected, the current verified problem (with code/contract reference where applicable), and the desired outcome.>
+
+## Scope
 
 - **Included:** <outcomes in this Spec>
 - **Out of scope:** <explicit boundaries>
-- **Constraints:** <compatibility, stack, deployment, dependencies, and relevant data; see project-context>
+- **Constraints and baseline:** <compatibility, stack, deployment, and relevant verified baseline; see `.sdd/project-context.md` and `.sdd/implementation.md`>
 
-## Decision brief — complete before asking the user to choose
+## Acceptance criteria
 
-**Verified baseline:** <observed behavior and repository/code evidence>
+- **AC-01:** given <initial state>, when <action>, then <observable success result>.
+- **AC-02:** given <relevant invalid input, denied access, or partial failure>, when <action>, then <observable failure response and preserved state>.
+- **AC-03:** given <existing behavior or data that must stay intact>, when <change is applied>, then <preserved behavior or compatibility>.
 
-**Analysis and POC need (only when a POC is proposed):** <what was analysed, which data is missing, and why analysis cannot obtain it>
+## Impacts and verifications
 
-**Feature decision drivers:** <desired outcomes, scope boundaries, hard constraints, priorities, and explicit preferences; identify which are hard constraints and cite relevant Feature requirement IDs>
+- **Risk triggers:** none | <which of the 5 apply: external library swap, data schema change, public contract change, security, irreversible operation>
+- **Affected files, consumers, and contracts:** <files, APIs, UI, data, or docs affected>
+- **Applicable verification gate:** <focused checks and commands from `.sdd/project-context.md` and risk-based checks>
+- **Quick verifications:** <omit bullet if none; otherwise one line per local temp-folder check: what was tested + result>
+- **Resolved POCs:** <omit bullet if none; otherwise one line per resolved POC: link to `pocs/POC-NN-slug.md` + outcome and user decision>
+
+## Technical decision
+
+<Optional — include only when a notable technical choice was made or selected from `Alternatives`; omit if empty.>
+
+- **Decision (YYYY-MM-DD):** <chosen approach; while awaiting user choice, omit or write "Pending user choice">
+- **Rationale and accepted tradeoffs:** <verified evidence, decisive benefit, and accepted cost>
+
+## Alternatives
+
+<Optional — include ONLY on explicit user request or when at least one of the 5 risk triggers applies; omit completely for low-risk changes without a user request.>
 
 ### Option cards
 
@@ -27,69 +51,55 @@
 - **Approach:** <what changes or stays>
 - **Affected components:** <components>
 - **Estimated code impact:** low | moderate | high
-- **Fit to Feature:** <requirement IDs and how this meets them; explicitly state any partial or failed fit and its evidence>
+- **Fit to criteria:** <AC-XX IDs and how this meets them; state any partial or failed fit and its evidence>
 - **Benefits:** <concrete benefits>
 - **Costs and risks:** <concrete costs, risks, and implications>
-- **Constraints or conditions:** <conditions, or “None”>
+- **Constraints or conditions:** <conditions, or "None">
 - **Evidence:** <repository paths, observed contracts, or authoritative sources>
 
-<Repeat for each real, materially different option that satisfies every hard constraint; two or three viable options by default when meaningful tradeoffs exist. Do not invent options to reach a count.>
+<Repeat for each real, materially different viable option (2–3 by default when meaningful tradeoffs exist; never fabricate options).>
 
 ### Viability matrix
 
-<For multiple viable options only: include the matrix below using relevant, decision-distinguishing Feature criteria as rows and viable options as columns. Add or remove columns to match the real options. Every cell contains exactly one symbol and nothing else. Omit this entire section when only one option is viable or no option fits.>
+<Include only for multiple viable options. Every cell contains exactly one symbol and nothing else — no prose, scores, or totals.>
 
 | Criterion | Option A | Option B |
 |---|---:|---:|
-| <relevant criterion / requirement ID> | ✓ | ⚠ |
+| <decision-distinguishing criterion / AC-XX> | ✓ | ⚠ |
 
-**Legend:** ✓ meets · ✗ does not meet · ⚠ partial or conditional fit. The option cards explain the evidence and implications behind every ⚠ and ✗. No scores or totals.
+**Legend:** ✓ meets · ✗ does not meet · ⚠ partial or conditional fit. Option cards explain the evidence behind every ⚠ and ✗. No scores or totals.
 
-**Recommendation:** <for multiple options, recommend only an option compatible with all hard constraints and explicit preferences; name decisive Feature criteria and accepted tradeoffs. If no option fits, state that and ask the minimum decision. For one evident solution, state its evidence-based justification and why relevant alternatives fail.>
+**Recommendation:** <nonbinding recommendation compatible with all hard constraints and explicit preferences; name decisive criteria and accepted tradeoffs; if only one option is viable, explain why alternatives fail and omit cards and matrix>
 
-**Decision requested:** <for multiple options, ask the user to choose or adjust; if no option fits, ask only the decision needed to resolve the conflict; for one evident solution, write “None — proceed with the only viable solution.” This does not approve the Spec.>
+**Decision requested:** <choice or adjustment needed from the user; this does not approve the Spec>
 
-<When only one solution is viable, state verified evidence and why hard constraints rule out relevant alternatives; omit fake cards and matrix. Present this explanation in the user-facing delivery too, and proceed without asking the user to choose. For multiple viable options, the delivery must reproduce the complete cards and matrix from this brief before asking for a choice.>
+## Tasks
 
-## Technical solution
+<Optional — include when `plan.md` is not needed (single task or tasks without inter-task dependencies or execution waves); omit when `$sdd-lite plan` will be used.>
 
-**Technical decision:** <while pending, write “Pending user choice”; after choice, record the user's choice and date. For one clearly evident solution, give the date and code-based reason. Do not attribute a choice to the user without their statement.>
+- **TNNN-01 — <delivered outcome>.**
+  - **Criteria:** <AC-XX covered>
+  - **Write paths:** <files or directories this task may change, tests included>
+  - **Acceptance:** given <state>, when <action>, then <observable result and relevant failures>
+  - **Test:** <test expected to fail before the change, or real check for non-behavioral work>
+  - **Gate:** <focused checks from `.sdd/project-context.md`>
 
-<Summarize only real options: the clearly evident solution or the selected option and relevant alternatives, in separate blocks. For each, record estimated code impact (low, moderate, or high), affected components, and decision-relevant fit or caveats. Identify criteria that do not apply. Avoid extensive comparison without a real tradeoff.>
+## Dependencies
 
-**Reason for the decision:** <verified evidence, decisive benefit, and accepted cost; for a single solution, explain why no relevant alternative exists>.
+<Optional — include only when external/internal prerequisites or defined credentials, permissions, or access are needed for `code`; omit if empty. Never write secret values.>
 
-## Open product questions
+- **<Prerequisite or credential/permission name>:** <what it is; purpose; scope or permission level; provider; how `code` receives it (environment variable name or existing secret store); verified (yes/no and how)>
 
-<List product decisions or Feature deviations the user still needs to assess. For each, cite the prior contract, real options, impact, and current proposal. The Spec cannot be approved until this section is “None”. An earlier technical choice does not approve the Spec.>
+## Rollback
 
-## Credentials, permissions, and access
+<Optional — include only when rollback is not a trivial `git revert` (e.g. migrations, config/flag switches, external state); omit if empty.>
 
-<One item per credential, permission, or access the work needs: **what it is**; **purpose**; **scope or permission level**; **who provides it**; **how Code receives it** (an environment variable name or an existing secret store); **verified** (yes/no, and how). Never write secret values. If nothing is needed, write “None”. The Spec cannot be approved while an item is incomplete.>
+- <concrete rollback or recovery steps>
 
-## Proofs of concept
+## Open items
 
-<Only when analysis cannot settle a doubt (see the SDD Lite POC policy, `guidelines/poc.md`). One item per POC: **question**; **status** (proposed, authorized, declined, concluded); **the user's decision**; **link** to `pocs/POC-NN-slug.md`. The Spec cannot be approved while a POC lacks its record, the user's go/no-go, or, when run, the user's decision on its result. If none, write “None”.>
+<Optional — include only while open product/technical questions, undefined credentials/permissions, or proposed/authorized/undecided POCs exist. Readiness gate invariant: `spec.md` CANNOT become `approved` while this section exists. Move each resolved item to its final section (`Dependencies`, `Impacts and verifications`, `Scope`, `Acceptance criteria`, or `Technical decision`) and delete this entire section once empty.>
 
-## Requirements
-
-- **SNNN-01** — <observable outcome; affected consumers: API, UI, API docs, database, operations>
-- **SNNN-02** — <another outcome; dependency on SNNN-01, if any>
-
-<Plan will turn these requirements into deliverable tasks. Code and Review track progress outside this Spec.>
-
-## Contracts, data, and security
-
-<Existing routes/payloads/statuses, invariants, authentication/authorization/CSRF, secrets/sessions, migrations, and compatibility. Omit irrelevant areas and justify decisions that change contracts.>
-
-## Acceptance and verification criteria
-
-- **Success:** given <initial state>, when <action>, then <observable result>. Test: <level and scenario>.
-- **Failure/boundary:** given <relevant invalid input, denied access, or partial failure>, when <action>, then <response/preserved state>. Test: <level and scenario>.
-- **Integration/compatibility:** <affected existing data, API, UI, API docs, or clean installation>. Test: <scenario and environment>.
-
-**Applicable gate:** <commands from ../guidelines/quality.md and risk-based additional checks; consult `.sdd/implementation.md` and record execution/limits in Review>.
-
-## Decisions and history
-
-- YYYY-MM-DD — <decision, reason, prior contract replaced, effects, and reference to earlier Review/Spec; do not rewrite history>
+- **Question:** <open product or technical decision, options, impact, and current proposal>
+- **Credential/permission:** <missing definition or unverified access blocking `code`>
+- **POC:** <question · status (`proposed | authorized | declined | concluded`) · user decision · link to `pocs/POC-NN-slug.md`>

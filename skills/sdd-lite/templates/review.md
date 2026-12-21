@@ -1,6 +1,6 @@
 # REVIEW — <feature name>
 
-**Source:** <feature: [feature.md](feature.md) · [spec.md](spec.md) · [plan.md](plan.md) | bug: [bug.md](bug.md)> · **Date:** YYYY-MM-DD · **Status:** <open | corrections pending | complete>
+**Source:** <feature: [spec.md](spec.md) or [spec.md](spec.md) · [plan.md](plan.md) | bug: [bug.md](bug.md)> · **Date:** YYYY-MM-DD · **Status:** <open | corrections pending | complete>
 
 ## Baseline and limits
 
@@ -8,7 +8,7 @@
 
 ## Verified requirements
 
-<For each requirement: Plan task (or Bug task), observed behavior, execution-record claim where relevant, independent evidence, and actual pending work. Check claims and task criteria against code, diff, and applicable checks.>
+<For each acceptance criterion (`AC-XX`): task (from `plan.md`, `spec.md` `Tasks`, or `bug.md`), observed behavior, execution-record claim where relevant, independent evidence, and actual pending work. For features, also verify `spec.md`'s `Risk triggers` line against the actual diff/scope (confirming `Alternatives` was not omitted when a risk trigger applied). Check claims and task criteria against code, diff, and applicable checks.>
 
 ## Findings
 

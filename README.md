@@ -23,7 +23,7 @@ npx skills add paulobezerra/sdd-lite -g
 ## Quick start
 
 1. `$sdd-lite init`: creates `.sdd/project-context.md` and `.sdd/implementation.md`. Interviews you on an empty project; analyzes the code on an existing one. Saves independent choices for a project backlog and feature PR drafts; initializes the backlog when enabled.
-2. New capability: `$sdd-lite feature` → `spec` → `plan` → `code` → `review`.
+2. New capability: `$sdd-lite spec` → `plan` (optional) → `code` → `review`.
 3. Pinpoint defect: `$sdd-lite bug` → `code` → `review`.
 
 Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> ...` in Claude Code and similar agents. A new chat or cleared context (`/clear`) is recommended for each command, but not required. You may explicitly request multiple commands in one chat. `code` takes parameters: `$sdd-lite code all 005 agent=general-purpose` (see Code below).
@@ -33,39 +33,38 @@ Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> .
 | Command | What it does | Writes |
 |---|---|---|
 | `init` | Creates/refreshes the project context and implementation conventions (interview, analysis or refresh mode) | `.sdd/project-context.md`, `.sdd/implementation.md`, enabled backlog (default `.sdd/backlog.md`) |
-| `feature` | Defines the product need; creates `feature/NNN-name` | `.sdd/specs/NNN-name/feature.md` |
-| `spec` | Grounds recommendations in Feature constraints; presents complete cards and a viability matrix for multiple viable options, or evidence for the single viable option. A readiness gate blocks approval while decisions are open or credentials, permissions and access are undefined. A POC is a last resort, authorized and decided by you | `…/spec.md`, optional `…/pocs/POC-NN-slug.md` |
-| `plan` | Splits the spec into vertical tasks (`TNNN-XX`) with write paths and execution waves | `…/plan.md` |
-| `bug` | Triage, root cause and a regression-test task (`BNNN-XX`); creates `fix/NNN-name`; does not fix. `bug.md` cannot be approved with open decisions or unnamed credentials | `.sdd/bugs/NNN-name/bug.md` |
-| `code` | A tech-lead orchestrator runs worker subagents: `code <scope> agent=<name> [reviewer=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, or one `R-NN`/`P-NN`. Records `PENDING` or `SUCCESS`, evidence, decisions, and handoff; commits each task locally | appends to `execution.md` in the feature/bug folder |
-| `review` | Independently audits the delivery against approved criteria, code, diff, and checks, including a decision audit of Code's decisions (`P-NN`); re-audits corrections in the same file | `review.md` in the feature/bug folder, plus `pr.md` for enabled feature drafts |
+| `spec` | Single proportional entry point for non-bug work; creates `feature/NNN-name` from a backlog item (`$sdd-lite spec <ID>`) or free text. Uses 5 fixed sections + 6 optional sections omitted when empty, inline `Tasks` when `plan.md` is not needed, risk-triggered `Alternatives` (option cards + viability matrix only on user request or 5 risk triggers: external library swap, data schema change, public contract change, security, irreversible operation), an `Open items` readiness gate blocking approval until removed, and two-level investigation (local quick verification vs. authorized POC) | `.sdd/specs/NNN-name/spec.md`, optional `…/pocs/POC-NN-slug.md` |
+| `plan` | Optional: splits a multi-task spec with dependencies or execution waves into vertical tasks (`TNNN-XX`) with write paths and execution waves | `…/plan.md` |
+| `bug` | Triage (redirects product decisions, non-local causes, POCs, or any of the 5 risk triggers to `$sdd-lite spec`), root cause and a regression-test task (`BNNN-XX`); creates `fix/NNN-name`; does not fix. `bug.md` cannot be approved with open decisions or unnamed credentials | `.sdd/bugs/NNN-name/bug.md` |
+| `code` | A tech-lead orchestrator runs worker subagents: `code <scope> agent=<name> [reviewer=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, or one `R-NN`/`P-NN`. Runs tasks from `plan.md` (in execution waves) or directly from `spec.md`'s `Tasks` section (sequentially when no `plan.md` exists). Records `PENDING` or `SUCCESS`, evidence, decisions, and handoff; commits each task locally | appends to `execution.md` in the feature/bug folder |
+| `review` | Independently audits the delivery against approved `spec.md` (and `plan.md` when present) or `bug.md`, code, diff, `Risk triggers`, and checks, including a decision audit of Code's decisions (`P-NN`); re-audits corrections in the same file | `review.md` in the feature/bug folder, plus `pr.md` for enabled feature drafts |
 
 ## Code: orchestrator and workers
 
 `code` asks for the scope and the `agent` when either is missing, before writing anything. The `agent` parameter authorizes subagents; a single ID authorizes only that ID, while `all` or `corrections` authorizes a sequential or parallel multi-task run. If the running agent cannot start subagents or the named agent is unknown, Code stops and lists the options. `agent=none` (or insisting) overrides this after a warning that there is no parallelism and the context grows with each task; the orchestrator then runs the scope itself.
 
-With `all`, the Plan's execution waves decide what runs together: tasks in a wave have no mutual dependency and no overlapping write paths, and a later wave starts only after the earlier one ends. Each worker handles one task inside its declared write paths and fills its own slot in `execution.md`; the orchestrator re-runs the task gate in a task review and closes the run with a summary. A task blocked by a missing business or technology decision, credential or permission ends `PENDING` with an upstream deficiency and the run continues with the rest. Each task ends in a **local commit** (`commit=no` disables it); Code never pushes. Bug tasks and Review corrections run under the same rules.
+With `all`, when `plan.md` exists, its execution waves decide what runs together: tasks in a wave have no mutual dependency and no overlapping write paths, and a later wave starts only after the earlier one ends. When no `plan.md` exists, `all` runs `spec.md`'s inline `Tasks` sequentially in listed order. Each worker handles one task inside its declared write paths and fills its own slot in `execution.md`; the orchestrator re-runs the task gate in a task review and closes the run with a summary. A task blocked by a missing business or technology decision, credential or permission ends `PENDING` with an upstream deficiency and the run continues with the rest. Each task ends in a **local commit** (`commit=no` disables it); Code never pushes. Bug tasks and Review corrections run under the same rules.
 
-When Spec cannot settle a doubt by analysis, you may authorize a proof of concept: a small, throwaway experiment recorded in `pocs/` and kept on a local `poc/NNN-POC-NN-slug` branch that is never pushed or merged. POC code is never an input to Plan or Code. Review's decision audit checks Code's decisions and POC reuse, and a blocking `P-NN` point keeps the Review from `complete`.
+During Spec, analysis comes first. When a technical doubt can be tested locally in a temporary folder (no external access, credentials, cost, or project changes), Spec runs a **quick verification** without user approval or reading `guidelines/poc.md`, recording a one-line result under `Impacts and verifications`. When verification requires external access, credentials, or cost, or determines spec viability (and when in doubt between quick verification and POC), Spec escalates to a **POC**: listed in `Open items` (blocking approval), authorized and decided by you, following `guidelines/poc.md`, recorded in `pocs/`, and kept on a local `poc/NNN-POC-NN-slug` branch that is never pushed or merged. POC code is never an input to Plan or Code. Review's decision audit checks Code's decisions and POC reuse, and a blocking `P-NN` point keeps the Review from `complete`.
 
 Init resolves each optional preference from a saved enabled/disabled value first, then documented active use in either existing project document, then a separate yes/no question. It saves each answer immediately. An existing in-project target must be referenced as actively used; samples, stale links and unreferenced files leave the question open. A saved decline wins over detected use. Init reuses a documented backlog path or creates `.sdd/backlog.md` in the configured artifact language, preserving existing files and manual entries on refresh or decline. Init records the PR preference without creating a PR draft. Only Init asks these questions.
 
-With a backlog enabled, `$sdd-lite feature 012` starts a feature from the unique item with ID 012 at the configured backlog path. A missing or ambiguous item, or a number shared by an existing feature and a different backlog item, is reported before creating a branch; use the full ID to choose. Free-text features skip numbers reserved by backlog items. You can also describe a need directly with `$sdd-lite feature add a calendar export`.
+With a backlog enabled, `$sdd-lite spec 012` starts a spec from the unique item with ID 012 at the configured backlog path. A missing or ambiguous item, or a number shared by an existing spec and a different backlog item, is reported before creating a branch; use the full ID to choose. Free-text specs skip numbers reserved by backlog items. You can also describe a need directly with `$sdd-lite spec add a calendar export`.
 
 ## Flows
 
 ```
-Feature:  feature → spec → plan → code → review     (feature, spec, plan, execution, review, optional PR draft)
-Bug:      bug → code → review                       (bug, execution, review)
+Feature:  spec → plan (optional) → code → review   (spec, optional plan, execution, review, optional PR draft)
+Bug:      bug → code → review                     (bug, execution, review)
 ```
 
-`bug` only accepts pinpoint defects (clear expected behavior, local cause, no contract change, migration or design choice) and redirects everything else to the feature flow. `code` and `review` serve both flows; the ID prefix (`T…` / `B…`) selects the folder.
+`bug` only accepts pinpoint defects (clear expected behavior, local cause, no product decision, POC, or any of the 5 risk triggers: external library swap, data schema change, public contract change, security, or irreversible operation) and redirects everything else to `$sdd-lite spec`. `code` and `review` serve both flows; the ID prefix (`T…` / `B…`) selects the folder.
 
 With feature PR drafts enabled, Review writes a copyable title and description to `pr.md` beside `review.md`, including when findings remain open. Every audit, including the first, refreshes an existing draft (such as a hand-written one) with current check results and preserves compatible contributor edits. Opening or publishing a PR is a separate action.
 
 ## Rules in short
 
-- **Explicit approval** of Feature, Spec and Plan (or Bug) before the next stage, represented only by `Status: approved` in that artifact.
+- **Explicit approval** of Spec and optional Plan (or Bug) before the next stage, represented only by `Status: approved` in that artifact (and no `Open items` section in `spec.md`).
 - **Immutable inputs:** Each stage preserves approved upstream contracts. Code records status only in `execution.md`; Review checks those claims independently and records findings in `review.md`.
 - **Context advice:** a new chat or cleared context is recommended, never required; context does not create a gate.
 - **Evidence over claims:** only checks actually run count; a task review re-runs each task's gate before `SUCCESS`.
@@ -79,7 +78,7 @@ With feature PR drafts enabled, Review writes a copyable title and description t
 ├─ project-context.md      what the project is (stack, structure, commands, limits)
 ├─ implementation.md       how code is written here (observed / decided / assumption)
 ├─ backlog.md              optional; Init creates when enabled (or reuses a custom path)
-├─ specs/NNN-name/         feature.md, spec.md, plan.md, execution.md, review.md, optional pr.md and pocs/
+├─ specs/NNN-name/         spec.md, optional plan.md, execution.md, review.md, optional pr.md and pocs/
 └─ bugs/NNN-name/          bug.md, execution.md, review.md
 ```
 
@@ -89,12 +88,12 @@ With feature PR drafts enabled, Review writes a copyable title and description t
 skills/sdd-lite/
   SKILL.md        router and fixed, static stage → files map
   commands/       one file per command (procedure + stage-exclusive rules)
-  guidelines/     shared rules: workflow, quality, branching, poc (conditional for spec only)
+  guidelines/     shared rules: workflow, quality, branching, poc (conditional for spec at POC level only)
   templates/      one per artifact
 docs/index.html   project home (GitHub Pages)
 ```
 
-`SKILL.md` declares a fixed, static stage → files map so each stage loads only its own command file (procedure and stage-exclusive rules), its applicable shared `guidelines/` file(s) (`workflow`, `quality`, `branching`, and conditional `poc` for `spec` only when analysis cannot settle a doubt), and its project-knowledge files (`.sdd/project-context.md` for every command; `.sdd/implementation.md` for `spec`, `plan`, `bug`, `code`, and `review`).
+`SKILL.md` declares a fixed, static stage → files map so each stage loads only its own command file (procedure and stage-exclusive rules), its applicable shared `guidelines/` file(s) (`workflow`, `quality`, `branching`, and conditional `poc` for `spec` at POC level only — never during routine specs or quick verifications), and its project-knowledge files (`.sdd/project-context.md` for every command; `.sdd/implementation.md` for `spec`, `plan`, `bug`, `code`, and `review`).
 
 Project-specific artifacts live in the consuming repository. An existing backlog can keep its documented location outside `.sdd/`.
 
