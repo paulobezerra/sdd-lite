@@ -1,6 +1,8 @@
-# PLAN — <feature name>
+# PLAN — <short title>
 
-**Feature:** [feature.md](feature.md) · **Spec:** [spec.md](spec.md) · **Date:** YYYY-MM-DD · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** YYYY-MM-DD · **Status:** open
+
+<!-- Optional artifact: create `plan.md` only when a Spec has multiple tasks with inter-task dependencies or execution waves; otherwise keep tasks in `spec.md`'s `Tasks` section. Render in the project's configured artifact language (e.g., AC-01… in English, CA-01… in Portuguese). -->
 
 ## Delivery strategy
 
@@ -9,7 +11,7 @@
 ## Tasks
 
 - **TNNN-01 — <delivered functional outcome>.**
-  - **Requirements:** <SNNN-XX covered>.
+  - **Criteria:** <AC-XX covered>.
   - **Precondition:** <required state>.
   - **Scope:** <complete path, including relevant data/API/UI/docs>.
   - **Write paths:** <files or directories this task may change, tests included>.
@@ -29,9 +31,9 @@
 
 ## Risks and final verification
 
-<migration, compatibility, security, operations, or browser behavior that needs an integrated test on feature completion; omit if tasks already cover it>
+<migration, compatibility, security, operations, or browser behavior that needs an integrated test on completion; omit if tasks already cover it>
 
-<Before Code, check that every Spec requirement appears in at least one task and every task delivers an identifiable requirement. Record only real gaps or dependencies between increments.>
+<Before Code, check that every Spec acceptance criterion (`AC-XX`) appears in at least one task and every task delivers an identifiable criterion. Record only real gaps or dependencies between increments.>
 
 <Plan never references, reuses, or builds on POC code or branches; only the Spec's recorded POC decisions apply.>
 
