@@ -1,6 +1,6 @@
 # SDD Lite · Plan
 
-Turn a selected `spec.md` into deliverable `TNNN-XX` tasks. Read `.sdd/project-context.md` (if missing, suggest `$sdd-lite init`), [workflow](../guidelines/workflow.md), [quality](../guidelines/quality.md), the [template](../templates/plan.md), Feature, Spec, and relevant code/tests. By default, perform Plan only; continue to Code only when the user explicitly included it in the requested scope and its gates pass.
+Turn a selected `spec.md` into deliverable `TNNN-XX` tasks. Read `.sdd/project-context.md` (if missing, suggest `$sdd-lite init`), `.sdd/implementation.md`, [workflow](../guidelines/workflow.md), [quality](../guidelines/quality.md), the [template](../templates/plan.md), Feature, Spec, and relevant code/tests. By default, perform Plan only; continue to Code only when the user explicitly included it in the requested scope and its gates pass.
 
 
 ## 1. Check prerequisites
