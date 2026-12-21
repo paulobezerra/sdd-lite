@@ -101,3 +101,24 @@ Append one entry for each Code invocation and ID. The orchestrator pre-creates e
 - **Upstream deficiency:** None
 - **Limits:** No automated test runner or CI in repository; verification relied on link check, risk-trigger/stale-reference `grep` audits, and `git diff` review.
 - **Remaining work / next step:** None
+
+
+## T003-06 — Update `code` and `review` (plus `execution.md` template and `quality.md`) to support direct `spec.md` tasks and `Risk triggers` auditing (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** S003-07, T003-06
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `58a2001` (`feat(T003-06): support direct spec tasks in code and review`)
+- **Changed paths:** `skills/sdd-lite/commands/code.md`, `skills/sdd-lite/commands/review.md`, `skills/sdd-lite/templates/review.md`, `skills/sdd-lite/guidelines/quality.md` (`skills/sdd-lite/templates/execution.md` audited and left unchanged — zero stale `Plan` or `Feature` stage references)
+- **Checks and results:**
+  - Pre-change characterization (`grep -n -E 'feature\.md|plan\.md|Plan|Feature'` across the 5 files): confirmed mandatory `plan.md` and `feature.md`/`Feature` dependencies in `commands/code.md`, `commands/review.md`, `templates/review.md`, and `guidelines/quality.md`, and confirmed `templates/execution.md` had zero stale references.
+  - Relative Markdown link check across all 5 files (skipping template placeholders in `templates/review.md`): PASS (10 links checked, 0 broken).
+  - Stale reference audit (`grep -n -E 'feature\.md|Feature,|Feature or Spec|Feature and Spec|Feature, Spec|validated Plan|of the Plan|Plan'\''s task'` + manual audit of all remaining `Plan`/`Feature` matches across the 5 files): PASS (0 stale references; `agent=<name>`, subagent slots, local task commits, task review, `P-NN` decision audit, POC-reuse check, and optional `pr.md` generation preserved).
+  - `code.md` ↔ `templates/spec.md` inline task fields check (`Criteria`, `Write paths`, `Acceptance`, `Test`, `Gate`): PASS (all 5 fields match).
+  - `git diff` and `git status --short` review: PASS (only the 4 modified declared write paths committed in `58a2001`; `execution.md` unstaged).
+- **Decisions:** D-01 — Left `skills/sdd-lite/templates/execution.md` unmodified. Basis: T003-06 / S003-07. Reason: audit confirmed zero stale mandatory `Plan` or `Feature` stage references (`Upstream deficiency` already names `Spec or Bug` and `Kind: feature task` is valid). Alternatives: none.
+- **Task review:** orchestrator — PASS (0 correction rounds; verified commit paths, links, `Open items` gate in `code.md`, `Risk triggers` audit in `review.md`, and zero stale references)
+- **Upstream deficiency:** None
+- **Limits:** No automated test runner or CI in repository; verification relied on relative-link script, stale-reference/field `grep` audits, and `git diff` review.
+- **Remaining work / next step:** None
