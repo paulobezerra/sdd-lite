@@ -1432,6 +1432,249 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
     raise SddError(f"Unsupported transition: '{current}' -> '{requested}'.")
 
 
+def render_new_execution(item_id: str) -> str:
+    template_path = TEMPLATES_DIR / "execution.md"
+    if not template_path.is_file():
+        raise SddError(f"Template not found: {template_path}")
+    text = template_path.read_text(encoding="utf-8")
+    text = text.replace("NNN-name", item_id)
+    text = text.replace(
+        "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS",
+        "**Mode:** direct · **Status:** PENDING",
+    )
+    return text
+
+
+def parse_existing_references(text: str) -> tuple[str | None, list[str]]:
+    """Extract existing Base commit SHA and preserved Delivery commits lines from ## References."""
+    ref_lines = get_section_lines(text, "References")
+    if ref_lines is None:
+        return None, []
+
+    existing_base: str | None = None
+    preserved_commits: list[str] = []
+    in_delivery = False
+
+    for line in ref_lines:
+        stripped = line.strip()
+        if stripped.startswith("- **Base commit:**"):
+            in_delivery = False
+            val = stripped[len("- **Base commit:**") :].strip()
+            if val and not val.startswith("<") and SHA_RE.match(val):
+                existing_base = val
+            continue
+        if stripped.startswith("- **Delivery commits:**"):
+            in_delivery = True
+            continue
+        if stripped.startswith("- **"):
+            in_delivery = False
+            continue
+        if in_delivery and stripped.startswith("- "):
+            # Skip template placeholder or empty 'none' marker
+            if "<ID>" in stripped or "<short-sha" in stripped:
+                continue
+            if stripped.lower() in ("- none", "- none."):
+                continue
+            preserved_commits.append(f"  {stripped}")
+
+    return existing_base, preserved_commits
+
+
+def update_references_section(
+    text: str,
+    *,
+    approved_commit: str,
+    base_commit: str,
+    delivery_lines: list[str],
+    changed_files: list[str],
+) -> str:
+    """Replace only the body of ## References in execution.md, preserving all other sections."""
+    lines = text.splitlines()
+    in_fence = False
+    ref_start: int | None = None
+    ref_end = len(lines)
+
+    for idx, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            heading = line[3:].strip()
+            if ref_start is None and heading == "References":
+                ref_start = idx
+            elif ref_start is not None:
+                ref_end = idx
+                break
+
+    if ref_start is None:
+        raise SddError("execution.md is missing required '## References' section.")
+
+    new_ref_body: list[str] = [
+        "",
+        f"- **Approved commit:** {approved_commit}",
+        f"- **Base commit:** {base_commit}",
+    ]
+    if delivery_lines:
+        new_ref_body.append("- **Delivery commits:**")
+        new_ref_body.extend(delivery_lines)
+    else:
+        new_ref_body.append("- **Delivery commits:** None")
+
+    if changed_files:
+        new_ref_body.append("- **Changed files:**")
+        for path_str in changed_files:
+            new_ref_body.append(f"  - `{path_str}`")
+    else:
+        new_ref_body.append("- **Changed files:** None")
+
+    if ref_end < len(lines):
+        new_ref_body.append("")
+
+    updated = lines[: ref_start + 1] + new_ref_body + lines[ref_end:]
+    return "\n".join(updated) + "\n"
+
+
+def sha_already_recorded(sha: str, recorded_shas: list[str]) -> bool:
+    low = sha.lower()
+    for existing in recorded_shas:
+        ex_low = existing.lower()
+        if low == ex_low or low.startswith(ex_low) or ex_low.startswith(low):
+            return True
+    return False
+
+
+def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
+    root = resolve_root(args.root)
+    resolved = resolve_target_path(root, args.target)
+    folder, flow_kind = infer_workflow_folder(root, resolved)
+
+    # Locate upstream contract inside the workflow folder
+    upstream_path: Path | None = None
+    if flow_kind == "feature":
+        for fname in ("plan.md", "spec.md"):
+            cand = folder / fname
+            if cand.exists() or cand.is_symlink():
+                upstream_path = ensure_within_root(root, cand)
+                break
+    else:
+        cand = folder / "bug.md"
+        if cand.exists() or cand.is_symlink():
+            upstream_path = ensure_within_root(root, cand)
+
+    if upstream_path is None or not upstream_path.is_file():
+        raise SddError(
+            f"No approved upstream contract (spec.md, plan.md, or bug.md) found in: {folder.relative_to(root)}"
+        )
+
+    upstream_text = upstream_path.read_text(encoding="utf-8")
+    _, up_fields = parse_header_fields(upstream_text)
+    up_status = up_fields.get("Status", "").strip()
+    approved_commit = up_fields.get("Approved commit", "").strip()
+    if up_status != "approved" or not approved_commit or not SHA_RE.match(approved_commit):
+        raise SddError(
+            f"Upstream contract '{upstream_path.relative_to(root).as_posix()}' must be 'approved' "
+            f"with a valid Approved commit (found Status='{up_status}', Approved commit='{approved_commit}')."
+        )
+
+    execution_path = ensure_within_root(root, folder / "execution.md")
+    if execution_path.exists() and not execution_path.is_file():
+        raise SddError(f"Invalid execution.md path: {execution_path.relative_to(root)}")
+
+    git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
+    if git_check.returncode != 0 or git_check.stdout.strip() != "true":
+        raise SddError(f"Not a Git repository: {root}")
+
+    verify_app = run_git(root, ["rev-parse", "--verify", f"{approved_commit}^{{commit}}"])
+    if verify_app.returncode != 0:
+        raise SddError(f"Approved commit '{approved_commit}' not found in Git.")
+
+    execution_exists = execution_path.is_file()
+    existing_text = execution_path.read_text(encoding="utf-8") if execution_exists else None
+    existing_base, preserved_delivery_lines = (
+        parse_existing_references(existing_text) if existing_text is not None else (None, [])
+    )
+
+    # Determine Base commit
+    if args.base:
+        raw_base = args.base.strip()
+        if not SHA_RE.match(raw_base):
+            raise SddError(f"Invalid --base commit SHA: '{raw_base}'.")
+        v_base = run_git(root, ["rev-parse", "--short", f"{raw_base}^{{commit}}"])
+        if v_base.returncode != 0:
+            raise SddError(f"Base commit '{raw_base}' not found in Git.")
+        base_commit = v_base.stdout.strip()
+    elif existing_base:
+        v_base = run_git(root, ["rev-parse", "--verify", f"{existing_base}^{{commit}}"])
+        if v_base.returncode != 0:
+            raise SddError(f"Recorded Base commit '{existing_base}' in execution.md not found in Git.")
+        base_commit = existing_base
+    else:
+        up_rel = upstream_path.relative_to(root).as_posix()
+        up_log = run_git(root, ["log", "-n", "1", "--format=%h", "--", up_rel])
+        base_commit = up_log.stdout.strip() if up_log.returncode == 0 and up_log.stdout.strip() else approved_commit
+
+    # Collect delivery commits from base_commit..HEAD
+    log_proc = run_git(root, ["log", "--reverse", "--format=%h%x1f%s", f"{base_commit}..HEAD"])
+    if log_proc.returncode != 0:
+        raise SddError(f"Failed to list Git delivery commits: {log_proc.stderr.strip()}")
+
+    delivery_commits: list[dict[str, str]] = []
+    for raw_line in log_proc.stdout.splitlines():
+        if not raw_line.strip():
+            continue
+        parts = raw_line.split("\x1f", 1)
+        sha = parts[0].strip()
+        subject = parts[1].strip() if len(parts) > 1 else ""
+        if sha:
+            delivery_commits.append({"sha": sha, "subject": subject})
+
+    # Collect changed files from base_commit..HEAD
+    diff_proc = run_git(root, ["diff", "--name-only", f"{base_commit}..HEAD"])
+    if diff_proc.returncode != 0:
+        raise SddError(f"Failed to list Git changed files: {diff_proc.stderr.strip()}")
+    changed_files = sorted({ln.strip() for ln in diff_proc.stdout.splitlines() if ln.strip()})
+
+    # Strictly append-preserve existing delivery commit lines and append any new Git commits
+    recorded_shas: list[str] = []
+    for line in preserved_delivery_lines:
+        recorded_shas.extend(re.findall(r"\b[0-9a-fA-F]{7,40}\b", line))
+
+    merged_delivery_lines = list(preserved_delivery_lines)
+    for commit in delivery_commits:
+        if not sha_already_recorded(commit["sha"], recorded_shas):
+            merged_delivery_lines.append(f"  - {commit['sha']}: {commit['subject']}")
+            recorded_shas.append(commit["sha"])
+
+    item_id = up_fields.get("ID", folder.name).strip() or folder.name
+    base_doc = existing_text if existing_text is not None else render_new_execution(item_id)
+    updated_text = update_references_section(
+        base_doc,
+        approved_commit=approved_commit,
+        base_commit=base_commit,
+        delivery_lines=merged_delivery_lines,
+        changed_files=changed_files,
+    )
+
+    changed = existing_text != updated_text
+    if args.apply and changed:
+        execution_path.write_text(updated_text, encoding="utf-8")
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "command": "evidence",
+        "applied": bool(args.apply),
+        "changed": changed,
+        "created": not execution_exists,
+        "target": folder.relative_to(root).as_posix(),
+        "execution_path": execution_path.relative_to(root).as_posix(),
+        "upstream_contract": upstream_path.relative_to(root).as_posix(),
+        "approved_commit": approved_commit,
+        "base_commit": base_commit,
+        "delivery_commits": delivery_commits,
+        "changed_files": changed_files,
+    }
+
+
 def format_text(payload: dict[str, Any]) -> str:
     cmd = payload.get("command")
     if not payload.get("ok"):
@@ -1493,6 +1736,27 @@ def format_text(payload: dict[str, Any]) -> str:
             f"[{mode}] {payload['artifact']}: {payload['from_status']} -> "
             f"{payload['to_status']}{extra}"
         )
+
+    if cmd == "evidence":
+        mode = "applied" if payload["applied"] else "dry-run"
+        lines = [
+            f"[{mode}] {payload['execution_path']} (changed={str(payload['changed']).lower()})",
+            f"  Approved commit: {payload['approved_commit']}",
+            f"  Base commit: {payload['base_commit']}",
+        ]
+        commits = payload.get("delivery_commits", [])
+        if commits:
+            lines.append(f"  Delivery commits ({len(commits)}):")
+            for c in commits:
+                lines.append(f"    - {c['sha']}: {c['subject']}")
+        else:
+            lines.append("  Delivery commits: None")
+        files = payload.get("changed_files", [])
+        if files:
+            lines.append(f"  Changed files ({len(files)}): {', '.join(files)}")
+        else:
+            lines.append("  Changed files: None")
+        return "\n".join(lines)
 
     return json.dumps(payload, indent=2)
 
@@ -1570,6 +1834,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(p_state, mutating=True)
 
+    p_evidence = sub.add_parser(
+        "evidence",
+        help="Collect Git references and changed files into execution.md ## References.",
+    )
+    p_evidence.add_argument(
+        "target",
+        help="Workflow folder path, artifact file inside it, or item ID.",
+    )
+    p_evidence.add_argument(
+        "--base",
+        default=None,
+        help="Optional explicit base commit SHA (defaults to recorded Base commit or upstream approval commit).",
+    )
+    add_common_flags(p_evidence, mutating=True)
+
     return parser
 
 
@@ -1588,6 +1867,8 @@ def main(argv: list[str] | None = None) -> int:
             payload = cmd_check(args)
         elif command == "state":
             payload = cmd_state(args)
+        elif command == "evidence":
+            payload = cmd_evidence(args)
         else:
             raise SddError(f"Unsupported command: {command}")
     except SddError as exc:
