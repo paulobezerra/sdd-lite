@@ -15,6 +15,7 @@
   - 007 (prereq): cc79ebb (user-approved AST4 exception + SKILL.md allowed-tools)
   - T007-01: 97f8b78 (SUCCESS)
   - T007-02: e351faf (SUCCESS)
+  - T007-03: c23b08e (SUCCESS)
 
 ## Checks
 
@@ -27,11 +28,13 @@
 | T007-02 | `python3 -m unittest discover -s tests -v` | pass | 0 | |
 | T007-02 | `python3 skills/sdd-lite/scripts/sdd.py check .sdd/specs/007-sdd-tool-and-index --stage code` | pass | 0 | |
 | T007-02 | `python3 tools/skill-security-gate.py` | pass | 0 | |
+| T007-03 | `python3 -m unittest discover -s tests -v` | pass | 0 | |
+| T007-03 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
-- **Covered:** AC-01, AC-02, AC-03, AC-04
-- **Pending:** AC-05, AC-06, AC-07, AC-08
+- **Covered:** AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-08
+- **Pending:** AC-07
 
 ## Spec deviations
 
@@ -39,6 +42,5 @@
 
 ## Pending items
 
-- **T007-03:** Pending execution (Wave 3).
-- **T007-04:** Pending execution (Wave 4, depends on T007-03).
-- **T007-05:** Pending execution (Wave 4, depends on T007-03).
+- **T007-04:** Pending execution (Wave 4).
+- **T007-05:** Pending execution (Wave 4).
