@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Stateless project context:** `project-context.md` and `implementation.md` hold only stable facts; the "Current state and known risks" section is gone from the template and from `init`, and `init` is no longer suggested after each feature. `sdd new` and `sdd check` now refuse (non-zero, no writes) when either file is missing, so `init` is the mandatory first command and the only one that runs without them. Updated `README.md` and `docs/index.html`.
 - **Artifact directory layout (breaking):**
   - `.specs/` → `.sdd/`
   - `.specs/features/` → `.sdd/specs/`

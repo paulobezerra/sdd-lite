@@ -243,12 +243,20 @@ def sync_index(root: Path, *, apply: bool) -> tuple[Path, bool]:
     return index_path, changed
 
 
+PROJECT_FILES = ("project-context.md", "implementation.md")
+
+
+def require_project_files(root: Path) -> None:
+    """Refuse to continue unless `init` has created both project knowledge files."""
+    for name in PROJECT_FILES:
+        path = ensure_within_root(root, root / ".sdd" / name)
+        if not path.is_file():
+            raise SddError(f"Missing .sdd/{name}. Run sdd-lite init first.")
+
+
 def read_project_context(root: Path) -> str:
+    require_project_files(root)
     ctx_path = ensure_within_root(root, root / ".sdd" / "project-context.md")
-    if not ctx_path.is_file():
-        raise SddError(
-            "Missing .sdd/project-context.md. Run sdd-lite init before creating new items."
-        )
     return ctx_path.read_text(encoding="utf-8")
 
 
@@ -379,6 +387,7 @@ def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
+    require_project_files(root)
     kind = args.kind
     slug = args.slug.strip()
     if not SLUG_RE.match(slug):
@@ -801,6 +810,7 @@ def infer_workflow_folder(root: Path, resolved: Path) -> tuple[Path, str]:
 
 def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
+    require_project_files(root)
     resolved = resolve_target_path(root, args.target)
     stage = args.stage
 

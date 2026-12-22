@@ -1,6 +1,6 @@
 # SDD Lite · Spec
 
-Single entry point for non-bug work: turn a backlog item or free-text need into a proportional, verifiable `.sdd/specs/NNN-name/spec.md`. Read `.sdd/project-context.md` (if missing, suggest `$sdd-lite init`), `.sdd/implementation.md`, [workflow](../guidelines/workflow.md), [branching](../guidelines/branching.md), and the [template](../templates/spec.md). Read the [POC policy](../guidelines/poc.md) and its [template](../templates/poc.md) **only at POC level** (never during routine specs or quick verifications). By default, perform Spec only; continue to Plan or Code only when the user explicitly included those stages in the request and their gates pass.
+Single entry point for non-bug work: turn a backlog item or free-text need into a proportional, verifiable `.sdd/specs/NNN-name/spec.md`. Read `.sdd/project-context.md` and `.sdd/implementation.md` (if `sdd` refuses because they are missing, stop and run `$sdd-lite init`), [workflow](../guidelines/workflow.md), [branching](../guidelines/branching.md), and the [template](../templates/spec.md). Read the [POC policy](../guidelines/poc.md) and its [template](../templates/poc.md) **only at POC level** (never during routine specs or quick verifications). By default, perform Spec only; continue to Plan or Code only when the user explicitly included those stages in the request and their gates pass.
 
 ## 1. Resolve input, triage, and prepare branch
 

@@ -85,6 +85,6 @@ This map is fixed and static: each stage reads only its own command file (which 
 
 ## Project-specific knowledge
 
-This skill is project-agnostic. Project knowledge lives in two files created by `init`: `.sdd/project-context.md` (stack, structure, commands, limits) and `.sdd/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `plan`, `bug`, `code`, and `review` also read the second; if it is missing, tell the user to run `$sdd-lite init` (or proceed with a warning if they insist).
+This skill is project-agnostic. Project knowledge lives in two files created by `init`: `.sdd/project-context.md` (stack, structure, commands, limits) and `.sdd/implementation.md` (boundaries, contracts, security, data and testing conventions). Every command reads the first; `spec`, `plan`, `bug`, `code`, and `review` also read the second; `sdd.py new` and `sdd.py check` refuse to run when either file is missing, so `init` is the only command that works without them: if `sdd` refuses, stop and run `$sdd-lite init`.
 
 Init also saves independent backlog and feature PR draft preferences in project context. It initializes an enabled backlog from [templates/backlog.md](templates/backlog.md), or reuses its documented active in-project path. Existing files and manual entries survive refresh or decline. Init creates no PR draft; other commands do not ask preference questions. See [commands/init.md](commands/init.md) for preference resolution rules.

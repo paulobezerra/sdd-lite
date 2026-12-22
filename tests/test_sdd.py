@@ -69,7 +69,10 @@ def create_temp_repo(base_tmp: Path, *, backlog_path: str | None = None) -> tupl
         + backlog_line,
         encoding="utf-8",
     )
-    run_git(work, "add", ".sdd/project-context.md")
+    (sdd_dir / "implementation.md").write_text(
+        "# IMPLEMENTATION CONVENTIONS — Sample\n", encoding="utf-8"
+    )
+    run_git(work, "add", ".sdd/project-context.md", ".sdd/implementation.md")
     run_git(work, "commit", "-m", "chore: init repo")
     run_git(work, "push", "-u", "origin", "main")
     return work, origin
@@ -226,6 +229,49 @@ class TestSddListAndIndex(unittest.TestCase):
             self.assertTrue(p2["applied"])
             self.assertFalse(p2["changed"])
             self.assertEqual(index_path.read_text(encoding="utf-8"), content_first)
+
+
+class TestSddInitGate(unittest.TestCase):
+    def _snapshot(self, repo: Path) -> tuple[str, str, bool]:
+        status = run_git(repo, "status", "--porcelain").stdout
+        branches = run_git(repo, "branch", "--list").stdout
+        return status, branches, (repo / ".sdd" / "specs").exists()
+
+    def test_new_and_check_refuse_without_project_files(self) -> None:
+        for missing in ("project-context.md", "implementation.md"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                write_spec(repo, "001-alpha", status="proposed")
+                run_git(repo, "add", ".")
+                run_git(repo, "commit", "-m", "spec")
+                (repo / ".sdd" / missing).unlink()
+                before = self._snapshot(repo)
+                invocations = [
+                    ("new", "spec", "beta"),
+                    ("new", "spec", "beta", "--apply"),
+                    ("check", "001-alpha"),
+                    ("check", "001-alpha", "--stage", "code"),
+                ]
+                for inv in invocations:
+                    for as_json in (False, True):
+                        args = inv + (("--json",) if as_json else ())
+                        first = run_sdd(repo, *args)
+                        second = run_sdd(repo, *args)
+                        self.assertNotEqual(first.returncode, 0, args)
+                        self.assertEqual(first.returncode, second.returncode)
+                        self.assertEqual(first.stdout, second.stdout)
+                        self.assertEqual(first.stderr, second.stderr)
+                        out = first.stdout + first.stderr
+                        self.assertIn(missing, out)
+                        self.assertIn("init", out)
+                        if as_json:
+                            self.assertFalse(json.loads(first.stdout)["ok"])
+                self.assertEqual(before, self._snapshot(repo))
+
+    def test_new_and_check_work_with_both_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            self.assertEqual(run_sdd(repo, "new", "spec", "beta").returncode, 0)
 
 
 class TestSddNew(unittest.TestCase):

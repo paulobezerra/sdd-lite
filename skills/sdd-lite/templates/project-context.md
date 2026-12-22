@@ -44,10 +44,6 @@ Implementation rules (boundaries, contracts, security, data, testing) live in [i
 
 <operations agents must not do without authorization: destructive DB commands, deploys, etc.>
 
-## Current state and known risks
-
-<existing features/areas in one line each, tech debt, fragile areas, missing tests; omit for an empty project>
-
 ## Open questions
 
 <unknowns to resolve; remove if none>
