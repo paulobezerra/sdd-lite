@@ -113,3 +113,22 @@
   - `T004-04` — SUCCESS — `99a0d89` — attempt 1
   - `T004-05` — SUCCESS — `6ae6092` — attempt 1
 - **Pending:** None
+
+## R-01 — Update stale `6 optional sections` count to `7 optional sections` in `README.md` and `docs/index.html` (attempt 1)
+
+- **Kind:** Review correction
+- **Requirements / task / finding:** R-01; T004-05, AC-01
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `1d72dcb` (`fix(R-01): update optional spec section count to 7 in public docs`)
+- **Changed paths:** `README.md`, `docs/index.html`
+- **Checks and results:**
+  - Pre-change grep (`grep -rn "6 optional" skills/sdd-lite/ README.md docs/index.html`): confirmed baseline failure with 3 stale matches (`README.md:36`, `docs/index.html:105`, `docs/index.html:122`).
+  - Post-change grep (`grep -rn "6 optional" skills/sdd-lite/ README.md docs/index.html`): PASSED (0 matches).
+  - Post-change grep (`grep -rn "7 optional" skills/sdd-lite/ README.md docs/index.html`): PASSED — confirmed `5 fixed sections + 7 optional sections` at `README.md:36`, `docs/index.html:105`, and `docs/index.html:122`, aligned with `skills/sdd-lite/templates/spec.md:8` (`Fixed sections (5)` + `Optional sections (7)`) and `skills/sdd-lite/commands/spec.md:41` (5 fixed + 7 optional sections).
+  - Diff review (`git diff -- README.md docs/index.html` and `git show --stat 1d72dcb`): PASSED — minimal 3-line replacement (`6` → `7`), valid Markdown/HTML, no unintended edits or untracked files staged.
+- **Decisions:** None
+- **Task review:** orchestrator, pass, 0 rounds (verified commit `1d72dcb` paths and diff within declared write paths, independently re-ran `grep -rn "6 optional"` -> 0 matches and `grep -rn "7 optional"` -> aligned with `templates/spec.md` and `commands/spec.md`)
+- **Upstream deficiency:** None
+- **Limits:** None (no general automated test runner or live GitHub Pages check is defined in `.sdd/project-context.md`; consistency verified via grep and diff; `skills/sdd-lite/` was not modified).
+- **Remaining work / next step:** None
