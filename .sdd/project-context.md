@@ -35,7 +35,9 @@ Implementation rules live in [implementation.md](implementation.md).
 
 ### Approved SkillSpector exceptions
 
-`None`
+| Finding ID | File | Rationale | Approved by | Date |
+| --- | --- | --- | --- | --- |
+| `AST4` | `scripts/sdd.py` | Restricted exclusively to `scripts/sdd.py`'s single `run_git` helper invoking `git` via `subprocess.run(["git", ...], shell=False)` with fixed argument lists; all `git` calls must stay in this single helper and any other `subprocess` usage remains barred. | Paulo | 2026-12-22 |
 
 `tools/skill-security-gate.py` parses this section for approved exceptions matching `Finding ID` and skill-relative `File` path, requiring a non-empty `Rationale` and `Approved by` user approval. To add an exception after explicit user approval, replace `None` with a Markdown table using this exact format:
 

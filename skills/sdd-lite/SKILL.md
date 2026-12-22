@@ -2,6 +2,7 @@
 name: sdd-lite
 description: "Lightweight spec-driven development workflow for any project. Commands: init (create/update the project context), spec, plan (optional), bug (short flow for a pinpoint bug), code, review. Use when the user invokes $sdd-lite or /sdd-lite <command>, or asks to specify a feature or change, draft an optional plan, implement a task, resolve a bug through the SDD flow, or audit delivered work."
 license: MIT
+allowed-tools: Read Write Edit Glob Grep Bash(python3:*) Bash(git:*)
 metadata:
   version: "1.0"
 ---
