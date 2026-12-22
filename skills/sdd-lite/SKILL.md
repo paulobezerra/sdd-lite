@@ -20,7 +20,7 @@ Apply these criteria at every stage of the workflow:
   - **Effective:** same level as other players (right, safe, reviewed, and documented delivery).
 - **Decision rule:** Bureaucracy cuts that drop efficiency or effectiveness below market level do not enter; controls that only add a step without improving efficiency or effectiveness come out.
 
-Invocation: `$sdd-lite <command> [ID or free text]` (Codex) · `/sdd-lite <command> [ID or free text]` (Claude Code and others). `code` takes parameters: `code <scope> agent=<name> [reviewer=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, or one `R-NN`/`P-NN`. If the agent has no native syntax, the user may say "run sdd-lite <command>".
+Invocation: `$sdd-lite <command> [ID or free text]` (Codex) · `/sdd-lite <command> [ID or free text]` (Claude Code and others). `code` takes parameters: `code <scope> [agent=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, or one `R-NN`/`P-NN` (direct execution by default; `agent=<name>` is optional). If the agent has no native syntax, the user may say "run sdd-lite <command>".
 
 ## Dispatch
 
@@ -32,7 +32,7 @@ Take the first word after `sdd-lite` as the command, read **only** that command 
 | `spec` | [commands/spec.md](commands/spec.md) | Define the proportional spec (entry point for non-bug work, risk-triggered alternatives, `Open items` readiness gate, two-level investigation: quick verification or POC) | `.sdd/specs/NNN-name/spec.md`, optional `pocs/POC-NN-slug.md` |
 | `plan` | [commands/plan.md](commands/plan.md) | Optional: split a multi-task spec with dependencies or execution waves into tasks with write paths | `.../plan.md` |
 | `bug` | [commands/bug.md](commands/bug.md) | One-step flow for a pinpoint bug (replaces spec → plan) | `.sdd/bugs/NNN-name/bug.md` |
-| `code` | [commands/code.md](commands/code.md) | Orchestrate worker subagents (`agent=<name>`) that implement a task, `all` tasks (in Plan execution waves or Spec order), or Review corrections (feature **or** bug); asks for scope and agent when missing; local per-task commits | appends execution status, evidence, and decisions to `execution.md` in that workflow folder |
+| `code` | [commands/code.md](commands/code.md) | Implement a task, `all` tasks (in Plan execution waves or Spec order), or Review corrections (feature **or** bug) directly by default, or via optional worker subagents (`agent=<name>`); local per-task commits | updates the 5-section `execution.md` (`References`, `Checks`, `Acceptance criteria`, `Spec deviations`, `Pending items`) in that workflow folder |
 | `review` | [commands/review.md](commands/review.md) | Audit the delivered work (feature **or** bug), including a decision audit (`P-NN`) | `review.md` in the feature/bug folder, plus `pr.md` for an enabled feature PR draft |
 
 No command, an unknown command, or `help`: list this table and ask which one to run. Do not guess. By default, execute only the requested command. If the user explicitly requests several commands, Code IDs, or all tasks, execute the requested scope in dependency order and preserve each stage gate; completing a step alone never authorizes the next one.
@@ -41,7 +41,7 @@ No command, an unknown command, or `help`: list this table and ask which one to 
 
 - **Feature:** `spec → plan (optional) → code → review` (artifacts: spec, optional plan, execution, review, an optional PR draft during Review, and optional `pocs/` records from Spec).
 - **Bug:** `bug → code → review` (artifacts: bug, execution, review). The bug command triages first; if the problem is not a pinpoint bug it redirects to `spec`.
-- `code` runs through an orchestrator and worker subagents; `all` follows the Plan's execution waves (or the Spec's `Tasks` order when no `plan.md` exists), and each task ends in a local commit that is never pushed. Without `agent=<name>` it asks first, and it refuses or needs `agent=none` when the agent cannot start subagents.
+- `code` executes directly by the session agent by default and delegates to worker subagents only when `agent=<name>` is explicitly passed; `all` follows the Plan's execution waves (or the Spec's `Tasks` order when no `plan.md` exists), and each task ends in a local commit that is never pushed.
 - `code` and `review` serve both flows: the ID tells them which (`T…` = feature task, `B…` = bug task) and they work inside that item's folder.
 
 ## Stage-to-files map
