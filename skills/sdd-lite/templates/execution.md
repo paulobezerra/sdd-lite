@@ -14,6 +14,8 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - **Base commit:** <short-sha before the first Code run>
 - **Delivery commits:**
   - <ID>: <short-sha | wip <short-sha> | none> (<SUCCESS | PENDING>)
+- **Changed files:**
+  - `<relative/path>` | None
 
 ## Checks
 

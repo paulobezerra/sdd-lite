@@ -2,6 +2,7 @@
 name: sdd-lite
 description: "Lightweight spec-driven development workflow for any project. Commands: init (create/update the project context), spec, plan (optional), bug (short flow for a pinpoint bug), code, review. Use when the user invokes $sdd-lite or /sdd-lite <command>, or asks to specify a feature or change, draft an optional plan, implement a task, resolve a bug through the SDD flow, or audit delivered work."
 license: MIT
+allowed-tools: Read Write Edit Glob Grep Bash(python3:*) Bash(git:*)
 metadata:
   version: "1.0"
 ---
@@ -44,9 +45,34 @@ No command, an unknown command, or `help`: list this table and ask which one to 
 - `code` executes directly by the session agent by default and delegates to worker subagents only when `agent=<name>` is explicitly passed; `all` follows the Plan's execution waves (or the Spec's `Tasks` order when no `plan.md` exists), and each task ends in a local commit that is never pushed.
 - `code` and `review` serve both flows: the ID tells them which (`T…` = feature task, `B…` = bug task) and they work inside that item's folder.
 
+## Deterministic CLI
+
+Mechanical workflow steps are executed by the bundled Python 3 standard-library CLI (`python3 <skill-dir>/scripts/sdd.py <subcommand> ...`, zero third-party dependencies). Every mutating command is **read-only by default** (dry-run preview unless `--apply` is passed; `check` is always read-only) and supports `--json` (`schema_version: 1`) and `--root <path>`:
+
+| Subcommand | Purpose | Mutates with `--apply` |
+|---|---|---|
+| `new <spec\|bug> <slug> [--id NNN] [--title "..."]` | Allocate next free `NNN` (or validate `--id`), check clean tree, refresh declared `origin/<branch>`, create `feature/NNN-slug` or `fix/NNN-slug`, scaffold `spec.md`/`bug.md`, sync `.sdd/index.md` (specs) | Branch + folder/template + `.sdd/index.md` |
+| `list [--status <status>] [--include-bugs]` | List specs (and optionally bugs) filtered by `Status`; preview or regenerate `.sdd/index.md` | `.sdd/index.md` |
+| `check <target> [--stage <spec\|plan\|bug\|code\|review>]` | Validate frozen headers, `Status`, readiness gates, `Blocked`/`Status history`, `Approved commit`, post-approval contract-body diff, and stage preconditions | Always read-only |
+| `state <target> <status> [--reason "..."] [--return-to <stage>]` | Validate/apply frozen `Status` transitions (`proposed`, `decision pending`, `approved` with automated `C1 → C2` local commits, `blocked`, `resume`, `cancelled`) and sync `.sdd/index.md` (specs) | Target artifact (+ local `C1 → C2` commits on `approved`) + `.sdd/index.md` |
+| `evidence <target> [--base <sha>]` | Collect `Approved commit`, `Base commit`, delivery commits, and `- **Changed files:**` from Git into `execution.md` `## References` (append-preserving) | `execution.md` `## References` |
+
+`.sdd/index.md` is tool-generated (`ID | Title | Status | Front | Link`, one row per spec) and read only in `backlog`, `spec`, and `bug` triage — **never** in `code` or `review`.
+
+### What the bundled CLI does and its limits
+
+The CLI is a single readable Python 3 file in this skill's `scripts/` directory, using only the standard library; anyone may open and audit it. Its behavior is bounded as follows:
+
+- **Reads and writes files only inside the project root** (`--root`, default the current directory): `.sdd/` artifacts and templates from this skill. Targets that resolve outside the root (path traversal or symlinks) are refused. It never deletes files or branches.
+- **Runs only `git`, from one helper (`run_git`)**, as `git <fixed subcommand> ...` with an argument list and `shell=False`: `rev-parse`, `status`, `show-ref`, `show`, `log`, `diff`, `add`, `commit`, `checkout -b`, and `fetch origin <base-branch>`. No command string is built from input and no other program is started. The local commits are `C1 → C2` approval commits and are never pushed.
+- **No network access of its own:** no HTTP, socket, or download code. The only network traffic is the `git fetch origin <base-branch>` of `new --apply`, which contacts the repository's already configured `origin` to refresh the base branch.
+- **No credentials or environment harvesting:** it reads no `.env`, key, token, or environment-variable dump.
+- **No dynamic code execution** (`eval`, `exec`, `os.system`, `os.popen`, `shell=True`) and no third-party dependency.
+- **Dry-run by default:** nothing is written or committed without `--apply`; Git output is treated only as data.
+
 ## Stage-to-files map
 
-This map is fixed and static: each stage reads only its own command file (which holds its stage-exclusive rules and procedure), its listed shared guideline(s), its project-knowledge file(s), and its artifact template(s) in [templates/](templates/). No script and no dynamic agent selection of core rule files is used. [guidelines/poc.md](guidelines/poc.md) is the sole conditional guideline (`spec` only, at POC level — never during routine specs or quick verifications).
+This map is fixed and static: each stage reads only its own command file (which holds its stage-exclusive rules and procedure), its listed shared guideline(s), its project-knowledge file(s), and its artifact template(s) in [templates/](templates/). No script and no dynamic agent selection of core rule files is used (`<skill-dir>/scripts/sdd.py` performs mechanical workflow operations only). [guidelines/poc.md](guidelines/poc.md) is the sole conditional guideline (`spec` only, at POC level — never during routine specs or quick verifications).
 
 | Stage | Command file (exclusive rules + procedure) | Shared guidelines (always read) | Conditional guideline | Project knowledge |
 |---|---|---|---|---|
