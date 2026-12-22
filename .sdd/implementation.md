@@ -1,6 +1,6 @@
 # IMPLEMENTATION CONVENTIONS — SDD Lite
 
-**Updated:** 2026-10-17 · **Origin:** observed in repository instructions and templates
+**Updated:** 2026-12-22 · **Origin:** observed in repository instructions and templates
 
 Starting point for Spec, Code, Bug and Review. `observed` rules are supported by the cited files; `assumption` items are not enforced in Review. Stack, commands, and structure live in [project-context.md](project-context.md).
 
@@ -27,4 +27,5 @@ Starting point for Spec, Code, Bug and Review. `observed` rules are supported by
 ## Testing and quality gates
 
 - For documentation or guideline changes, check links, examples, consistency with current commands, and the diff; record checks actually run and limits. — `observed`; `skills/sdd-lite/guidelines/quality.md`, `skills/sdd-lite/guidelines/review.md`.
-- No repository test runner, CI workflow, formatter, or static-analysis command is defined. — `observed`; tracked repository files and `README.md`.
+- For any change touching `skills/sdd-lite/`, run the pinned SkillSpector `2.14.0` static security gate (`python3 tools/skill-security-gate.py`). Review must run this gate and fail on any unapproved finding (anything not documented with rationale and user approval under `Approved SkillSpector exceptions` in `.sdd/project-context.md`) or scanner execution failure. Activate `.githooks/pre-commit` locally with `git config core.hooksPath .githooks`. Keep the gate script, pre-commit hook, and scanner references outside `skills/sdd-lite/`. Updating the pinned SkillSpector version is a deliberate change: bump `SKILLSPECTOR_VERSION` in `tools/skill-security-gate.py`, re-run the gate, review new findings or approved exceptions, and update `.sdd/project-context.md`. — `observed`; `tools/skill-security-gate.py`, `.githooks/pre-commit`, `.sdd/project-context.md`.
+- Aside from `tools/skill-security-gate.py`, no repository test runner, CI workflow, or formatter is defined. — `observed`; tracked repository files and `README.md`.
