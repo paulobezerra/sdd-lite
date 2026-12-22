@@ -1,7 +1,8 @@
 # SPEC — Stateless project context
 
-**ID:** 008-stateless-project-context · **Status:** proposed · **Date:** 2026-12-22
+**ID:** 008-stateless-project-context · **Status:** approved · **Date:** 2026-12-22
 **Branch:** `feature/008-stateless-project-context`
+**Approved commit:** 495e253
 
 ## Origin
 
