@@ -1,6 +1,7 @@
 # PLAN — `sdd` CLI tool and generated index
 
-**Spec:** [spec.md](spec.md) · **Date:** 2026-12-22 · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** 2026-12-22 · **Status:** approved
+**Approved commit:** a6441e0
 
 ## Delivery strategy
 
