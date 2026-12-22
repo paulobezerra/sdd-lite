@@ -45,9 +45,23 @@ No command, an unknown command, or `help`: list this table and ask which one to 
 - `code` executes directly by the session agent by default and delegates to worker subagents only when `agent=<name>` is explicitly passed; `all` follows the Plan's execution waves (or the Spec's `Tasks` order when no `plan.md` exists), and each task ends in a local commit that is never pushed.
 - `code` and `review` serve both flows: the ID tells them which (`T…` = feature task, `B…` = bug task) and they work inside that item's folder.
 
+## Deterministic CLI
+
+Mechanical workflow steps are executed by the bundled Python 3 standard-library CLI (`python3 <skill-dir>/scripts/sdd.py <subcommand> ...`, zero third-party dependencies). Every mutating command is **read-only by default** (dry-run preview unless `--apply` is passed; `check` is always read-only) and supports `--json` (`schema_version: 1`) and `--root <path>`:
+
+| Subcommand | Purpose | Mutates with `--apply` |
+|---|---|---|
+| `new <spec\|bug> <slug> [--id NNN] [--title "..."]` | Allocate next free `NNN` (or validate `--id`), check clean tree, refresh declared `origin/<branch>`, create `feature/NNN-slug` or `fix/NNN-slug`, scaffold `spec.md`/`bug.md`, sync `.sdd/index.md` (specs) | Branch + folder/template + `.sdd/index.md` |
+| `list [--status <status>] [--include-bugs]` | List specs (and optionally bugs) filtered by `Status`; preview or regenerate `.sdd/index.md` | `.sdd/index.md` |
+| `check <target> [--stage <spec\|plan\|bug\|code\|review>]` | Validate frozen headers, `Status`, readiness gates, `Blocked`/`Status history`, `Approved commit`, post-approval contract-body diff, and stage preconditions | Always read-only |
+| `state <target> <status> [--reason "..."] [--return-to <stage>]` | Validate/apply frozen `Status` transitions (`proposed`, `decision pending`, `approved` with automated `C1 → C2` local commits, `blocked`, `resume`, `cancelled`) and sync `.sdd/index.md` (specs) | Target artifact (+ local `C1 → C2` commits on `approved`) + `.sdd/index.md` |
+| `evidence <target> [--base <sha>]` | Collect `Approved commit`, `Base commit`, delivery commits, and `- **Changed files:**` from Git into `execution.md` `## References` (append-preserving) | `execution.md` `## References` |
+
+`.sdd/index.md` is tool-generated (`ID | Title | Status | Front | Link`, one row per spec) and read only in `backlog`, `spec`, and `bug` triage — **never** in `code` or `review`.
+
 ## Stage-to-files map
 
-This map is fixed and static: each stage reads only its own command file (which holds its stage-exclusive rules and procedure), its listed shared guideline(s), its project-knowledge file(s), and its artifact template(s) in [templates/](templates/). No script and no dynamic agent selection of core rule files is used. [guidelines/poc.md](guidelines/poc.md) is the sole conditional guideline (`spec` only, at POC level — never during routine specs or quick verifications).
+This map is fixed and static: each stage reads only its own command file (which holds its stage-exclusive rules and procedure), its listed shared guideline(s), its project-knowledge file(s), and its artifact template(s) in [templates/](templates/). No script and no dynamic agent selection of core rule files is used (`<skill-dir>/scripts/sdd.py` performs mechanical workflow operations only). [guidelines/poc.md](guidelines/poc.md) is the sole conditional guideline (`spec` only, at POC level — never during routine specs or quick verifications).
 
 | Stage | Command file (exclusive rules + procedure) | Shared guidelines (always read) | Conditional guideline | Project knowledge |
 |---|---|---|---|---|
