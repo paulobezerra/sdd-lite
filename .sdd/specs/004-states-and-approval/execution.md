@@ -18,3 +18,62 @@
 - **Upstream deficiency:** None
 - **Limits:** None (no general automated test runner is defined in `.sdd/project-context.md`; documentation consistency and diff verified manually alongside SkillSpector `2.14.0`).
 - **Remaining work / next step:** None
+
+## T004-02 — Align `spec`, `plan`, `bug`, and `init` commands with `C1 → C2` approval, invalidation, `blocked`/`cancelled` transitions, and fixed English structural markers (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** T004-02; AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-09
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `248e1d4` (`feat(T004-02): align spec, plan, bug, and init commands with frozen approval contract`)
+- **Changed paths:** `skills/sdd-lite/commands/spec.md`, `skills/sdd-lite/commands/plan.md`, `skills/sdd-lite/commands/bug.md`, `skills/sdd-lite/commands/init.md`
+- **Checks and results:**
+  - Pre-change characterization grep (`grep -rn "CA-01\|rendered in the project's artifact language\|rendering headings" skills/sdd-lite/commands/{spec,plan,bug,init}.md`): 4 legacy localization matches (`spec.md:41`, `plan.md:8`, `plan.md:14`, `init.md:55`) and 0 matches for `Approved commit`/`blocked`/`cancelled` (confirmed baseline gap).
+  - Post-change grep: 0 legacy localization matches (including `CA-01`, `rendered in the project's artifact language`, `rendering headings`, `equivalent labels in the artifact language`, `readable and unambiguous in that language`); confirmed `C1 → C2` local approval commits, no self-approval, post-approval contract-edit invalidation, `plan.md` `Approved commit` + `git diff` + `blocked`/`cancelled` prerequisite checks, `blocked`/`cancelled` + `## Status history` transitions, preserved `spec.md` `Open items` and `bug.md` `Open decisions: None` + credentials readiness gates, and fixed English structural-marker rule across all 4 files.
+  - Markdown relative link target check across all 4 command files: 24 links checked, 0 broken.
+  - Manual `git diff` review against `skills/sdd-lite/guidelines/workflow.md` and `spec.md`: passed.
+  - Pre-commit SkillSpector `2.14.0` static security gate (`tools/skill-security-gate.py`, `--no-llm`): PASSED (0 findings).
+- **Decisions:** None
+- **Task review:** orchestrator, pass, 0 rounds (verified commit `248e1d4` paths, 0 legacy localization matches, contract markers, and alignment with `workflow.md`)
+- **Upstream deficiency:** None
+- **Limits:** None (no general automated test runner is defined in `.sdd/project-context.md`; command consistency, links, grep, and diff verified manually alongside SkillSpector `2.14.0`).
+- **Remaining work / next step:** None
+
+## T004-03 — Align `code` and `review` commands with approval-commit verification, `blocked`/`cancelled` enforcement, review rejection routing, and fixed English structural markers (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** T004-03; AC-01, AC-03, AC-04, AC-05, AC-06, AC-07, AC-09
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `171f268` (`feat(T004-03): align code and review commands with approval contract`)
+- **Changed paths:** `skills/sdd-lite/commands/code.md`, `skills/sdd-lite/commands/review.md`
+- **Checks and results:**
+  - Pre-change characterization grep on `skills/sdd-lite/commands/code.md` and `skills/sdd-lite/commands/review.md`: 0 matches for `Approved commit`, `Status history`, `blocked`, or `cancelled`; confirmed legacy PR heading/preference localization text at `review.md:29-30` (`accepting equivalent labels and enabled/disabled values in the project's artifact language`, `Render all headings, guidance and content in the configured artifact language.`).
+  - Post-change grep: 0 legacy localization matches (`CA-01`, `Render all headings`, `Translate the headings`, `accepting equivalent labels`); confirmed `Approved commit: <C1-short-sha>`, `git diff <C1-short-sha> -- <artifact>` post-approval contract-body check, `execution.md`-only non-invalidation, `blocked`/`cancelled` refusal, no self-approval, explicit AC-07 rejection handling (`R-NN`/code-routed `P-NN` vs. upstream `P-NN` routed to `spec`/`plan`/`bug`), Review immutability and non-committing rules, and fixed English structural-marker rule in both files.
+  - Markdown relative link target check (`../guidelines/workflow.md`, `../guidelines/quality.md`, `../templates/execution.md`, `../templates/review.md`, `../templates/pr.md`): 5/5 OK.
+  - Manual `git diff` review of `skills/sdd-lite/commands/code.md` and `skills/sdd-lite/commands/review.md` against `skills/sdd-lite/guidelines/workflow.md` and `spec.md`: passed.
+  - Pre-commit SkillSpector `2.14.0` static security gate (`tools/skill-security-gate.py`, `--no-llm`): PASSED (0 findings).
+- **Decisions:** None
+- **Task review:** orchestrator, pass, 0 rounds (verified commit `171f268` paths, 0 legacy localization matches, AC-07 rejection routing, and diff against `workflow.md`)
+- **Upstream deficiency:** None
+- **Limits:** None (no general automated test runner is defined in `.sdd/project-context.md`; command consistency, links, grep, and diff verified manually alongside SkillSpector `2.14.0`).
+- **Remaining work / next step:** None
+
+## T004-04 — Update artifact templates with frozen headers, optional `Status history`, and fixed English structural markers (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** T004-04; AC-01, AC-02, AC-05, AC-06, AC-09
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `99a0d89` (`feat(T004-04): align artifact templates with frozen contract and English markers`)
+- **Changed paths:** `skills/sdd-lite/templates/spec.md`, `skills/sdd-lite/templates/plan.md`, `skills/sdd-lite/templates/bug.md`, `skills/sdd-lite/templates/project-context.md`, `skills/sdd-lite/templates/backlog.md`, `skills/sdd-lite/templates/review.md`, `skills/sdd-lite/templates/poc.md`
+- **Checks and results:**
+  - Pre-change characterization grep (`grep -rn "CA-01\|Translate labels\|rendered in the project's artifact language" skills/sdd-lite/templates/`): 3 legacy localization matches (`spec.md:6`, `plan.md:5`, `project-context.md:37`) and 0 matches for `Approved commit`/`Blocked:`/`Status history` (confirmed baseline gap).
+  - Post-change grep: 0 legacy localization matches; confirmed `Approved commit`, `Blocked: <reason> · Return to: <spec | plan | bug | code | review>`, optional `## Status history` (in `spec.md`, `plan.md`, `bug.md`), frozen `Status` enums (`spec.md`, `plan.md`, `bug.md`, `review.md`, `poc.md`), and fixed English structural-marker guidance across all 7 templates.
+  - Manual placeholder and `git diff` review of all 7 templates against `skills/sdd-lite/guidelines/workflow.md` and `spec.md`: passed.
+  - Pre-commit SkillSpector `2.14.0` static security gate (`tools/skill-security-gate.py`, `--no-llm`): PASSED (0 findings).
+- **Decisions:** None
+- **Task review:** orchestrator, pass, 0 rounds (verified commit `99a0d89` paths, 0 legacy localization matches, frozen headers/`Status history`, and diff against `workflow.md`)
+- **Upstream deficiency:** None
+- **Limits:** None (no general automated test runner is defined in `.sdd/project-context.md`; template consistency, placeholders, and diff verified manually alongside SkillSpector `2.14.0`).
+- **Remaining work / next step:** None
