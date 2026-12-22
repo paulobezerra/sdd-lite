@@ -1,6 +1,6 @@
 # SPEC — Direct `code` execution with minimal execution record
 
-**ID:** 005-direct-code-minimal-record · **Status:** proposed · **Date:** 2026-12-22
+**ID:** 005-direct-code-minimal-record · **Status:** approved · **Approved commit:** 5215814 · **Date:** 2026-12-22
 **Branch:** `feature/005-direct-code-minimal-record`
 
 ## Origin
