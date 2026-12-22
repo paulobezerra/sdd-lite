@@ -6,7 +6,7 @@
 
 ## Open issues and decisions before merge
 
-<State unresolved findings, acceptance blockers, operational checks and verification limits. If none remain, say so within the audit's actual limits. Link to the [review](review.md) for evidence, correction criteria and current status. A draft conveys neither approval nor publication.>
+<State the current review `Result` (`pass | changes_requested | blocked`), unresolved findings (with severity), acceptance blockers, operational checks, and verification limits. If none remain, say so within the audit's actual limits and note that `Result: pass` completes the review audit only — final acceptance belongs to the user. Link to the [review](review.md) for evidence, correction criteria, and current status. A draft conveys neither approval nor publication.>
 
 ## Verification
 
