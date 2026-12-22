@@ -87,7 +87,7 @@ SDD Lite bundles a Python 3 standard-library-only CLI at `skills/sdd-lite/script
 - **Immutable inputs:** Each stage preserves approved upstream contracts. Code records status only in `execution.md`; Review checks those claims independently and records findings in `review.md`.
 - **Context advice:** a new chat or cleared context is recommended, never required; context does not create a gate.
 - **Evidence over claims:** only checks actually run count (`pass | fail | not run` in `execution.md`; an unrun check is never recorded as `pass`), and `review` independently verifies the delivery and runs the full suite and aggregate gates.
-- **Never blocks you:** rule exceptions are explained and recorded when you insist.
+- **Never blocks you:** rule exceptions are explained and recorded when you insist, except the `init` gate, which is not waivable.
 - **Safe by default:** no push, deploy or destructive operation without your request. The only local commits are Code's task commits (`commit=no` disables them) and `C1 → C2` approval commits for `spec.md`, `plan.md`, and `bug.md`; neither ever pushes or sweeps unrelated changes. Subagents start only when `agent=<name>` is explicitly passed.
 
 ## What lands in your project
