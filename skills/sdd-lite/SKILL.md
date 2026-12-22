@@ -59,6 +59,17 @@ Mechanical workflow steps are executed by the bundled Python 3 standard-library 
 
 `.sdd/index.md` is tool-generated (`ID | Title | Status | Front | Link`, one row per spec) and read only in `backlog`, `spec`, and `bug` triage — **never** in `code` or `review`.
 
+### What the bundled CLI does and its limits
+
+The CLI is a single readable Python 3 file in this skill's `scripts/` directory, using only the standard library; anyone may open and audit it. Its behavior is bounded as follows:
+
+- **Reads and writes files only inside the project root** (`--root`, default the current directory): `.sdd/` artifacts and templates from this skill. Targets that resolve outside the root (path traversal or symlinks) are refused. It never deletes files or branches.
+- **Runs only `git`, from one helper (`run_git`)**, as `git <fixed subcommand> ...` with an argument list and `shell=False`: `rev-parse`, `status`, `show-ref`, `show`, `log`, `diff`, `add`, `commit`, `checkout -b`, and `fetch origin <base-branch>`. No command string is built from input and no other program is started. The local commits are `C1 → C2` approval commits and are never pushed.
+- **No network access of its own:** no HTTP, socket, or download code. The only network traffic is the `git fetch origin <base-branch>` of `new --apply`, which contacts the repository's already configured `origin` to refresh the base branch.
+- **No credentials or environment harvesting:** it reads no `.env`, key, token, or environment-variable dump.
+- **No dynamic code execution** (`eval`, `exec`, `os.system`, `os.popen`, `shell=True`) and no third-party dependency.
+- **Dry-run by default:** nothing is written or committed without `--apply`; Git output is treated only as data.
+
 ## Stage-to-files map
 
 This map is fixed and static: each stage reads only its own command file (which holds its stage-exclusive rules and procedure), its listed shared guideline(s), its project-knowledge file(s), and its artifact template(s) in [templates/](templates/). No script and no dynamic agent selection of core rule files is used (`<skill-dir>/scripts/sdd.py` performs mechanical workflow operations only). [guidelines/poc.md](guidelines/poc.md) is the sole conditional guideline (`spec` only, at POC level — never during routine specs or quick verifications).
