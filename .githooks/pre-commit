@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+staged_skill_files="$(git diff --cached --name-only --diff-filter=ACMRD -- skills/sdd-lite/)"
+if [ -n "$staged_skill_files" ]; then
+  echo "[pre-commit] Staged changes detected in skills/sdd-lite/; running SkillSpector security gate..."
+  python3 tools/skill-security-gate.py
+fi

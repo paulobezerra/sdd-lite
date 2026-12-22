@@ -48,6 +48,6 @@ Preserve each stage's approval and dependency rules.
 ## Change policy and economy
 
 - Do not create a PR, commit, publish, send messages, change a remote environment, or deploy without an explicit request. The one exception is Code's local task commits (see [commands/code.md](../commands/code.md)); Code never pushes. Never sweep pre-existing user changes into a commit. No destructive operations (database reset, volume cleanup, force operations, file deletion) without authorization and target verification.
-- Do not add credentials, a real `.env`, tokens, sensitive logs, or dumps to the repository. Do not add dependencies without checking need, compatibility, and support, and reporting the decision. Do not start subagents or autonomous loops without explicit authorization.
+- Do not add credentials, a real `.env`, tokens, sensitive logs, or dumps to the repository. Verify need, compatibility, and support and report the decision before adding any dependency. Do not start subagents or automated loops without explicit authorization.
 - If a Spec or bug diagnosis conflicts with code, identify the conflict, explain it, and propose the smallest change; do not silently fix everything at once. Do not ask for details already present in the artifacts.
 - Work on a bounded task; locate with search tools before opening large files; do not read vendored or generated directories, lock files, or `.git` in full; avoid cosmetic edits outside scope and keep formatting-only diffs separate; do not repeat passed checks without a change; say when a test was not run.

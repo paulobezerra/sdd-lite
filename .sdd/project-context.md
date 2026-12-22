@@ -1,6 +1,6 @@
 # PROJECT CONTEXT — SDD Lite
 
-**Updated:** 2026-11-08 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
+**Updated:** 2026-12-22 · **Origin:** existing project (analyzed) · **Artifact language:** English (`assumption`, following the existing documentation)
 
 ## Purpose
 
@@ -16,12 +16,15 @@ SDD Lite is a globally installable agent skill for a lightweight, documented dev
 
 - `skills/sdd-lite/SKILL.md` routes invocations to one command file in `commands/`. Shared behavior lives in `guidelines/`; artifact shapes live in `templates/`; `agents/openai.yaml` is an agent adapter.
 - `docs/index.html` is the standalone public documentation page; `README.md` explains installation, commands, and publishing.
-- `.sdd/` records this repository's own context. No application source, database, tests, CI, or deployment configuration is tracked.
+- `.sdd/` records this repository's own context. `tools/` holds repository-local utilities (outside `skills/sdd-lite/`, not installed with the skill), including `tools/skill-security-gate.py`. `.githooks/pre-commit` is the repository-local pre-commit hook. No application source, database, CI, or deployment configuration is tracked.
 
 ## Commands
 
 - **Consumer installation (documented, unverified):** `npx skills add paulobezerra/sdd-lite -g` on the host (`README.md`).
-- **Repository run/test/focused test/lint/format/static analysis/full gate:** no project command is defined in tracked manifests, scripts, or CI. Documentation changes require a manual consistency, link, and diff review; no automated gate is established.
+- **Skill static security gate (mandatory in Review):** `python3 tools/skill-security-gate.py` — runs pinned NVIDIA SkillSpector `2.14.0` (`uvx --from skillspector==2.14.0 skillspector scan skills/sdd-lite/ --no-llm --format json --output <temp>`), checks findings against the approved exceptions listed below, and exits non-zero on any unapproved finding or scanner execution failure. Review must run this gate and fail on any unapproved finding.
+- **Local pre-commit hook activation:** `git config core.hooksPath .githooks` — activates `.githooks/pre-commit`, which runs `python3 tools/skill-security-gate.py` whenever staged changes touch `skills/sdd-lite/`.
+- **Updating the pinned SkillSpector version (deliberate change):** bump `SKILLSPECTOR_VERSION` in `tools/skill-security-gate.py`, run `python3 tools/skill-security-gate.py`, review any new findings (resolve them in `skills/sdd-lite/` or record user-approved exceptions below), and update the pinned version in `.sdd/project-context.md`.
+- **Other repository checks (lint/format/general tests):** no general test runner, formatter, or CI workflow is defined. Documentation changes still require a manual consistency, link, and diff review.
 - **Publishing (documented, unverified):** configure GitHub Pages to deploy `main` / `/docs` in repository settings (`README.md`).
 
 ## Conventions
@@ -30,6 +33,18 @@ The origin integration branch for new feature and bug branches is `origin/main` 
 
 Implementation rules live in [implementation.md](implementation.md).
 
+### Approved SkillSpector exceptions
+
+`None`
+
+`tools/skill-security-gate.py` parses this section for approved exceptions matching `Finding ID` and skill-relative `File` path, requiring a non-empty `Rationale` and `Approved by` user approval. To add an exception after explicit user approval, replace `None` with a Markdown table using this exact format:
+
+```markdown
+| Finding ID | File | Rationale | Approved by | Date |
+| --- | --- | --- | --- | --- |
+| `RULE_ID` | `relative/path.md` | Why the finding is a false positive or accepted risk | User name | YYYY-MM-DD |
+```
+
 ## Authorization limits
 
 Do not commit, push, publish, deploy, send messages, or perform destructive operations without an explicit request. Do not add credentials or sensitive data to the repository. Evidence: `skills/sdd-lite/guidelines/workflow.md`.
@@ -37,7 +52,7 @@ Do not commit, push, publish, deploy, send messages, or perform destructive oper
 ## Current state and known risks
 
 - The seven command procedures, four shared guidelines, and eight artifact templates are present; the README and one-page site describe the workflow. Feature workflows use five files (`feature.md`, `spec.md`, `plan.md`, `execution.md`, `review.md`); bug workflows use three (`bug.md`, `execution.md`, `review.md`).
-- No automated tests or CI gate are present, so documentation and cross-file consistency are not automatically checked.
+- A repository-local SkillSpector `2.14.0` static security gate (`tools/skill-security-gate.py`) and `.githooks/pre-commit` guard `skills/sdd-lite/`; general documentation/cross-file consistency and CI remain manual.
 - The README's GitHub Pages publishing instructions describe a manual setup; its live configuration was not verified.
 
 ## Open questions
