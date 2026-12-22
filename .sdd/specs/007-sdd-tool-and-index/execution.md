@@ -1,6 +1,6 @@
 # Code execution record — 007-sdd-tool-and-index
 
-**ID:** 007-sdd-tool-and-index · **Mode:** direct · **Status:** PENDING
+**ID:** 007-sdd-tool-and-index · **Mode:** subagent (self) · **Status:** PENDING
 
 ## References
 
@@ -12,6 +12,8 @@
   - T007-03: none (PENDING)
   - T007-04: none (PENDING)
   - T007-05: none (PENDING)
+  - 007 (prereq): cc79ebb (user-approved AST4 exception + SKILL.md allowed-tools)
+  - T007-01: 97f8b78 (SUCCESS)
 
 ## Checks
 
@@ -19,20 +21,21 @@
 | --- | --- | --- | --- | --- |
 | T007-01 | `python3 -m unittest discover -s tests -v` | pass | 0 | |
 | T007-01 | `python3 tools/skill-security-gate.py` | fail | 1 | SkillSpector 2.14.0 reported 2 unapproved MEDIUM findings: `LP3` (`SKILL.md:1`, undeclared permissions) and `AST4` (`scripts/sdd.py:97`, `subprocess` call) |
+| T007-01 | `python3 -m unittest discover -s tests -v` | pass | 0 | |
+| T007-01 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
-- **Covered:** None
-- **Pending:** AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-07, AC-08
+- **Covered:** AC-01, AC-02
+- **Pending:** AC-03, AC-04, AC-05, AC-06, AC-07, AC-08
 
 ## Spec deviations
 
-- None
+- D-01 — Added user-approved `AST4` SkillSpector exception for `scripts/sdd.py`'s single `run_git` helper in `.sdd/project-context.md` and declared `allowed-tools: Read Write Edit Glob Grep Bash(python3:*) Bash(git:*)` in `skills/sdd-lite/SKILL.md` frontmatter to satisfy `LP3`. Basis: T007-01 / AC-08 (explicit user approval on 2026-12-22). Reason: SkillSpector `2.14.0` flags any `subprocess` usage (`AST4`) and requires declared permissions when executable code is present (`LP3`); `allowed-tools` is standard Agent Skills frontmatter compatible with Claude Code and safely ignored by Codex and Antigravity. Alternatives: switching to Option B or adding an `LP3` exception.
 
 ## Pending items
 
-- **T007-01 (upstream deficiency — route to `spec`):** `python3 tools/skill-security-gate.py` (SkillSpector `2.14.0`, `--no-llm`) fails with 2 unapproved MEDIUM findings when `skills/sdd-lite/scripts/sdd.py` is present: (1) `AST4` on `scripts/sdd.py:97` because SkillSpector flags any Python `subprocess` call, which Option A requires to run `git` (`subprocess.run(["git", ...], shell=False)`); and (2) `LP3` on `SKILL.md:1` because SkillSpector requires declared permissions once executable code exists in the skill. Resolving this requires an explicit user/upstream decision: either approve SkillSpector exceptions in `.sdd/project-context.md` (and optionally declare permissions in `skills/sdd-lite/SKILL.md` for `LP3`), or switch `spec.md` from Option A to Option B (CLI outside `skills/sdd-lite/`). Partial `T007-01` implementation (`skills/sdd-lite/scripts/sdd.py` and `tests/test_sdd.py`, 5/5 unit tests passing) remains uncommitted in the working tree because `.githooks/pre-commit` enforces `tools/skill-security-gate.py` on staged `skills/sdd-lite/` files and hooks must not be bypassed.
-- **T007-02:** Blocked by T007-01 (PENDING): resolve the SkillSpector `2.14.0` upstream deficiency for `skills/sdd-lite/scripts/sdd.py` and `SKILL.md`.
-- **T007-03:** Blocked by T007-02 (PENDING): depends on T007-02 completion.
-- **T007-04:** Blocked by T007-03 (PENDING): depends on T007-03 completion.
-- **T007-05:** Blocked by T007-03 (PENDING): depends on T007-03 completion.
+- **T007-02:** Pending execution (Wave 2).
+- **T007-03:** Pending execution (Wave 3, depends on T007-02).
+- **T007-04:** Pending execution (Wave 4, depends on T007-03).
+- **T007-05:** Pending execution (Wave 4, depends on T007-03).
