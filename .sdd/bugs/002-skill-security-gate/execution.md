@@ -19,3 +19,23 @@
 - **Upstream deficiency:** None
 - **Limits:** SkillSpector ran in `--no-llm` static mode as specified in `bug.md` (LLM semantic analyzers disabled by configuration); `uvx` and `git commit` ran on the host outside the read-only filesystem sandbox.
 - **Remaining work / next step:** None
+
+## B002-02 — Add the repository-local pinned SkillSpector `2.14.0` gate, pre-commit hook, and project-context/implementation documentation (attempt 1)
+
+- **Kind:** bug task
+- **Requirements / task / finding:** B002-02
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `f453e80`
+- **Changed paths:** `tools/skill-security-gate.py`, `.githooks/pre-commit`, `.sdd/project-context.md`, `.sdd/implementation.md`
+- **Checks and results:**
+  - Red check (`python3 tools/skill-security-gate.py --target /tmp/sdd-lite-pre-003/skills/sdd-lite/`): failed as expected (exit `1`, `8` findings: `1x TR2`, `7x EA2`, `0` approved, `8` unapproved).
+  - Green check (`python3 tools/skill-security-gate.py` on `skills/sdd-lite/`): passed (exit `0`, `0` findings, `0` approved, `0` unapproved).
+  - Hook syntax check (`bash -n .githooks/pre-commit`): passed (exit `0`).
+  - Exception parser unit check (Python stdlib inline check against `.sdd/project-context.md` `None` + fenced example, valid normalized row, and placeholder approval rejection): passed (exit `0`).
+  - Scope/diff check (`git show --stat f453e80` and `git diff --stat skills/sdd-lite/`): `4 files changed, 402 insertions(+), 6 deletions(-)`; nothing entered `skills/sdd-lite/`; `.githooks` activated locally via `git config core.hooksPath .githooks`.
+- **Decisions:** `D-02` — Defined a Markdown table schema under `### Approved SkillSpector exceptions` in `.sdd/project-context.md` (`| Finding ID | File | Rationale | Approved by | Date |`) with fenced code block exclusion and path normalization (`skills/sdd-lite/` prefix stripped). Basis: `B002-02`. Reason: `bug.md` specifies matching finding ID + file path and requiring documented rationale and user approval without prescribing a concrete table format, and excluding fenced code blocks lets `.sdd/project-context.md` document the format example while keeping active exceptions at `None`. Alternatives: YAML/JSON sidecar file (rejected because `bug.md` requires approved exceptions to live in `.sdd/project-context.md`).
+- **Task review:** orchestrator — passed (0 correction rounds; verified commit `f453e80` paths/diff stay within declared write paths and outside `skills/sdd-lite/`, re-ran `python3 tools/skill-security-gate.py` exit `0` / 0 findings, re-ran `--target /tmp/sdd-lite-pre-003/skills/sdd-lite/` exit `1` / 8 unapproved findings, verified `bash -n .githooks/pre-commit` exit `0`, and confirmed `D-02` is implementation-level)
+- **Upstream deficiency:** None
+- **Limits:** SkillSpector ran in `--no-llm` static mode as specified in `bug.md`; `uvx`, `git config core.hooksPath .githooks`, and `git commit` ran on the host outside the read-only filesystem sandbox.
+- **Remaining work / next step:** None
