@@ -19,7 +19,7 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 
 - Um item por vez, no fluxo do próprio SDD Lite, na ordem abaixo. A ordem segue dependência: cada item trabalha sobre o formato que o anterior deixou.
 - Itens 000, 001 e 002 rodam no fluxo atual (`feature → spec → plan → code → review`). A partir do 003, no fluxo novo.
-- Medição ponta a ponta fica no item 014. Serve de referência, não decide o que entra.
+- Medição ponta a ponta fica no item 013. Serve de referência, não decide o que entra.
 
 ## Visão geral
 
