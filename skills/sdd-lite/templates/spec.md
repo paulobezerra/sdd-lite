@@ -1,9 +1,11 @@
 # SPEC — <short title>
 
-**ID:** NNN-name · **Status:** proposed | decision pending · **Date:** YYYY-MM-DD
+**ID:** NNN-name · **Status:** proposed | decision pending | approved | blocked | cancelled · **Date:** YYYY-MM-DD
 **Branch:** `feature/NNN-name`
+**Approved commit:** <C1-short-sha> <!-- include only when Status is approved -->
+**Blocked:** <reason> · **Return to:** <spec | plan | bug | code | review> <!-- include only when Status is blocked; remove on resume -->
 
-<!-- Render in the project's configured artifact language (e.g., AC-01… in English, CA-01… in Portuguese). Fixed sections (5) are always included. Optional sections (6) are included ONLY when populated; never render empty headings or "None" placeholders. -->
+<!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, Risk triggers, Open items, Status history, TNNN-XX, etc.) fixed in English; write prose in the project's configured artifact language. Fixed sections (5) are always included. Optional sections (7) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 
 ## Origin
 
@@ -103,3 +105,11 @@
 - **Question:** <open product or technical decision, options, impact, and current proposal>
 - **Credential or access:** <missing definition or unverified access blocking `code`>
 - **POC:** <question · status (`proposed | authorized | declined | concluded`) · user decision · link to `pocs/POC-NN-slug.md`>
+
+## Status history
+
+<Optional — omit unless `blocked` or `cancelled` is used. Append a permanent entry whenever `Status` transitions to `blocked` (recording reason and return stage) or `cancelled` (recording reason), and preserve all entries on resume.>
+
+- **YYYY-MM-DD — blocked:** <reason> · **Return to:** <spec | plan | bug | code | review>
+- **YYYY-MM-DD — resumed:** <blocker cleared; restored status and return stage>
+- **YYYY-MM-DD — cancelled:** <reason>

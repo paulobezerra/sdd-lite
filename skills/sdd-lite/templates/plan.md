@@ -1,8 +1,10 @@
 # PLAN — <short title>
 
-**Spec:** [spec.md](spec.md) · **Date:** YYYY-MM-DD · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** YYYY-MM-DD · **Status:** open | approved | blocked | cancelled
+**Approved commit:** <C1-short-sha> <!-- include only when Status is approved -->
+**Blocked:** <reason> · **Return to:** <spec | plan | bug | code | review> <!-- include only when Status is blocked; remove on resume -->
 
-<!-- Optional artifact: create `plan.md` only when a Spec has multiple tasks with inter-task dependencies or execution waves; otherwise keep tasks in `spec.md`'s `Tasks` section. Render in the project's configured artifact language (e.g., AC-01… in English, CA-01… in Portuguese). -->
+<!-- Optional artifact: create `plan.md` only when a Spec has multiple tasks with inter-task dependencies or execution waves; otherwise keep tasks in `spec.md`'s `Tasks` section. Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, TNNN-XX, Status history, etc.) fixed in English; write prose in the project's configured artifact language. -->
 
 ## Delivery strategy
 
@@ -38,3 +40,11 @@
 <Plan never references, reuses, or builds on POC code or branches; only the Spec's recorded POC decisions apply.>
 
 <Code records task state and evidence in execution.md. Before a dependent task, verify predecessor changes and checks; status alone is insufficient.>
+
+## Status history
+
+<Optional — omit unless `blocked` or `cancelled` is used. Append a permanent entry whenever `Status` transitions to `blocked` (recording reason and return stage) or `cancelled` (recording reason), and preserve all entries on resume.>
+
+- **YYYY-MM-DD — blocked:** <reason> · **Return to:** <spec | plan | bug | code | review>
+- **YYYY-MM-DD — resumed:** <blocker cleared; restored status and return stage>
+- **YYYY-MM-DD — cancelled:** <reason>

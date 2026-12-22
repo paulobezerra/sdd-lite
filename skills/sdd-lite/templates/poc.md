@@ -2,7 +2,7 @@
 
 **Spec:** NNN-name · **Status:** proposed | authorized | declined | concluded · **Date:** YYYY-MM-DD
 
-<Follow the SDD Lite POC policy (`guidelines/poc.md`). Never write secret values or user data here.>
+<Follow the SDD Lite POC policy (`guidelines/poc.md`). Transitions: `proposed` → `authorized` → `concluded`, or `proposed` → `declined`. Keep all section headings, header keys, `Status` values, and structural markers (`POC-NN`, `AC-XX`, etc.) fixed in English; write prose in the project's configured artifact language. Never write secret values or user data here.>
 
 ## Question and decision driver
 
