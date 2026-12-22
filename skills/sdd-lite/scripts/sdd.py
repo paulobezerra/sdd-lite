@@ -34,6 +34,35 @@ BACKLOG_PATH_RE = re.compile(
 TITLE_RE = re.compile(r"^#\s+(?:(?:SPEC|BUG|PLAN)\s+[—-]\s+)?(.+?)\s*$")
 FIELD_RE = re.compile(r"\*\*([A-Za-z][A-Za-z0-9 -]*):\*\*\s*([^·\n]+)")
 FRONT_LINK_RE = re.compile(r"backlog/([a-z0-9][a-z0-9_-]*)\.md", re.IGNORECASE)
+STATUS_SUB_RE = re.compile(r"(\*\*Status:\*\*\s*)([^·\n]+?)(\s*(?:·|$))")
+SHA_RE = re.compile(r"^[0-9a-fA-F]{4,40}$")
+
+RETURN_STAGES = frozenset({"spec", "plan", "bug", "code", "review"})
+VALID_STAGES = ("spec", "plan", "bug", "code", "review")
+CONTRACT_STATUSES: dict[str, frozenset[str]] = {
+    "spec": frozenset({"proposed", "decision pending", "approved", "blocked", "cancelled"}),
+    "plan": frozenset({"open", "approved", "blocked", "cancelled"}),
+    "bug": frozenset({"open", "approved", "blocked", "cancelled"}),
+}
+REQUIRED_HEADERS: dict[str, tuple[str, ...]] = {
+    "spec": ("ID", "Status", "Date", "Branch"),
+    "plan": ("Spec", "Date", "Status"),
+    "bug": ("ID", "Status", "Date", "Branch"),
+    "review": ("Source", "Date", "Status", "Result", "Self-review", "Verdict"),
+    "execution": ("ID", "Mode", "Status"),
+}
+PRE_APPROVAL_DEFAULT: dict[str, str] = {
+    "spec": "proposed",
+    "plan": "open",
+    "bug": "open",
+}
+EXECUTION_SECTIONS = (
+    "References",
+    "Checks",
+    "Acceptance criteria",
+    "Spec deviations",
+    "Pending items",
+)
 
 INDEX_HEADER = (
     "# SDD Index\n\n"
@@ -444,11 +473,980 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def extract_sections(text: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Split markdown into header lines (before first ##) and (heading, body_lines) sections.
+
+    Code-fence aware so ## headings inside fenced code blocks are ignored.
+    """
+    header_lines: list[str] = []
+    sections: list[tuple[str, list[str]]] = []
+    in_fence = False
+    current_heading: str | None = None
+    current_body: list[str] = []
+
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            if current_heading is not None:
+                sections.append((current_heading, current_body))
+            current_heading = line[3:].strip()
+            current_body = []
+        elif current_heading is None:
+            header_lines.append(line)
+        else:
+            current_body.append(line)
+
+    if current_heading is not None:
+        sections.append((current_heading, current_body))
+    return header_lines, sections
+
+
+def get_section_lines(text: str, heading: str) -> list[str] | None:
+    _, sections = extract_sections(text)
+    for name, body in sections:
+        if name == heading:
+            return body
+    return None
+
+
+def has_section(text: str, heading: str) -> bool:
+    return get_section_lines(text, heading) is not None
+
+
+def strip_html_comments(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+
+
+def bug_open_decisions_is_none(text: str) -> bool:
+    body = get_section_lines(text, "Open decisions")
+    if body is None:
+        return False
+    cleaned = strip_html_comments("\n".join(body)).strip()
+    if not cleaned:
+        return False
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    if len(lines) != 1:
+        return False
+    normalized = lines[0].lstrip("-* ").rstrip(".").strip().lower()
+    return normalized == "none"
+
+
+def normalize_contract_for_diff(text: str) -> str:
+    """Normalize an artifact so only approval, Blocked, and ## Status history metadata are ignored."""
+    header_lines, sections = extract_sections(text)
+
+    norm_header: list[str] = []
+    for line in header_lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("**Approved commit:**") or stripped.startswith("**Blocked:**"):
+            continue
+        norm_line = STATUS_SUB_RE.sub(r"\1<STATUS>\3", line)
+        norm_header.append(norm_line.rstrip())
+
+    norm_body: list[str] = []
+    for name, body in sections:
+        if name == "Status history":
+            continue
+        norm_body.append(f"## {name}")
+        norm_body.extend(ln.rstrip() for ln in body)
+
+    while norm_body and norm_body[-1] == "":
+        norm_body.pop()
+
+    return "\n".join(norm_header) + "\n\n" + "\n".join(norm_body)
+
+
+def detect_artifact_kind(path: Path) -> str:
+    mapping = {
+        "spec.md": "spec",
+        "plan.md": "plan",
+        "bug.md": "bug",
+        "review.md": "review",
+        "execution.md": "execution",
+    }
+    kind = mapping.get(path.name)
+    if not kind:
+        raise SddError(f"Unsupported artifact file: {path.name}")
+    return kind
+
+
+def resolve_target_path(root: Path, raw_target: str) -> Path:
+    """Resolve a file path, workflow folder path, or item ID strictly inside root."""
+    candidate = Path(raw_target)
+    if candidate.is_absolute() or "/" in raw_target or "\\" in raw_target or ".." in candidate.parts or raw_target.endswith(".md"):
+        resolved = ensure_within_root(root, candidate)
+        if not resolved.exists():
+            raise SddError(f"Target does not exist: {raw_target}")
+        return resolved
+
+    # Try exact or prefix match under .sdd/specs/ and .sdd/bugs/
+    matches: list[Path] = []
+    for subdir in ("specs", "bugs"):
+        base = root / ".sdd" / subdir
+        if not base.exists() and not base.is_symlink():
+            continue
+        resolved_base = ensure_within_root(root, base)
+        if not resolved_base.is_dir():
+            continue
+        exact = resolved_base / raw_target
+        if exact.exists() or exact.is_symlink():
+            matches.append(ensure_within_root(root, exact))
+            continue
+        if NNN_RE.match(raw_target):
+            for entry in sorted(resolved_base.iterdir(), key=lambda p: p.name):
+                if entry.name.startswith(f"{raw_target}-"):
+                    matches.append(ensure_within_root(root, entry))
+
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        rels = ", ".join(str(m.relative_to(root)) for m in matches)
+        raise SddError(f"Ambiguous target '{raw_target}': matches {rels}")
+
+    # Fall back to relative path inside root
+    resolved = ensure_within_root(root, candidate)
+    if not resolved.exists():
+        raise SddError(f"Target not found: {raw_target}")
+    return resolved
+
+
+def resolve_contract_file(root: Path, raw_target: str) -> tuple[Path, str]:
+    """Resolve target to a contract file (spec.md, plan.md, or bug.md) inside root."""
+    resolved = resolve_target_path(root, raw_target)
+    if resolved.is_dir():
+        for fname in ("spec.md", "bug.md"):
+            cand = resolved / fname
+            if cand.exists() or cand.is_symlink():
+                file_path = ensure_within_root(root, cand)
+                return file_path, detect_artifact_kind(file_path)
+        raise SddError(f"No spec.md or bug.md found in directory: {resolved.relative_to(root)}")
+
+    kind = detect_artifact_kind(resolved)
+    if kind not in CONTRACT_STATUSES:
+        raise SddError(f"'sdd state' only supports spec.md, plan.md, and bug.md (got {resolved.name}).")
+    return resolved, kind
+
+
+def check_post_approval_integrity(
+    root: Path, artifact_path: Path, approved_commit: str, current_text: str
+) -> tuple[bool, str | None, str | None]:
+    """Verify Approved commit exists and contract body matches C1 outside allowed metadata.
+
+    Returns (ok, error_code, error_message).
+    """
+    if not approved_commit or approved_commit.startswith("<") or not SHA_RE.match(approved_commit):
+        return False, "INVALID_APPROVED_COMMIT", f"Invalid Approved commit value: '{approved_commit}'."
+
+    verify = run_git(root, ["rev-parse", "--verify", f"{approved_commit}^{{commit}}"])
+    if verify.returncode != 0:
+        return False, "UNKNOWN_APPROVED_COMMIT", f"Approved commit '{approved_commit}' not found in Git."
+
+    rel_posix = artifact_path.relative_to(root).as_posix()
+    show = run_git(root, ["show", f"{approved_commit}:{rel_posix}"])
+    if show.returncode != 0:
+        return (
+            False,
+            "APPROVED_COMMIT_MISSING_ARTIFACT",
+            f"Artifact '{rel_posix}' not found at Approved commit '{approved_commit}'.",
+        )
+
+    if normalize_contract_for_diff(show.stdout) != normalize_contract_for_diff(current_text):
+        return (
+            False,
+            "POST_APPROVAL_BODY_MODIFIED",
+            f"Contract body differs from Approved commit '{approved_commit}' outside approval/Blocked/Status history metadata.",
+        )
+
+    return True, None, None
+
+
+def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Validate a single SDD artifact file read-only. Returns (summary_dict, errors)."""
+    rel_posix = artifact_path.relative_to(root).as_posix()
+    kind = detect_artifact_kind(artifact_path)
+    text = artifact_path.read_text(encoding="utf-8")
+    _, fields = parse_header_fields(text)
+    errors: list[dict[str, str]] = []
+
+    def add_err(code: str, message: str) -> None:
+        errors.append({"code": code, "artifact": rel_posix, "message": message})
+
+    for req_key in REQUIRED_HEADERS[kind]:
+        val = fields.get(req_key, "").strip()
+        if not val:
+            add_err("MISSING_HEADER", f"Missing required header '{req_key}'.")
+
+    status = fields.get("Status", "").strip()
+    approved_commit = fields.get("Approved commit", "").strip() or None
+    blocked_reason = fields.get("Blocked", "").strip() or None
+    return_to = fields.get("Return to", "").strip() or None
+    readiness_blockers: list[dict[str, str]] = []
+
+    if kind in CONTRACT_STATUSES:
+        if status and status not in CONTRACT_STATUSES[kind]:
+            allowed = ", ".join(sorted(CONTRACT_STATUSES[kind]))
+            add_err("INVALID_STATUS", f"Invalid Status '{status}' for {kind}. Allowed: {allowed}.")
+
+        if kind == "spec" and has_section(text, "Open items"):
+            readiness_blockers.append(
+                {
+                    "code": "OPEN_ITEMS_PRESENT",
+                    "artifact": rel_posix,
+                    "message": "spec.md still contains '## Open items' and cannot be approved.",
+                }
+            )
+        if kind == "bug" and not bug_open_decisions_is_none(text):
+            readiness_blockers.append(
+                {
+                    "code": "OPEN_DECISIONS_PRESENT",
+                    "artifact": rel_posix,
+                    "message": "bug.md must have '## Open decisions' set to 'None' before approval.",
+                }
+            )
+
+        if status == "approved":
+            for blk in readiness_blockers:
+                errors.append(blk)
+            if not approved_commit:
+                add_err("MISSING_APPROVED_COMMIT", "Approved artifact is missing 'Approved commit' header.")
+            else:
+                ok_diff, err_code, err_msg = check_post_approval_integrity(
+                    root, artifact_path, approved_commit, text
+                )
+                if not ok_diff and err_code and err_msg:
+                    add_err(err_code, err_msg)
+        elif status in ("proposed", "decision pending", "open"):
+            if approved_commit:
+                add_err(
+                    "UNEXPECTED_APPROVED_COMMIT",
+                    f"Pre-approval artifact (Status: {status}) must not have 'Approved commit'.",
+                )
+
+        if status == "blocked":
+            if not blocked_reason or blocked_reason.startswith("<"):
+                add_err("MISSING_BLOCKED_REASON", "Blocked artifact is missing a valid 'Blocked' reason header.")
+            if not return_to or return_to not in RETURN_STAGES:
+                add_err(
+                    "INVALID_RETURN_STAGE",
+                    f"Blocked artifact must have 'Return to' in {sorted(RETURN_STAGES)} (got '{return_to or ''}').",
+                )
+            hist_lines = get_section_lines(text, "Status history")
+            if hist_lines is None or not any("— blocked:" in ln for ln in hist_lines):
+                add_err(
+                    "MISSING_STATUS_HISTORY",
+                    "Blocked artifact must record the block in '## Status history'.",
+                )
+        else:
+            if blocked_reason or return_to:
+                add_err(
+                    "STALE_BLOCKED_HEADER",
+                    f"Non-blocked artifact (Status: {status}) must not contain 'Blocked'/'Return to' header.",
+                )
+
+        if status == "cancelled":
+            if approved_commit:
+                add_err(
+                    "UNEXPECTED_APPROVED_COMMIT",
+                    "Cancelled artifact must not retain 'Approved commit' header.",
+                )
+            hist_lines = get_section_lines(text, "Status history")
+            if hist_lines is None or not any("— cancelled:" in ln for ln in hist_lines):
+                add_err(
+                    "MISSING_STATUS_HISTORY",
+                    "Cancelled artifact must record the cancellation reason in '## Status history'.",
+                )
+
+    elif kind == "review":
+        if status and status not in {"open", "corrections pending", "complete"}:
+            add_err("INVALID_STATUS", f"Invalid Status '{status}' for review.md.")
+        result_val = fields.get("Result", "").strip()
+        if result_val and result_val not in {"pass", "changes_requested", "blocked"}:
+            add_err("INVALID_RESULT", f"Invalid Result '{result_val}' for review.md.")
+        self_rev = fields.get("Self-review", "").strip()
+        if self_rev and self_rev not in {"yes", "no", "unknown"}:
+            add_err("INVALID_SELF_REVIEW", f"Invalid Self-review '{self_rev}' for review.md.")
+
+    elif kind == "execution":
+        if status and status not in {"PENDING", "SUCCESS"}:
+            add_err("INVALID_STATUS", f"Invalid Status '{status}' for execution.md.")
+        for sec in EXECUTION_SECTIONS:
+            if not has_section(text, sec):
+                add_err("MISSING_SECTION", f"execution.md is missing required section '## {sec}'.")
+
+    summary = {
+        "kind": kind,
+        "path": rel_posix,
+        "status": status or None,
+        "approved_commit": approved_commit,
+        "blocked": blocked_reason,
+        "return_to": return_to,
+        "ready_for_approval": len(readiness_blockers) == 0,
+        "readiness_blockers": readiness_blockers,
+    }
+    return summary, errors
+
+
+def infer_workflow_folder(root: Path, resolved: Path) -> tuple[Path, str]:
+    """Determine (workflow_folder, flow_kind ['feature' | 'bug']) from a file or folder."""
+    folder = resolved if resolved.is_dir() else resolved.parent
+    folder = ensure_within_root(root, folder)
+    if (folder / "bug.md").exists() or folder.parent.name == "bugs":
+        return folder, "bug"
+    return folder, "feature"
+
+
+def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
+    root = resolve_root(args.root)
+    resolved = resolve_target_path(root, args.target)
+    stage = args.stage
+
+    artifacts_to_check: list[Path] = []
+    if resolved.is_file():
+        artifacts_to_check.append(resolved)
+    else:
+        for fname in ("spec.md", "plan.md", "bug.md"):
+            cand = resolved / fname
+            if cand.exists() or cand.is_symlink():
+                artifacts_to_check.append(ensure_within_root(root, cand))
+        if not artifacts_to_check:
+            raise SddError(f"No SDD contract artifacts found in: {resolved.relative_to(root)}")
+
+    folder, flow_kind = infer_workflow_folder(root, resolved)
+
+    # When --stage is given, ensure all relevant folder artifacts are also checked.
+    if stage is not None:
+        stage_files: list[str] = []
+        if flow_kind == "feature":
+            stage_files.append("spec.md")
+            if stage in ("plan", "code", "review") and (folder / "plan.md").exists():
+                stage_files.append("plan.md")
+            if stage == "review" and (folder / "execution.md").exists():
+                stage_files.append("execution.md")
+        else:
+            stage_files.append("bug.md")
+            if stage == "review" and (folder / "execution.md").exists():
+                stage_files.append("execution.md")
+
+        existing_set = set(artifacts_to_check)
+        for fname in stage_files:
+            cand = folder / fname
+            if cand.exists() or cand.is_symlink():
+                c_res = ensure_within_root(root, cand)
+                if c_res not in existing_set:
+                    artifacts_to_check.append(c_res)
+                    existing_set.add(c_res)
+
+    summaries: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    by_kind: dict[str, dict[str, Any]] = {}
+
+    for path in artifacts_to_check:
+        summary, art_errors = validate_artifact_file(root, path)
+        summaries.append(summary)
+        by_kind[summary["kind"]] = summary
+        errors.extend(art_errors)
+
+    # Stage precondition checks
+    if stage is not None:
+        if stage == "spec":
+            if flow_kind != "feature" or "spec" not in by_kind:
+                errors.append(
+                    {
+                        "code": "STAGE_PRECONDITION_FAILED",
+                        "artifact": resolved.relative_to(root).as_posix(),
+                        "message": "Stage 'spec' requires a feature folder with spec.md.",
+                    }
+                )
+            else:
+                st = by_kind["spec"]["status"]
+                if st in ("blocked", "cancelled"):
+                    errors.append(
+                        {
+                            "code": "STAGE_PRECONDITION_FAILED",
+                            "artifact": by_kind["spec"]["path"],
+                            "message": f"Cannot proceed in stage 'spec' while spec.md is '{st}'.",
+                        }
+                    )
+        elif stage == "bug":
+            if flow_kind != "bug" or "bug" not in by_kind:
+                errors.append(
+                    {
+                        "code": "STAGE_PRECONDITION_FAILED",
+                        "artifact": resolved.relative_to(root).as_posix(),
+                        "message": "Stage 'bug' requires a bug folder with bug.md.",
+                    }
+                )
+            else:
+                st = by_kind["bug"]["status"]
+                if st in ("blocked", "cancelled"):
+                    errors.append(
+                        {
+                            "code": "STAGE_PRECONDITION_FAILED",
+                            "artifact": by_kind["bug"]["path"],
+                            "message": f"Cannot proceed in stage 'bug' while bug.md is '{st}'.",
+                        }
+                    )
+        elif stage == "plan":
+            if flow_kind != "feature" or "spec" not in by_kind:
+                errors.append(
+                    {
+                        "code": "STAGE_PRECONDITION_FAILED",
+                        "artifact": resolved.relative_to(root).as_posix(),
+                        "message": "Stage 'plan' requires an approved spec.md.",
+                    }
+                )
+            else:
+                spec_st = by_kind["spec"]["status"]
+                if spec_st != "approved":
+                    errors.append(
+                        {
+                            "code": "UPSTREAM_NOT_APPROVED",
+                            "artifact": by_kind["spec"]["path"],
+                            "message": f"Stage 'plan' requires spec.md Status 'approved' (found '{spec_st}').",
+                        }
+                    )
+                if "plan" in by_kind and by_kind["plan"]["status"] in ("blocked", "cancelled"):
+                    errors.append(
+                        {
+                            "code": "STAGE_PRECONDITION_FAILED",
+                            "artifact": by_kind["plan"]["path"],
+                            "message": f"Cannot proceed in stage 'plan' while plan.md is '{by_kind['plan']['status']}'.",
+                        }
+                    )
+        elif stage in ("code", "review"):
+            if flow_kind == "feature":
+                if "spec" not in by_kind:
+                    errors.append(
+                        {
+                            "code": "STAGE_PRECONDITION_FAILED",
+                            "artifact": resolved.relative_to(root).as_posix(),
+                            "message": f"Stage '{stage}' requires an approved spec.md.",
+                        }
+                    )
+                elif by_kind["spec"]["status"] != "approved":
+                    errors.append(
+                        {
+                            "code": "UPSTREAM_NOT_APPROVED",
+                            "artifact": by_kind["spec"]["path"],
+                            "message": f"Stage '{stage}' requires spec.md Status 'approved' (found '{by_kind['spec']['status']}').",
+                        }
+                    )
+                if "plan" in by_kind and by_kind["plan"]["status"] != "approved":
+                    errors.append(
+                        {
+                            "code": "UPSTREAM_NOT_APPROVED",
+                            "artifact": by_kind["plan"]["path"],
+                            "message": f"Stage '{stage}' requires plan.md Status 'approved' (found '{by_kind['plan']['status']}').",
+                        }
+                    )
+            else:
+                if "bug" not in by_kind:
+                    errors.append(
+                        {
+                            "code": "STAGE_PRECONDITION_FAILED",
+                            "artifact": resolved.relative_to(root).as_posix(),
+                            "message": f"Stage '{stage}' requires an approved bug.md.",
+                        }
+                    )
+                elif by_kind["bug"]["status"] != "approved":
+                    errors.append(
+                        {
+                            "code": "UPSTREAM_NOT_APPROVED",
+                            "artifact": by_kind["bug"]["path"],
+                            "message": f"Stage '{stage}' requires bug.md Status 'approved' (found '{by_kind['bug']['status']}').",
+                        }
+                    )
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": len(errors) == 0,
+        "command": "check",
+        "target": resolved.relative_to(root).as_posix(),
+        "stage": stage,
+        "artifacts": summaries,
+        "errors": errors,
+    }
+
+
+def update_artifact_header(
+    text: str,
+    *,
+    new_status: str,
+    approved_commit: str | None = None,
+    keep_approved_commit: bool = False,
+    blocked_line: str | None = None,
+) -> str:
+    """Update only Status, Approved commit, and Blocked header lines before the first ## heading."""
+    lines = text.splitlines()
+    first_section_idx = len(lines)
+    in_fence = False
+    for idx, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            first_section_idx = idx
+            break
+
+    header = lines[:first_section_idx]
+    body = lines[first_section_idx:]
+
+    existing_approved_line: str | None = None
+    cleaned_header: list[str] = []
+    status_updated = False
+    for line in header:
+        stripped = line.strip()
+        if stripped.startswith("**Approved commit:**"):
+            existing_approved_line = line
+            continue
+        if stripped.startswith("**Blocked:**"):
+            continue
+        if not status_updated and "**Status:**" in line:
+            line = STATUS_SUB_RE.sub(rf"\g<1>{new_status}\g<3>", line, count=1)
+            status_updated = True
+        cleaned_header.append(line)
+
+    if not status_updated:
+        raise SddError("Could not locate '**Status:**' header line to update.")
+
+    # Find anchor line (after **Branch:** if present, else after **Status:** line)
+    insert_at = len(cleaned_header)
+    for idx, line in enumerate(cleaned_header):
+        if line.strip().startswith("**Branch:**"):
+            insert_at = idx + 1
+            break
+    else:
+        for idx, line in enumerate(cleaned_header):
+            if "**Status:**" in line:
+                insert_at = idx + 1
+                break
+
+    extra_lines: list[str] = []
+    if approved_commit is not None:
+        extra_lines.append(f"**Approved commit:** {approved_commit}")
+    elif keep_approved_commit and existing_approved_line is not None:
+        extra_lines.append(existing_approved_line)
+    if blocked_line is not None:
+        extra_lines.append(blocked_line)
+
+    new_header = cleaned_header[:insert_at] + extra_lines + cleaned_header[insert_at:]
+    # Ensure exactly one blank line separating header and body when body exists
+    while new_header and new_header[-1].strip() == "":
+        new_header.pop()
+    if body:
+        new_header.append("")
+
+    return "\n".join(new_header + body) + "\n"
+
+
+def append_status_history(text: str, entry: str) -> str:
+    """Append a permanent bullet entry to ## Status history (creating the section if absent)."""
+    lines = text.splitlines()
+    in_fence = False
+    hist_start: int | None = None
+    hist_end = len(lines)
+
+    for idx, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            heading = line[3:].strip()
+            if hist_start is None and heading == "Status history":
+                hist_start = idx
+            elif hist_start is not None:
+                hist_end = idx
+                break
+
+    if hist_start is None:
+        trimmed = list(lines)
+        while trimmed and trimmed[-1].strip() == "":
+            trimmed.pop()
+        trimmed.extend(["", "## Status history", "", entry])
+        return "\n".join(trimmed) + "\n"
+
+    insert_at = hist_end
+    while insert_at > hist_start + 1 and lines[insert_at - 1].strip() == "":
+        insert_at -= 1
+    new_lines = lines[:insert_at] + [entry] + lines[insert_at:]
+    return "\n".join(new_lines) + "\n"
+
+
+def last_history_kind(text: str) -> str | None:
+    """Return 'blocked', 'resumed', or 'cancelled' from the last bullet in ## Status history."""
+    hist = get_section_lines(text, "Status history")
+    if not hist:
+        return None
+    for line in reversed(hist):
+        s = line.strip()
+        if "— resumed:**" in s:
+            return "resumed"
+        if "— blocked:**" in s:
+            return "blocked"
+        if "— cancelled:**" in s:
+            return "cancelled"
+    return None
+
+
+def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
+    root = resolve_root(args.root)
+    artifact_path, kind = resolve_contract_file(root, args.target)
+    rel_posix = artifact_path.relative_to(root).as_posix()
+    requested = args.status.strip()
+
+    valid_targets = set(CONTRACT_STATUSES[kind]) | {"resume"}
+    if requested not in valid_targets:
+        allowed = ", ".join(sorted(valid_targets))
+        raise SddError(f"Invalid target status '{requested}' for {kind}. Allowed: {allowed}.")
+
+    text = artifact_path.read_text(encoding="utf-8")
+    _, fields = parse_header_fields(text)
+    current = fields.get("Status", "").strip()
+    if current not in CONTRACT_STATUSES[kind]:
+        raise SddError(f"Current Status '{current}' in {rel_posix} is invalid; fix headers first.")
+
+    item_id = fields.get("ID", artifact_path.parent.name).strip() or artifact_path.parent.name
+    approved_commit = fields.get("Approved commit", "").strip() or None
+    current_blocked = fields.get("Blocked", "").strip() or None
+    current_return_to = fields.get("Return to", "").strip() or None
+    today = datetime.date.today().isoformat()
+
+    # Validate required headers before any transition
+    for req_key in REQUIRED_HEADERS[kind]:
+        if not fields.get(req_key, "").strip():
+            raise SddError(f"Missing required header '{req_key}' in {rel_posix}.")
+
+    # Determine transition & idempotency
+    if requested == "resume":
+        if current != "blocked":
+            if current != "cancelled" and last_history_kind(text) == "resumed":
+                return {
+                    "schema_version": SCHEMA_VERSION,
+                    "ok": True,
+                    "command": "state",
+                    "applied": bool(args.apply),
+                    "changed": False,
+                    "artifact": rel_posix,
+                    "from_status": current,
+                    "to_status": current,
+                    "approved_commit": approved_commit,
+                    "approval_commit": None,
+                    "c1_created": False,
+                    "index_updated": False,
+                }
+            raise SddError(f"Cannot resume {rel_posix}: current Status is '{current}', not 'blocked'.")
+
+        # Decide whether to restore approved or revert to pre-approval
+        if approved_commit:
+            ok_diff, _, _ = check_post_approval_integrity(root, artifact_path, approved_commit, text)
+            if ok_diff:
+                to_status = "approved"
+                new_approved_commit = approved_commit
+            else:
+                to_status = PRE_APPROVAL_DEFAULT[kind]
+                new_approved_commit = None
+        else:
+            to_status = PRE_APPROVAL_DEFAULT[kind]
+            new_approved_commit = None
+
+        return_stage = current_return_to or ("spec" if kind == "spec" else "bug" if kind == "bug" else "plan")
+        updated_text = update_artifact_header(
+            text,
+            new_status=to_status,
+            approved_commit=new_approved_commit,
+            blocked_line=None,
+        )
+        updated_text = append_status_history(
+            updated_text,
+            f"- **{today} — resumed:** blocker cleared; restored status {to_status}; return to {return_stage}",
+        )
+        index_updated = False
+        if args.apply:
+            artifact_path.write_text(updated_text, encoding="utf-8")
+            if kind == "spec":
+                _, index_updated = sync_index(root, apply=True)
+
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "ok": True,
+            "command": "state",
+            "applied": bool(args.apply),
+            "changed": True,
+            "artifact": rel_posix,
+            "from_status": current,
+            "to_status": to_status,
+            "return_to": return_stage,
+            "approved_commit": new_approved_commit,
+            "approval_commit": None,
+            "c1_created": False,
+            "index_updated": index_updated,
+        }
+
+    # Cannot transition out of cancelled (except idempotent cancelled -> cancelled)
+    if current == "cancelled" and requested != "cancelled":
+        raise SddError(f"Cannot transition {rel_posix} from 'cancelled' to '{requested}'.")
+
+    # Idempotent same-state transitions
+    if current == requested:
+        if requested == "approved":
+            if not approved_commit:
+                raise SddError(f"{rel_posix} has Status 'approved' but is missing 'Approved commit'.")
+            ok_diff, _, err_msg = check_post_approval_integrity(root, artifact_path, approved_commit, text)
+            if not ok_diff:
+                raise SddError(err_msg or "Approved contract integrity check failed.")
+        elif requested == "blocked":
+            if args.reason and args.reason.strip() != (current_blocked or ""):
+                raise SddError(
+                    f"{rel_posix} is already blocked with reason '{current_blocked}'; resume before changing block metadata."
+                )
+            if args.return_to and args.return_to.strip() != (current_return_to or ""):
+                raise SddError(
+                    f"{rel_posix} is already blocked with Return to '{current_return_to}'; resume before changing block metadata."
+                )
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "ok": True,
+            "command": "state",
+            "applied": bool(args.apply),
+            "changed": False,
+            "artifact": rel_posix,
+            "from_status": current,
+            "to_status": current,
+            "approved_commit": approved_commit,
+            "approval_commit": None,
+            "c1_created": False,
+            "index_updated": False,
+        }
+
+    # Non-noop transitions
+    if requested == "blocked":
+        reason = (args.reason or "").strip()
+        return_to = (args.return_to or "").strip()
+        if not reason:
+            raise SddError("Transitioning to 'blocked' requires --reason <text>.")
+        if return_to not in RETURN_STAGES:
+            raise SddError(
+                f"Transitioning to 'blocked' requires --return-to in {sorted(RETURN_STAGES)}."
+            )
+        updated_text = update_artifact_header(
+            text,
+            new_status="blocked",
+            keep_approved_commit=(current == "approved"),
+            blocked_line=f"**Blocked:** {reason} · **Return to:** {return_to}",
+        )
+        updated_text = append_status_history(
+            updated_text,
+            f"- **{today} — blocked:** {reason} · **Return to:** {return_to}",
+        )
+        index_updated = False
+        if args.apply:
+            artifact_path.write_text(updated_text, encoding="utf-8")
+            if kind == "spec":
+                _, index_updated = sync_index(root, apply=True)
+
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "ok": True,
+            "command": "state",
+            "applied": bool(args.apply),
+            "changed": True,
+            "artifact": rel_posix,
+            "from_status": current,
+            "to_status": "blocked",
+            "reason": reason,
+            "return_to": return_to,
+            "approved_commit": approved_commit if current == "approved" else None,
+            "approval_commit": None,
+            "c1_created": False,
+            "index_updated": index_updated,
+        }
+
+    if requested == "cancelled":
+        reason = (args.reason or "").strip()
+        if not reason:
+            raise SddError("Transitioning to 'cancelled' requires --reason <text>.")
+        updated_text = update_artifact_header(
+            text,
+            new_status="cancelled",
+            approved_commit=None,
+            blocked_line=None,
+        )
+        updated_text = append_status_history(
+            updated_text,
+            f"- **{today} — cancelled:** {reason}",
+        )
+        index_updated = False
+        if args.apply:
+            artifact_path.write_text(updated_text, encoding="utf-8")
+            if kind == "spec":
+                _, index_updated = sync_index(root, apply=True)
+
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "ok": True,
+            "command": "state",
+            "applied": bool(args.apply),
+            "changed": True,
+            "artifact": rel_posix,
+            "from_status": current,
+            "to_status": "cancelled",
+            "reason": reason,
+            "approved_commit": None,
+            "approval_commit": None,
+            "c1_created": False,
+            "index_updated": index_updated,
+        }
+
+    if requested in ("proposed", "decision pending"):
+        if kind != "spec" or current not in ("proposed", "decision pending"):
+            raise SddError(f"Invalid transition for {kind}: '{current}' -> '{requested}'.")
+        updated_text = update_artifact_header(
+            text,
+            new_status=requested,
+            approved_commit=None,
+            blocked_line=None,
+        )
+        index_updated = False
+        if args.apply:
+            artifact_path.write_text(updated_text, encoding="utf-8")
+            _, index_updated = sync_index(root, apply=True)
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "ok": True,
+            "command": "state",
+            "applied": bool(args.apply),
+            "changed": True,
+            "artifact": rel_posix,
+            "from_status": current,
+            "to_status": requested,
+            "approved_commit": None,
+            "approval_commit": None,
+            "c1_created": False,
+            "index_updated": index_updated,
+        }
+
+    if requested == "open":
+        raise SddError(f"Invalid transition for {kind}: '{current}' -> 'open'.")
+
+    if requested == "approved":
+        allowed_from = {"proposed", "decision pending"} if kind == "spec" else {"open"}
+        if current not in allowed_from:
+            raise SddError(
+                f"Cannot transition {rel_posix} from '{current}' to 'approved'. Allowed from: {sorted(allowed_from)}."
+            )
+
+        # Enforce readiness gates before any write or Git commit
+        if kind == "spec" and has_section(text, "Open items"):
+            raise SddError(
+                f"Cannot approve {rel_posix}: '## Open items' section is still present."
+            )
+        if kind == "bug" and not bug_open_decisions_is_none(text):
+            raise SddError(
+                f"Cannot approve {rel_posix}: '## Open decisions' must be 'None'."
+            )
+
+        git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
+        if git_check.returncode != 0 or git_check.stdout.strip() != "true":
+            raise SddError(f"Not a Git repository: {root}")
+
+        # Determine if C1 needs to be created or can be reused
+        porcelain = run_git(root, ["status", "--porcelain", "--", rel_posix])
+        if porcelain.returncode != 0:
+            raise SddError(f"Failed to check git status for {rel_posix}: {porcelain.stderr.strip()}")
+        tracked_log = run_git(root, ["log", "-n", "1", "--format=%h", "--", rel_posix])
+        existing_c1 = tracked_log.stdout.strip() if tracked_log.returncode == 0 else ""
+        needs_c1 = bool(porcelain.stdout.strip()) or not existing_c1
+
+        if not args.apply:
+            return {
+                "schema_version": SCHEMA_VERSION,
+                "ok": True,
+                "command": "state",
+                "applied": False,
+                "changed": True,
+                "artifact": rel_posix,
+                "from_status": current,
+                "to_status": "approved",
+                "approved_commit": None if needs_c1 else existing_c1,
+                "approval_commit": None,
+                "c1_created": needs_c1,
+                "index_updated": False,
+            }
+
+        # Step C1: stage and commit ONLY the target artifact if dirty or untracked
+        if needs_c1:
+            add_c1 = run_git(root, ["add", "--", rel_posix])
+            if add_c1.returncode != 0:
+                raise SddError(f"Failed to stage {rel_posix} for C1: {add_c1.stderr.strip()}")
+            c1_msg = f"docs({item_id}): finalize {artifact_path.name}"
+            commit_c1 = run_git(root, ["commit", "--only", "-m", c1_msg, "--", rel_posix])
+            if commit_c1.returncode != 0:
+                raise SddError(
+                    f"Failed to commit C1 for {rel_posix}: {commit_c1.stderr.strip() or commit_c1.stdout.strip()}"
+                )
+            c1_sha = run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
+        else:
+            c1_sha = existing_c1
+
+        # Step C2: update header only, stage and commit ONLY the target artifact
+        approved_text = update_artifact_header(
+            text,
+            new_status="approved",
+            approved_commit=c1_sha,
+            blocked_line=None,
+        )
+        artifact_path.write_text(approved_text, encoding="utf-8")
+
+        add_c2 = run_git(root, ["add", "--", rel_posix])
+        if add_c2.returncode != 0:
+            raise SddError(f"Failed to stage {rel_posix} for C2: {add_c2.stderr.strip()}")
+        c2_msg = f"docs({item_id}): approve {artifact_path.name}"
+        commit_c2 = run_git(root, ["commit", "--only", "-m", c2_msg, "--", rel_posix])
+        if commit_c2.returncode != 0:
+            raise SddError(
+                f"Failed to commit C2 for {rel_posix}: {commit_c2.stderr.strip() or commit_c2.stdout.strip()}"
+            )
+        c2_sha = run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
+
+        index_updated = False
+        if kind == "spec":
+            _, index_updated = sync_index(root, apply=True)
+
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "ok": True,
+            "command": "state",
+            "applied": True,
+            "changed": True,
+            "artifact": rel_posix,
+            "from_status": current,
+            "to_status": "approved",
+            "approved_commit": c1_sha,
+            "approval_commit": c2_sha,
+            "c1_created": needs_c1,
+            "index_updated": index_updated,
+        }
+
+    raise SddError(f"Unsupported transition: '{current}' -> '{requested}'.")
+
+
 def format_text(payload: dict[str, Any]) -> str:
     cmd = payload.get("command")
     if not payload.get("ok"):
         errors = payload.get("errors") or ["Unknown error"]
-        return "\n".join(f"ERROR: {err}" for err in errors)
+        out_lines: list[str] = []
+        for err in errors:
+            if isinstance(err, dict):
+                code = err.get("code", "ERROR")
+                art = err.get("artifact", "")
+                msg = err.get("message", "Unknown error")
+                prefix = f"ERROR [{code}] ({art}): " if art else f"ERROR [{code}]: "
+                out_lines.append(f"{prefix}{msg}")
+            else:
+                out_lines.append(f"ERROR: {err}")
+        return "\n".join(out_lines)
 
     if cmd == "list":
         lines: list[str] = []
@@ -472,6 +1470,28 @@ def format_text(payload: dict[str, Any]) -> str:
         return (
             f"[{mode}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
             f"(branch: {payload['branch']} from {payload['base_branch']})"
+        )
+
+    if cmd == "check":
+        stage_part = f" (stage={payload['stage']})" if payload.get("stage") else ""
+        parts = [f"OK: {payload['target']}{stage_part}"]
+        for art in payload.get("artifacts", []):
+            parts.append(
+                f"  - {art['path']} [{art['kind']}] status={art['status']} "
+                f"ready={str(art['ready_for_approval']).lower()}"
+            )
+        return "\n".join(parts)
+
+    if cmd == "state":
+        mode = "applied" if payload["applied"] else "dry-run"
+        if not payload["changed"]:
+            return f"[{mode}] {payload['artifact']}: unchanged ({payload['to_status']})"
+        extra = ""
+        if payload.get("approved_commit") and payload.get("approval_commit"):
+            extra = f" (C1={payload['approved_commit']}, C2={payload['approval_commit']})"
+        return (
+            f"[{mode}] {payload['artifact']}: {payload['from_status']} -> "
+            f"{payload['to_status']}{extra}"
         )
 
     return json.dumps(payload, indent=2)
@@ -519,6 +1539,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("--title", default=None, help="Short human-readable title.")
     add_common_flags(p_new, mutating=True)
 
+    p_check = sub.add_parser(
+        "check",
+        help="Read-only validation of frozen artifact contracts, post-approval diffs, and stage preconditions.",
+    )
+    p_check.add_argument("target", help="Artifact file path, workflow folder path, or item ID.")
+    p_check.add_argument(
+        "--stage",
+        choices=list(VALID_STAGES),
+        default=None,
+        help="Validate preconditions for a specific SDD stage.",
+    )
+    add_common_flags(p_check, mutating=False)
+
+    p_state = sub.add_parser(
+        "state",
+        help="Validate and preview/apply frozen Status transitions (including C1 -> C2 approval commits).",
+    )
+    p_state.add_argument("target", help="Contract file path (spec.md, plan.md, bug.md), folder, or item ID.")
+    p_state.add_argument(
+        "status",
+        help="Target status: proposed, decision pending, open, approved, blocked, resume, or cancelled.",
+    )
+    p_state.add_argument("--reason", default=None, help="Reason required for 'blocked' or 'cancelled'.")
+    p_state.add_argument(
+        "--return-to",
+        dest="return_to",
+        default=None,
+        help="Return stage required for 'blocked' (spec|plan|bug|code|review).",
+    )
+    add_common_flags(p_state, mutating=True)
+
     return parser
 
 
@@ -533,6 +1584,10 @@ def main(argv: list[str] | None = None) -> int:
             payload = cmd_list(args)
         elif command == "new":
             payload = cmd_new(args)
+        elif command == "check":
+            payload = cmd_check(args)
+        elif command == "state":
+            payload = cmd_state(args)
         else:
             raise SddError(f"Unsupported command: {command}")
     except SddError as exc:
@@ -551,8 +1606,11 @@ def main(argv: list[str] | None = None) -> int:
     if as_json:
         print(json.dumps(payload, indent=2))
     else:
-        print(format_text(payload))
-    return 0
+        if payload.get("ok"):
+            print(format_text(payload))
+        else:
+            print(format_text(payload), file=sys.stderr)
+    return 0 if payload.get("ok") else 1
 
 
 if __name__ == "__main__":
