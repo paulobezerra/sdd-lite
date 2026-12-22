@@ -1,6 +1,6 @@
 # SPEC — Objective `review` result
 
-**ID:** 006-review-objective-result · **Status:** proposed · **Date:** 2026-12-22
+**ID:** 006-review-objective-result · **Status:** approved · **Approved commit:** 5c9a318 · **Date:** 2026-12-22
 **Branch:** `feature/006-review-objective-result`
 
 ## Origin
