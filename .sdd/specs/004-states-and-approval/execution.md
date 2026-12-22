@@ -77,3 +77,39 @@
 - **Upstream deficiency:** None
 - **Limits:** None (no general automated test runner is defined in `.sdd/project-context.md`; template consistency, placeholders, and diff verified manually alongside SkillSpector `2.14.0`).
 - **Remaining work / next step:** None
+
+## T004-05 — Align `README.md` and `docs/index.html` and run integrated 3-scenario and invariant verification (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** T004-05; AC-01, AC-08, AC-09
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** `6ae6092` (`feat(T004-05): align public docs with frozen contract and verify scenarios`)
+- **Changed paths:** `README.md`, `docs/index.html`
+- **Checks and results:**
+  - Pre-change characterization grep on `README.md` and `docs/index.html`: confirmed both still described Code's local task commits as the sole commits (`README.md:72`, `docs/index.html:167`) and had 0 matches for `Approved commit`, `C1`, `cancelled`, `Status history`, or fixed English structural markers.
+  - Cross-file consistency grep across `skills/sdd-lite/`, `README.md`, and `docs/index.html`: 0 remaining `CA-01` / localized-heading contradictions; `find` confirmed no standalone `CONTRACT.md` exists.
+  - Invariant preservation check: `git diff 7727e5d..HEAD -- skills/sdd-lite/SKILL.md` returned 0 lines (static stage-to-files map unchanged); `Open items` readiness gate verified intact in `skills/sdd-lite/commands/spec.md` and `skills/sdd-lite/templates/spec.md`.
+  - 3-scenario isolated temporary Git repo walkthrough (`/tmp/sdd-lite-t004-05-*`, cleaned up after run):
+    1. Interruption via `blocked` (`Blocked: waiting on API schema · Return to: code` + `## Status history`) and lossless resumption (active `Blocked` removed, `Status: approved` + `Approved commit` preserved, `## Status history` preserved, unrelated dirty file untouched, zero approved artifacts outside Git): PASSED.
+    2. `C1 → C2` approval (`docs(001-demo): finalize spec.md` → `docs(001-demo): approve spec.md`), `execution.md`-only edit (approval remained valid), post-approval contract-body edit (`AC-02` detected by `git diff <C1> -- spec.md` → invalidated approval, reverted `Status: proposed`, cleared `Approved commit`), and explicit re-approval (`C1' → C2'`): PASSED.
+    3. Review rejection: (a) implementation finding `R-01` kept `review.md` `corrections pending` while approved `spec.md` stayed `approved` and unchanged; (b) upstream `P-01` routed to `spec` reopened/edited `spec.md` (reverting `Status` and clearing `Approved commit`) and re-approved (`C1'' → C2''`); all 7 commits in `git log` verified schema-valid with zero approved artifacts outside Git: PASSED.
+  - SkillSpector static security gate (`python3 tools/skill-security-gate.py`): `[skill-security-gate] SkillSpector 2.14.0 (--no-llm) scanned 'skills/sdd-lite': 0 finding(s) (0 approved, 0 unapproved). PASSED.`
+  - HTML structure, anchor/link, and `git diff` review of `README.md` and `docs/index.html`: 0 HTML parse errors, 10 IDs, 8 links verified, standalone single-file HTML/CSS/JS with `#theme` and `#copy` controls intact, README local links OK.
+- **Decisions:** None
+- **Task review:** orchestrator, pass, 0 rounds (verified commit `6ae6092` paths, `SKILL.md` unchanged, no `CONTRACT.md`, 0 legacy localization matches, `README.md`/`docs/index.html` diff, and independently re-ran `python3 tools/skill-security-gate.py` -> PASSED)
+- **Upstream deficiency:** None
+- **Limits:** None (no general automated test runner is defined in `.sdd/project-context.md`; integrated consistency, HTML/link, diff, 3-scenario temp-repo walkthrough, and SkillSpector `2.14.0` checks were executed).
+- **Remaining work / next step:** None
+
+## Run summary — all 004
+
+- **Scope:** `all 004` (`.sdd/specs/004-states-and-approval/plan.md`: Wave 1 `T004-01`, Wave 2 `T004-02`, `T004-03`, `T004-04`, Wave 3 `T004-05`)
+- **Agents:** worker `self`, reviewer `orchestrator`
+- **Tasks:**
+  - `T004-01` — SUCCESS — `0cd1a2e` — attempt 1
+  - `T004-02` — SUCCESS — `248e1d4` — attempt 1
+  - `T004-03` — SUCCESS — `171f268` — attempt 1
+  - `T004-04` — SUCCESS — `99a0d89` — attempt 1
+  - `T004-05` — SUCCESS — `6ae6092` — attempt 1
+- **Pending:** None
