@@ -19,7 +19,7 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 
 - Um item por vez, no fluxo do próprio SDD Lite, na ordem abaixo. A ordem segue dependência: cada item trabalha sobre o formato que o anterior deixou.
 - Itens 000, 001 e 002 rodam no fluxo atual (`feature → spec → plan → code → review`). A partir do 003, no fluxo novo.
-- Medição ponta a ponta fica no item 013. Serve de referência, não decide o que entra.
+- Medição ponta a ponta fica no item 014. Serve de referência, não decide o que entra.
 
 ## Visão geral
 
@@ -34,11 +34,12 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | 006 | `review` com resultado objetivo | 005 | Eficaz |
 | 007 | Ferramenta `sdd` e índice gerado | 006 | Eficiente, econômico |
 | 008 | Contexto do projeto sem estado | 007 | Eficiente, econômico |
-| 009 | Backlog opcional por frente | 007 | Ágil |
-| 010 | Comando `doc` | 006 | Eficaz |
-| 011 | Regra contra testes de sobra | 005 | Econômico, ágil |
-| 012 | Contrato para extensões | 007 | Eficaz |
-| 013 | Medição ponta a ponta por funcionalidade | 007 | Referência dos quatro |
+| 009 | Artefatos orientam; o risco decide o que trava | 008 | Ágil, econômico |
+| 010 | Backlog opcional por frente | 007 | Ágil |
+| 011 | Comando `doc` | 006 | Eficaz |
+| 012 | Regra contra testes de sobra | 005 | Econômico, ágil |
+| 013 | Contrato para extensões | 007 | Eficaz |
+| 014 | Medição ponta a ponta por funcionalidade | 007 | Referência dos quatro |
 
 ---
 
@@ -120,35 +121,44 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | **Decisões** | 1. Os dois arquivos só guardam stack, comandos e convenções. 2. O `init` só preenche o que AGENTS.md e CLAUDE.md do projeto não cobrem. 3. Sai toda instrução que grave andamento neles ou sugira `init` fora de mudança de stack. Andamento é o índice |
 | **Critério de aceite** | Funcionalidade de teste do começo ao fim sem tocar nos dois arquivos e sem sugestão de `init` |
 
-## 009 — Backlog opcional por frente
+## 009 — Artefatos orientam; o risco decide o que trava
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | Toda mudança exige spec ou bug aprovado antes do `code`. Correção pequena e ajuste depois da entrega (achado de QA ou PO, melhoria pontual) custam contrato, aprovação e review fora de proporção. Os artefatos travam o processo em vez de orientar o agente. Exemplo: a correção da rigidez do `sdd.py` entregue no 007 precisou ser dividida em bug e spec |
+| **Decisões** | 1. Princípio: artefato é parâmetro que orienta o agente; só trava quando o risco justifica. 2. O `code` aceita instrução direta ("melhora isso, isso e isso"), sem spec nem bug aprovados. A instrução é o contrato da entrega. 3. Os cinco gatilhos de risco do 003 (troca de biblioteca externa, mudança de esquema de dados, mudança de contrato público, segurança, operação irreversível) decidem o que trava: se a instrução atingir algum, o agente para antes de alterar qualquer arquivo, diz qual gatilho foi atingido, e você escolhe seguir assim ou abrir spec. 4. Sem gatilho, o agente implementa direto. O registro da execução continua, e o `review` compara a entrega com a instrução registrada. 5. Spec e bug continuam para funcionalidade nova, mudança grande ou quando você pedir. 6. A ferramenta `sdd` aceita o modo direto no `check` da etapa `code` e no `evidence`. 7. Onde a instrução e o registro ficam é decisão da spec, com duas condições: no máximo um arquivo, e nenhuma aprovação de artefato |
+| **Fora do escopo** | Reabrir spec já entregue; ID externo (Jira, Businessmap) e vínculo entre itens; correção da rigidez do `sdd.py` (item próprio) |
+| **Critério de aceite** | Três cenários de teste: instrução sem gatilho implementada direto, sem aprovação de artefato, com registro e review contra a instrução; instrução que muda contrato público faz o agente parar antes de alterar e nomear o gatilho; spec e bug continuam funcionando sem regressão |
+
+## 010 — Backlog opcional por frente
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | 1. Comando `backlog` cria `.sdd/backlog/<frente>.md`. 2. Cada item: intenção de negócio e, quando existir, ID da spec. 3. Sem estado de execução no backlog: o estado vem do índice. 4. Item vira spec com `sdd new`, que grava a origem. 5. Frente concluída pode ser apagada; o histórico fica no Git. 6. Demanda pode entrar direto na `spec` sem backlog |
 | **Critério de aceite** | Frente de teste com 3 itens, 2 viram spec; índice e backlog sem informação duplicada |
 
-## 010 — Comando `doc`
+## 011 — Comando `doc`
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | 1. `doc <id>` ou `doc <área>` descreve o sistema como está hoje. 2. Comportamento por capacidade em `docs/specs/<capacidade>.md`, formato OpenSpec: `### Requirement:` com SHALL/MUST e `#### Scenario:` com WHEN/THEN. 3. Decisões em `docs/decisions/`, formato MADR, só para decisão difícil de reverter. 4. Sem arc42. 5. Specs entregues não são atualizadas: são histórico. 6. Documentação que a mudança exige continua sendo critério de aceite da spec, não depende do `doc` |
 | **Critério de aceite** | `doc` de uma spec entregue gera o arquivo da capacidade sem copiar a spec |
 
-## 011 — Regra contra testes de sobra
+## 012 — Regra contra testes de sobra
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | Trazer a regra da funcionalidade 006 da tag `v1-autopilot` para as regras de `code` e `review`. Teste de regressão de bug reproduzível continua obrigatório |
 | **Critério de aceite** | Regra presente só nas regras de `code` e `review` |
 
-## 012 — Contrato para extensões
+## 013 — Contrato para extensões
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | 1. Documentar a saída `--json` da ferramenta com campo de versão. 2. Documentar estados, cabeçalhos e caminhos congelados no 004. 3. Nada de execução sem supervisão, container, modelo ou canal de mensagem no `sdd-lite` |
 | **Critério de aceite** | Um consumidor de teste lista specs, valida uma e lê o estado só pelo JSON, sem ler Markdown |
 
-## 013 — Medição ponta a ponta por funcionalidade
+## 014 — Medição ponta a ponta por funcionalidade
 
 | Campo | Conteúdo |
 |---|---|
