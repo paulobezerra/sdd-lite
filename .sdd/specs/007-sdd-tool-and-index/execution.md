@@ -14,6 +14,7 @@
   - T007-05: none (PENDING)
   - 007 (prereq): cc79ebb (user-approved AST4 exception + SKILL.md allowed-tools)
   - T007-01: 97f8b78 (SUCCESS)
+  - T007-02: e351faf (SUCCESS)
 
 ## Checks
 
@@ -23,11 +24,14 @@
 | T007-01 | `python3 tools/skill-security-gate.py` | fail | 1 | SkillSpector 2.14.0 reported 2 unapproved MEDIUM findings: `LP3` (`SKILL.md:1`, undeclared permissions) and `AST4` (`scripts/sdd.py:97`, `subprocess` call) |
 | T007-01 | `python3 -m unittest discover -s tests -v` | pass | 0 | |
 | T007-01 | `python3 tools/skill-security-gate.py` | pass | 0 | |
+| T007-02 | `python3 -m unittest discover -s tests -v` | pass | 0 | |
+| T007-02 | `python3 skills/sdd-lite/scripts/sdd.py check .sdd/specs/007-sdd-tool-and-index --stage code` | pass | 0 | |
+| T007-02 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
-- **Covered:** AC-01, AC-02
-- **Pending:** AC-03, AC-04, AC-05, AC-06, AC-07, AC-08
+- **Covered:** AC-01, AC-02, AC-03, AC-04
+- **Pending:** AC-05, AC-06, AC-07, AC-08
 
 ## Spec deviations
 
@@ -35,7 +39,6 @@
 
 ## Pending items
 
-- **T007-02:** Pending execution (Wave 2).
-- **T007-03:** Pending execution (Wave 3, depends on T007-02).
+- **T007-03:** Pending execution (Wave 3).
 - **T007-04:** Pending execution (Wave 4, depends on T007-03).
 - **T007-05:** Pending execution (Wave 4, depends on T007-03).
