@@ -39,3 +39,29 @@
 - **Upstream deficiency:** None
 - **Limits:** SkillSpector ran in `--no-llm` static mode as specified in `bug.md`; `uvx`, `git config core.hooksPath .githooks`, and `git commit` ran on the host outside the read-only filesystem sandbox.
 - **Remaining work / next step:** None
+
+## B002-03 — Verify whether the `skills.sh` audit API reflects the published bug branch and add the pre-merge API gate script if it does (attempt 1)
+
+- **Kind:** bug task
+- **Requirements / task / finding:** B002-03
+- **Status:** PENDING
+- **Agent:** none (not delegated)
+- **Commit:** none
+- **Changed paths:** none
+- **Checks and results:** Not yet run — verified `git branch -r` does not contain `origin/fix/002-skill-security-gate`; external user prerequisite from `bug.md` (`git push` + `npx skills add`) has not been executed yet.
+- **Decisions:** None
+- **Task review:** skipped: not delegated
+- **Upstream deficiency:** None (planned external user action documented in `bug.md`: user must push `fix/002-skill-security-gate` and run `npx skills add https://github.com/paulobezerra/sdd-lite/tree/fix/002-skill-security-gate -g` before polling `https://skills.sh/api/v1/skills/audit/paulobezerra/sdd-lite/sdd-lite`; Code never pushes).
+- **Limits:** Code authorization limits prohibit pushing to `origin` or running external publishing/install actions without explicit user execution.
+- **Remaining work / next step:** User runs `git push -u origin fix/002-skill-security-gate` and `npx skills add https://github.com/paulobezerra/sdd-lite/tree/fix/002-skill-security-gate -g`, then invokes `$sdd-lite code B002-03 agent=self` to poll the `skills.sh` audit API and conditionally add `tools/skills-sh-audit-gate.py`.
+
+## Run summary — all B002
+
+- **Scope:** `all B002` (`.sdd/bugs/002-skill-security-gate`)
+- **Agents:** workers: `self` (`B002-01`, `B002-02`), `none (not delegated)` (`B002-03`); reviewer: orchestrator
+- **Tasks:**
+  - `B002-01` — `SUCCESS` — `8149540` — attempt 1
+  - `B002-02` — `SUCCESS` — `f453e80` — attempt 1
+  - `B002-03` — `PENDING` — `none` — attempt 1
+- **Pending:**
+  - `B002-03` — Awaiting user-executed `git push -u origin fix/002-skill-security-gate` and `npx skills add https://github.com/paulobezerra/sdd-lite/tree/fix/002-skill-security-gate -g` (per `bug.md`), after which `$sdd-lite code B002-03 agent=self` can poll the `skills.sh` audit API and complete the task.
