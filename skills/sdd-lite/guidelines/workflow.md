@@ -19,15 +19,43 @@ The executable procedures and stage-exclusive rules live in [commands](../comman
 
 **Multi-agent premise:** SDD Lite must work with any agent that can read repository commands and artifacts. Do not implement workflow rules only through hooks, plugins, session state, or agent-specific commands. Adapters may improve discovery, but cannot be the only way to enforce a rule, record a decision, or verify a gate.
 
+## Frozen artifact contract
+
+Canonical `.sdd/` paths, headers, `Status` values, and transitions are frozen here as the single source of truth (no standalone `CONTRACT.md` is added).
+
+| Artifact / path | `Status` values | Required metadata & valid transitions |
+|---|---|---|
+| `.sdd/specs/NNN-name/spec.md` | `proposed` \| `decision pending` \| `approved` \| `blocked` \| `cancelled` | `Approved commit: <sha>` when `approved`; `Blocked: <reason> · Return to: <stage>` when `blocked`; optional `## Status history`. `proposed` ↔ `decision pending` → `approved`; active ↔ `blocked`; any → `cancelled`; contract edit reverts `approved` → `proposed`/`decision pending`. |
+| `.sdd/specs/NNN-name/plan.md` | `open` \| `approved` \| `blocked` \| `cancelled` | `Approved commit: <sha>` when `approved`; `Blocked: <reason> · Return to: <stage>` when `blocked`; optional `## Status history`. `open` → `approved`; active ↔ `blocked`; any → `cancelled`; contract edit reverts `approved` → `open`. |
+| `.sdd/bugs/NNN-name/bug.md` | `open` \| `approved` \| `blocked` \| `cancelled` | `Approved commit: <sha>` when `approved`; `Blocked: <reason> · Return to: <stage>` when `blocked`; optional `## Status history`. `open` → `approved`; active ↔ `blocked`; any → `cancelled`; contract edit reverts `approved` → `open`. |
+| `.sdd/specs/NNN-name/review.md`, `.sdd/bugs/NNN-name/review.md` | `open` \| `corrections pending` \| `complete` | `open` → `corrections pending` ↔ `complete` (or `open` → `complete`). |
+| `.sdd/specs/NNN-name/pocs/POC-NN-slug.md` | `proposed` \| `authorized` \| `declined` \| `concluded` | `proposed` → `authorized` → `concluded`, or `proposed` → `declined`. |
+| `.sdd/project-context.md`, `.sdd/implementation.md`, `.sdd/backlog.md` | — | Project-level context, conventions, and default backlog path. |
+| `.sdd/specs/NNN-name/{execution,pr}.md`, `.sdd/bugs/NNN-name/execution.md` | — | Execution records (edits here never invalidate approval) and optional feature PR draft. |
+
+- **Return stages:** `<stage>` in `Blocked: <reason> · Return to: <stage>` must be one of `spec | plan | bug | code | review`.
+- **Fixed English structural markers:** All artifact section headings, header keys, `Status` values, and structural markers (`Status`, `Approved commit`, `Blocked`, `Return to`, `AC-XX`, `Risk triggers`, `Open items`, `Status history`, `TNNN-XX`, `BNNN-XX`, `R-NN`, `P-NN`, etc.) stay fixed in English across every project for machine readability. Only prose content uses the project's configured artifact language.
+- **Planned non-breaking extensions:** item 005 owns `execution.md` body fields; item 006 adds a separate `Result: pass | changes_requested | blocked` field to `review.md`; item 007 adds tool-generated `.sdd/index.md`; item 009 replaces `.sdd/backlog.md` with `.sdd/backlog/<front>.md`.
+
 ## Immutable inputs and approval contract
 
 Earlier decisions are not rewritten by later stages: **Plan does not change Spec; Code does not change Spec, Plan, Bug, or Review; Review does not change Spec, Plan, or Bug.**
 
-If the current step finds a conflict, gap, or later decision that contradicts an input, record it **in the current step's artifact**: source, divergence, impact, and rationale. Obtain the user's explicit approval before treating a changed contract as current; represent approval only with that artifact's `Status`.
+If the current step finds a conflict, gap, or later decision that contradicts an input, record it **in the current step's artifact**: source, divergence, impact, and rationale. Obtain the user's explicit approval before treating a changed contract as current; represent approval only with that artifact's `Status` and `Approved commit`.
 
-For Spec, Plan, and Bug, the artifact header `Status` is the only approval state. Before approval, use a non-approved value (`proposed`, `decision pending`, or `open`). When the user explicitly approves the completed artifact, change only its `Status` to `approved`; do not add approval prose, a separate field, name/date, quotation, history, or log. A technical choice, silence, clarification, or request for the next command is not approval.
+**No self-approval:** For `spec.md`, `plan.md`, and `bug.md`, the header `Status` is the only approval state. Before approval, use a non-approved value (`proposed`, `decision pending`, or `open`). The agent must **never** set `Status: approved` without explicit user approval in the current session. Silence, a technical choice, a clarification, or a request to run a downstream command (`plan`, `code`, `review`) is never approval; refuse to approve and block downstream execution.
 
-Before Plan or the first Code task, require the previous delivery artifact to have `Status: approved`: Spec → Plan, Plan → Code (or Spec → Code directly when no `plan.md` exists), and Bug → Code. Do not ask for another approval when `Status` is already `approved`; preserve independent technical prerequisites and dependencies. Spec and Bug start their lifecycles and require no prior approval. **Code does not require approval for every task.**
+**Approval commit protocol (`C1 → C2`):** When the user explicitly approves a completed `spec.md` (with no `Open items`), `plan.md`, or `bug.md` (with `Open decisions: None`) in the current session:
+1. If the artifact is untracked or modified, stage and commit **only** that file locally in its pre-approval state as `C1` (`docs(<id>): finalize <artifact>`), never sweeping unrelated changes. If it is already cleanly committed at `C1`, reuse that commit.
+2. Update only its header to `Status: approved` and `Approved commit: <C1-short-sha>` (do not add approval prose, name/date, quotation, or separate approval log), then stage and commit **only** that file locally as `C2` (`docs(<id>): approve <artifact>`). Never push. Every commit stays schema-valid and no approved artifact is left untracked or dirty in `git status`.
+
+**Post-approval contract-edit invalidation:** Before `plan`, `code`, or `review` proceeds against an approved `spec.md`, `plan.md`, or `bug.md`, verify `Status: approved`, a valid `Approved commit: <C1-short-sha>`, and `git diff <C1-short-sha> -- <artifact>`. If the diff shows any change outside approval, `Blocked`, or `## Status history` metadata (i.e., any edit in the contract body), revert `Status` to its pre-approval value (`proposed` / `decision pending` / `open`), clear `Approved commit`, and block downstream stages (`plan`, `code`) until the user explicitly re-approves the updated contract. Edits only in `execution.md` do not invalidate approval.
+
+**`blocked` and `cancelled` states:**
+- Transitioning an artifact to `Status: blocked` requires a reason and a return stage (`spec | plan | bug | code | review`): add `Blocked: <reason> · Return to: <stage>` to the header and append a permanent entry to optional `## Status history` (omitted unless `blocked` or `cancelled` is used). Downstream stages refuse to proceed while `blocked`. On resume after the blocker clears, remove the active `Blocked` header line, restore the appropriate `Status` (preserving `approved` and `Approved commit` if the contract body did not change, or returning to its pre-approval state if edited), and continue from the recorded return stage without erasing `## Status history`.
+- Transitioning an artifact to `Status: cancelled` preserves the cancellation reason in `## Status history` (removing any active `Blocked` header line). Downstream stages (`plan`, `code`, `review`) refuse to execute against a `cancelled` artifact.
+
+Before Plan or the first Code task, require the previous delivery artifact to have `Status: approved` with an intact `Approved commit`: Spec → Plan, Plan → Code (or Spec → Code directly when no `plan.md` exists), and Bug → Code. Do not ask for another approval when `Status` is already `approved` and intact; preserve independent technical prerequisites and dependencies. Spec and Bug start their lifecycles and require no prior approval. **Code does not require approval for every task.**
 
 **User-authorized exceptions:** do not use an SDD Lite preference or stage to block an explicit request. For any request that breaks the workflow, explain the rule, why the recommended path protects quality, and the concrete risk of the exception. If the user explicitly insists, proceed within the authorized scope and state in the delivery that the workflow was broken with their authorization. Do not invent validation, choices, tests, or passed gates; keep unproven items pending and describe the real limitation. This does not authorize destructive operations or waive restrictions outside SDD Lite.
 
@@ -47,7 +75,7 @@ Preserve each stage's approval and dependency rules.
 
 ## Change policy and economy
 
-- Do not create a PR, commit, publish, send messages, change a remote environment, or deploy without an explicit request. The one exception is Code's local task commits (see [commands/code.md](../commands/code.md)); Code never pushes. Never sweep pre-existing user changes into a commit. No destructive operations (database reset, volume cleanup, force operations, file deletion) without authorization and target verification.
+- Do not create a PR, commit, publish, send messages, change a remote environment, or deploy without an explicit request. The only exceptions are Code's local task commits (see [commands/code.md](../commands/code.md)) and `C1 → C2` local approval commits for `spec.md`, `plan.md`, and `bug.md`; neither ever pushes or sweeps pre-existing user changes into a commit. No destructive operations (database reset, volume cleanup, force operations, file deletion) without authorization and target verification.
 - Do not add credentials, a real `.env`, tokens, sensitive logs, or dumps to the repository. Verify need, compatibility, and support and report the decision before adding any dependency. Do not start subagents or automated loops without explicit authorization.
 - If a Spec or bug diagnosis conflicts with code, identify the conflict, explain it, and propose the smallest change; do not silently fix everything at once. Do not ask for details already present in the artifacts.
 - Work on a bounded task; locate with search tools before opening large files; do not read vendored or generated directories, lock files, or `.git` in full; avoid cosmetic edits outside scope and keep formatting-only diffs separate; do not repeat passed checks without a change; say when a test was not run.
