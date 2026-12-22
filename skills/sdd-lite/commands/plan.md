@@ -1,6 +1,6 @@
 # SDD Lite · Plan
 
-Plan is **optional**: use it only when a Spec has multiple tasks with inter-task dependencies or execution waves. Otherwise, tasks live directly in `spec.md`'s `Tasks` section and Code runs from `spec.md` without a `plan.md`. When needed, turn a selected `spec.md` into deliverable `TNNN-XX` tasks. Read `.sdd/project-context.md` (if missing, suggest `$sdd-lite init`), `.sdd/implementation.md`, [workflow](../guidelines/workflow.md), [quality](../guidelines/quality.md), the [template](../templates/plan.md), Spec, and relevant code/tests. By default, perform Plan only; continue to Code only when the user explicitly included it in the requested scope and its gates pass.
+Plan is **optional**: use it only when a Spec has multiple tasks with inter-task dependencies or execution waves. Otherwise, tasks live directly in `spec.md`'s `Tasks` section and Code runs from `spec.md` without a `plan.md`. When needed, turn a selected `spec.md` into deliverable `TNNN-XX` tasks. Read `.sdd/project-context.md` and `.sdd/implementation.md` (if `sdd` refuses because they are missing, stop and run `$sdd-lite init`), [workflow](../guidelines/workflow.md), [quality](../guidelines/quality.md), the [template](../templates/plan.md), Spec, and relevant code/tests. By default, perform Plan only; continue to Code only when the user explicitly included it in the requested scope and its gates pass.
 
 
 ## 1. Check prerequisites
