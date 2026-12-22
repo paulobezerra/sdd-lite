@@ -1,8 +1,11 @@
 # BUG — <short name>
 
-**ID:** NNN-name · **Status:** open · **Date:** YYYY-MM-DD
-
+**ID:** NNN-name · **Status:** open | approved | blocked | cancelled · **Date:** YYYY-MM-DD
 **Branch:** `fix/NNN-name` <record the effective local branch>.
+**Approved commit:** <C1-short-sha> <!-- include only when Status is approved -->
+**Blocked:** <reason> · **Return to:** <spec | plan | bug | code | review> <!-- include only when Status is blocked; remove on resume -->
+
+<!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, BNNN-XX, Open decisions, Status history, etc.) fixed in English; write prose in the project's configured artifact language. -->
 
 ## Problem
 
@@ -35,3 +38,11 @@ Credentials, permissions, and access the fix needs belong in this Fix section: n
 ## Notes
 
 <deviations, triage exceptions recorded when the user insists on the bug flow over `$sdd-lite spec`, or decisions during the fix; omit if none>
+
+## Status history
+
+<Optional — omit unless `blocked` or `cancelled` is used. Append a permanent entry whenever `Status` transitions to `blocked` (recording reason and return stage) or `cancelled` (recording reason), and preserve all entries on resume.>
+
+- **YYYY-MM-DD — blocked:** <reason> · **Return to:** <spec | plan | bug | code | review>
+- **YYYY-MM-DD — resumed:** <blocker cleared; restored status and return stage>
+- **YYYY-MM-DD — cancelled:** <reason>

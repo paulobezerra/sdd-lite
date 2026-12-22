@@ -1,6 +1,8 @@
 # REVIEW — <feature name>
 
-**Source:** <feature: [spec.md](spec.md) or [spec.md](spec.md) · [plan.md](plan.md) | bug: [bug.md](bug.md)> · **Date:** YYYY-MM-DD · **Status:** <open | corrections pending | complete>
+**Source:** <feature: [spec.md](spec.md) or [spec.md](spec.md) · [plan.md](plan.md) | bug: [bug.md](bug.md)> · **Date:** YYYY-MM-DD · **Status:** open | corrections pending | complete
+
+<!-- Keep all section headings, header keys, Status values (`open | corrections pending | complete`), and structural markers (`AC-XX`, `R-NN`, `P-NN`, `Risk triggers`, etc.) fixed in English; write prose in the project's configured artifact language. -->
 
 ## Baseline and limits
 

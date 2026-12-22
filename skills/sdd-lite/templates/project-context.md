@@ -2,7 +2,7 @@
 
 **Updated:** YYYY-MM-DD · **Origin:** <new project (user-provided) | existing project (analyzed) | both> · **Artifact language:** <e.g. pt-BR, en>
 
-<Keep this file short and factual. Mark every unverified statement as "assumption". Never include secrets.>
+<Keep this file short and factual. Mark every unverified statement as "assumption". Never include secrets. Keep all section headings, header keys, and structural labels fixed in English; write prose in the project's configured artifact language.>
 
 ## Purpose
 
@@ -34,7 +34,7 @@
 - **Backlog path:** <project-relative path when enabled; preserve a previously recorded path when disabled>
 - **Feature PR drafts:** <enabled | disabled | unresolved>
 
-<Init resolves each preference independently and saves each answer immediately. Translate labels and values into the artifact language while keeping their meaning explicit. Omit an unknown backlog path rather than inventing one. A missing preference or unresolved value is not a decline. Feature Review owns enabled PR drafts; Init never creates one.>
+<Init resolves each preference independently and saves each answer immediately. Keep section headings, preference keys, and status values (`enabled | disabled | unresolved`) fixed in English; write any explanatory prose in the project's configured artifact language. Omit an unknown backlog path rather than inventing one. A missing preference or unresolved value is not a decline. Feature Review owns enabled PR drafts; Init never creates one.>
 
 ## Conventions
 
