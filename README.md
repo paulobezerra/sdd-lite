@@ -22,7 +22,7 @@ npx skills add paulobezerra/sdd-lite -g
 
 ## Quick start
 
-1. `$sdd-lite init`: creates `.sdd/project-context.md` and `.sdd/implementation.md`. Interviews you on an empty project; analyzes the code on an existing one. Saves independent choices for a project backlog and feature PR drafts; initializes the backlog when enabled.
+1. `$sdd-lite init` (mandatory first command; every other command refuses to run without its files): creates `.sdd/project-context.md` and `.sdd/implementation.md`, which hold only stable project knowledge (stack, architecture, validation gate, conventions), never progress. Interviews you on an empty project; analyzes the code on an existing one. Saves independent choices for a project backlog and feature PR drafts; initializes the backlog when enabled.
 2. New capability: `$sdd-lite spec` → `plan` (optional) → `code` → `review`.
 3. Pinpoint defect: `$sdd-lite bug` → `code` → `review`.
 
