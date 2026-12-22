@@ -1,7 +1,8 @@
 # SPEC — `sdd` CLI tool and generated index
 
-**ID:** 007-sdd-tool-and-index · **Status:** proposed · **Date:** 2026-12-22
+**ID:** 007-sdd-tool-and-index · **Status:** approved · **Date:** 2026-12-22
 **Branch:** `feature/007-sdd-tool-and-index`
+**Approved commit:** 7870029
 
 ## Origin
 
