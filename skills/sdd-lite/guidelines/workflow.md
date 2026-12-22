@@ -31,11 +31,12 @@ Canonical `.sdd/` paths, headers, `Status` values, and transitions are frozen he
 | `.sdd/specs/NNN-name/review.md`, `.sdd/bugs/NNN-name/review.md` | `open` \| `corrections pending` \| `complete` | `open` → `corrections pending` ↔ `complete` (or `open` → `complete`). |
 | `.sdd/specs/NNN-name/pocs/POC-NN-slug.md` | `proposed` \| `authorized` \| `declined` \| `concluded` | `proposed` → `authorized` → `concluded`, or `proposed` → `declined`. |
 | `.sdd/project-context.md`, `.sdd/implementation.md`, `.sdd/backlog.md` | — | Project-level context, conventions, and default backlog path. |
-| `.sdd/specs/NNN-name/{execution,pr}.md`, `.sdd/bugs/NNN-name/execution.md` | — | Execution records (edits here never invalidate approval) and optional feature PR draft. |
+| `.sdd/specs/NNN-name/execution.md`, `.sdd/bugs/NNN-name/execution.md` | `PENDING` \| `SUCCESS` | Header `Mode: direct \| subagent (<name>)` and 5 frozen body sections (item 005): `## References`, `## Checks` (`pass \| fail \| not run`), `## Acceptance criteria`, `## Spec deviations`, `## Pending items`. Append-preserving on `## References` commits and `## Checks` rows; edits here never invalidate approval. |
+| `.sdd/specs/NNN-name/pr.md` | — | Optional feature PR draft created by feature Review when enabled. |
 
 - **Return stages:** `<stage>` in `Blocked: <reason> · Return to: <stage>` must be one of `spec | plan | bug | code | review`.
-- **Fixed English structural markers:** All artifact section headings, header keys, `Status` values, and structural markers (`Status`, `Approved commit`, `Blocked`, `Return to`, `AC-XX`, `Risk triggers`, `Open items`, `Status history`, `TNNN-XX`, `BNNN-XX`, `R-NN`, `P-NN`, etc.) stay fixed in English across every project for machine readability. Only prose content uses the project's configured artifact language.
-- **Planned non-breaking extensions:** item 005 owns `execution.md` body fields; item 006 adds a separate `Result: pass | changes_requested | blocked` field to `review.md`; item 007 adds tool-generated `.sdd/index.md`; item 009 replaces `.sdd/backlog.md` with `.sdd/backlog/<front>.md`.
+- **Fixed English structural markers:** All artifact section headings, header keys, `Status` values, and structural markers (`Status`, `Approved commit`, `Blocked`, `Return to`, `Mode`, `References`, `Checks`, `Acceptance criteria`, `Spec deviations`, `Pending items`, `PENDING`, `SUCCESS`, `pass`, `fail`, `not run`, `AC-XX`, `Risk triggers`, `Open items`, `Status history`, `TNNN-XX`, `BNNN-XX`, `R-NN`, `P-NN`, `D-NN`, etc.) stay fixed in English across every project for machine readability. Only prose content uses the project's configured artifact language.
+- **Planned non-breaking extensions:** item 006 adds a separate `Result: pass | changes_requested | blocked` field to `review.md`; item 007 adds tool-generated `.sdd/index.md`; item 009 replaces `.sdd/backlog.md` with `.sdd/backlog/<front>.md`. (Item 005's 5-section `execution.md` body contract is now frozen above.)
 
 ## Immutable inputs and approval contract
 

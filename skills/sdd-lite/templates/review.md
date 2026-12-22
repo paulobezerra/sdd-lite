@@ -6,11 +6,11 @@
 
 ## Baseline and limits
 
-<Branch, diff, and commit examined; whether publication was proven; relevant execution entries checked against approved criteria, changed paths, and actual checks; tests run and not run. Separate observation, test, and inference.>
+<Branch, diff, and commits examined (from `execution.md` `## References`); execution `Mode` and `Status`; whether publication was proven; `execution.md` `## Checks`, `## Acceptance criteria`, `## Spec deviations`, and `## Pending items` verified against approved criteria, repository diff, and actual checks; tests run and not run. Separate observation, test, and inference.>
 
 ## Verified requirements
 
-<For each acceptance criterion (`AC-XX`): task (from `plan.md`, `spec.md` `Tasks`, or `bug.md`), observed behavior, execution-record claim where relevant, independent evidence, and actual pending work. For features, also verify `spec.md`'s `Risk triggers` line against the actual diff/scope (confirming `Alternatives` was not omitted when a risk trigger applied). Check claims and task criteria against code, diff, and applicable checks.>
+<For each acceptance criterion (`AC-XX`): task (from `plan.md`, `spec.md` `Tasks`, or `bug.md`), observed behavior, `execution.md` claim (`## Acceptance criteria` / `## Checks`) where relevant, independent evidence, and actual pending work. For features, also verify `spec.md`'s `Risk triggers` line against the actual diff/scope (confirming `Alternatives` was not omitted when a risk trigger applied). Check claims and task criteria against code, diff, and applicable checks.>
 
 ## Findings
 
@@ -20,9 +20,9 @@
 
 ## Decision audit
 
-- **P-01 — <title>.** **Status:** open | resolved. **Source:** <execution entry and `D-NN`, Upstream deficiency, or task review>. **Criterion:** <acceptance, `observed`/`decided` convention, business criterion, or `assumption` it diverges from>. **Impact:** <concrete effect>. **Classification:** blocking | non-blocking. **Correction:** <`code P-NN` or upstream stage>. **Re-audit:** <evidence when resolved>.
+- **P-01 — <title>.** **Status:** open | resolved. **Source:** <`execution.md` `## Spec deviations` (`D-NN`) or `## Pending items`>. **Criterion:** <acceptance, `observed`/`decided` convention, business criterion, or `assumption` it diverges from>. **Impact:** <concrete effect>. **Classification:** blocking | non-blocking. **Correction:** <`code P-NN` or upstream stage>. **Re-audit:** <evidence when resolved>.
 
-<Write `None` when every decision is consistent or no entry has decision fields. Omit the example otherwise unused. A blocking point open keeps Status below `complete`.>
+<Write `None` when every decision is consistent or `execution.md` records no deviations or pending upstream items. Omit the example otherwise unused. A blocking point open keeps Status below `complete`.>
 
 ## Conclusion
 

@@ -1,25 +1,38 @@
 # Code execution record — NNN-name
 
-Append one entry for each Code invocation and ID. The orchestrator pre-creates each attempt as `PENDING` (the worker's slot); the worker fills only its own slot, and the entry becomes `SUCCESS` only after the task's acceptance criteria, applicable gates, and task review pass. Keep earlier entries intact. A resumed invocation adds a new attempt for the pending ID. An `all` run ends with one run summary. Do not duplicate approved acceptance text. Entries written before these fields existed stay valid history.
+**ID:** NNN-name · **Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS
 
-## TNNN-01 — <task or finding title> (attempt 1)
+<!-- Owned by Code (one file per workflow folder; edits here never invalidate upstream approval).
+Keep all section headings, header keys, Status values, and structural markers fixed in English; write prose in the project's configured artifact language.
+Point to Git commits; never copy diffs or full command outputs, and never record an unrun check as pass.
+On subsequent runs (new task, retry, or Review correction), preserve previously listed delivery commits in ## References and previously recorded rows in ## Checks intact (append-only), and update ## Acceptance criteria, ## Spec deviations, and ## Pending items in place to reflect the current state.
+When optional subagents (agent=<name>) run, only the session agent updates this file. -->
 
-- **Kind:** feature task | bug task | Review correction
-- **Requirements / task / finding:** <linked IDs>
-- **Status:** PENDING | SUCCESS
-- **Agent:** <worker subagent name> | none (orchestrator, user-authorized)
-- **Commit:** <hash of the task commit, `wip(...)` hash when PENDING> | none
-- **Changed paths:** <actual paths, or `none`>
-- **Checks and results:** <commands or manual procedures actually run and their results; include environment limits>
-- **Decisions:** D-NN — <decision>. Basis: <requirement/task>. Reason: <why>. Alternatives: <considered, or none>. (one per decision; implementation-level only) | None
-- **Task review:** <who reviewed, outcome, correction rounds> | skipped: <reason>
-- **Upstream deficiency:** <what is missing and the artifact that must resolve it (Spec or Bug)> | None
-- **Limits:** <relevant environment or verification limits, or `None`>
-- **Remaining work / next step:** <what remains and how to proceed, or `None`>
+## References
 
-## Run summary — <scope, e.g. all NNN> (append once per `all` run, orchestrator only)
+- **Approved commit:** <C1-short-sha from spec.md, plan.md, or bug.md>
+- **Base commit:** <short-sha before the first Code run>
+- **Delivery commits:**
+  - <ID>: <short-sha | wip <short-sha> | none> (<SUCCESS | PENDING>)
 
-- **Scope:** <the invocation scope and target>
-- **Agents:** <worker agent(s), reviewer, or `none (orchestrator, user-authorized)`>
-- **Tasks:** one line each: `<ID> — SUCCESS | PENDING — <commit hash or none> — attempt N`
-- **Pending:** one line per pending task: `<ID> — <upstream need and the artifact that must resolve it, or the blocking ID>` | None
+## Checks
+
+| Task | Command | Result | Exit code | Failure summary |
+| --- | --- | --- | --- | --- |
+| <ID> | `<command or manual check>` | pass \| fail \| not run | <int or n/a> | <short summary on fail only; leave blank on pass> |
+
+## Acceptance criteria
+
+- **Covered:** AC-XX, … | None
+- **Pending:** AC-XX, … | None
+
+## Spec deviations
+
+- None
+<!-- Or concrete deviations from the approved contract, including implementation-level decisions:
+- D-NN — <decision>. Basis: <requirement/task>. Reason: <why>. Alternatives: <considered, or none>. -->
+
+## Pending items
+
+- None
+<!-- Or remaining open tasks, blockers, or upstream deficiencies naming the target upstream stage (spec or bug), or upstream-routed P-NN items. -->
