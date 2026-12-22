@@ -19,7 +19,7 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 
 - Um item por vez, no fluxo do próprio SDD Lite, na ordem abaixo. A ordem segue dependência: cada item trabalha sobre o formato que o anterior deixou.
 - Itens 000, 001 e 002 rodam no fluxo atual (`feature → spec → plan → code → review`). A partir do 003, no fluxo novo.
-- Medição ponta a ponta fica no item 013. Serve de referência, não decide o que entra.
+- Medição ponta a ponta fica no item 014. Serve de referência, não decide o que entra.
 
 ## Visão geral
 
@@ -34,11 +34,12 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | 006 | `review` com resultado objetivo | 005 | Eficaz |
 | 007 | Ferramenta `sdd` e índice gerado | 006 | Eficiente, econômico |
 | 008 | Contexto do projeto sem estado | 007 | Eficiente, econômico |
-| 009 | Backlog opcional por frente | 007 | Ágil |
-| 010 | Comando `doc` | 006 | Eficaz |
-| 011 | Regra contra testes de sobra | 005 | Econômico, ágil |
-| 012 | Contrato para extensões | 007 | Eficaz |
-| 013 | Medição ponta a ponta por funcionalidade | 007 | Referência dos quatro |
+| 009 | Artefatos orientam; o risco decide o que trava | 008 | Ágil, econômico |
+| 010 | Backlog opcional por frente | 007 | Ágil |
+| 011 | Comando `doc` | 006 | Eficaz |
+| 012 | Regra contra testes de sobra | 005 | Econômico, ágil |
+| 013 | Contrato para extensões | 007 | Eficaz |
+| 014 | Medição ponta a ponta por funcionalidade | 007 | Referência dos quatro |
 
 ---
 
@@ -120,35 +121,43 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | **Decisões** | 1. Os dois arquivos só guardam stack, comandos e convenções. 2. O `init` só preenche o que AGENTS.md e CLAUDE.md do projeto não cobrem. 3. Sai toda instrução que grave andamento neles ou sugira `init` fora de mudança de stack. Andamento é o índice |
 | **Critério de aceite** | Funcionalidade de teste do começo ao fim sem tocar nos dois arquivos e sem sugestão de `init` |
 
-## 009 — Backlog opcional por frente
+## 009 — Artefatos orientam; o risco decide o que trava
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | Toda mudança exige spec ou bug aprovado antes do `code`. Correção pequena, melhoria pontual e achado de QA ou PO depois da entrega custam contrato, aprovação e review fora de proporção. Spec entregue não pode ser retomada, o ID só aceita `NNN` (não a chave do Jira ou do Businessmap que QA e PO conhecem) e não há vínculo entre itens. Os artefatos travam o processo em vez de orientar o agente. Caso real: a correção da rigidez do `sdd.py` entregue no 007 precisou virar bug e spec separados |
+| **Decisões** | 1. Princípio: artefato é parâmetro que orienta o agente; só trava quando o risco justifica. 2. O `code` aceita instrução direta ("corrige isso, isso e isso"), sem spec nem bug aprovados. A instrução é o contrato da entrega. 3. Os cinco gatilhos de risco do 003 (troca de biblioteca externa, mudança de esquema de dados, mudança de contrato público, segurança, operação irreversível) decidem o que trava: se a instrução atingir algum, o agente para antes de alterar qualquer arquivo, diz qual gatilho foi atingido, e você escolhe seguir assim ou abrir spec. 4. Sem gatilho, o agente implementa direto. O registro da execução continua, e o `review` compara a entrega com a instrução registrada. 5. Instrução direta pode apontar para um item já entregue (`code 007 "corrige X"`): a entrega entra na pasta desse item como uma rodada nova no `execution.md` e no `review.md`, com branch novo a partir do branch base e a aprovação anterior preservada no histórico. É assim que se retoma uma spec entregue, sem ID novo e sem nova aprovação. 6. Instrução direta sem item de referência: onde a instrução e o registro ficam é decisão da spec, com duas condições: no máximo um arquivo e nenhuma aprovação de artefato. 7. ID: aceita a chave do gerenciador de tarefas (Jira, Businessmap) como ID; `NNN` fica só como padrão quando nenhuma chave é informada. 8. Vínculo entre itens por campo fixo `Relates to:` no cabeçalho, lido pela ferramenta. 9. A ferramenta `sdd` suporta o modo direto (`check` da etapa `code`, `evidence`, rodadas) e os IDs novos. 10. Spec e bug continuam para funcionalidade nova, mudança grande ou quando você pedir |
+| **Correção do `sdd.py` (caso de aceite)** | Problemas a corrigir pelo modo direto, apontando para o 007: 1. Configuração do projeto lida de texto livre: o branch base é o primeiro `` `origin/x` `` em qualquer lugar do `project-context.md`, e o caminho do backlog é procurado em prosa. 2. Convenções fixas no código: prefixos de branch (`feature/`, `fix/`), mensagens dos commits C1 e C2, remoto `origin` sempre buscado (projeto sem remoto não usa o `new`). 2a. O `new` exige árvore limpa: qualquer arquivo alterado ou não rastreado bloqueia (travou o 008 com `.agents/`, `.claude/` e `skills-lock.json`, e trava ao editar o backlog), embora a ferramenta só crie e só commite os próprios arquivos. 2b. O `new` cria o branch a partir de `origin/<base>` e ignora sem aviso commits locais ainda não enviados. 3. Duas fontes de verdade: estados, cabeçalhos e transições espalhados no código e duplicados no `workflow.md`; pré-condições por etapa num encadeamento de condições. 4. Acoplamento com o texto dos modelos: o preenchimento substitui frases exatas e não dá erro se o modelo mudar; o histórico é reconhecido pelo travessão exato. 5. Erro no `--json` em dois formatos (texto solto e objeto com código). 6. Testes que congelam esse comportamento e falta de teste para contrato contra `workflow.md`, marcador ausente e projeto sem remoto. Decisões: contrato congelado continua fixo, numa única tabela de dados com teste contra o `workflow.md`; convenção do projeto vem de campos fixos em inglês no `project-context.md`, com padrão igual ao comportamento atual; a ferramenta só mexe e só commita os próprios arquivos, e por isso não exige árvore limpa: alterações do usuário seguem intocadas e fora dos commits dela, e o `new` só recusa quando o próprio Git recusaria a troca de branch; quando a base local estiver à frente ou atrás do remoto, o `new` avisa e diz de qual ponto partiu; modelo sem marcador dá erro; erro no `--json` com um formato só, sempre com código; nada configurável além disso; continua um arquivo só, com a única função que chama o `git` |
+| **Critério de aceite** | A correção do `sdd.py` acima feita pelo modo direto apontando para o 007: a parte sem gatilho implementada direto, sem aprovação de artefato; a parte que muda contrato público (formato de erro no `--json`, campos no `project-context.md`) faz o agente parar antes de alterar e nomear o gatilho; a entrega aparece como rodada nova na pasta do 007, com registro e review contra a instrução. Um item de teste criado com chave externa como ID e vinculado por `Relates to:`. Spec e bug continuam funcionando sem regressão |
+## 010 — Backlog opcional por frente
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | 1. Comando `backlog` cria `.sdd/backlog/<frente>.md`. 2. Cada item: intenção de negócio e, quando existir, ID da spec. 3. Sem estado de execução no backlog: o estado vem do índice. 4. Item vira spec com `sdd new`, que grava a origem. 5. Frente concluída pode ser apagada; o histórico fica no Git. 6. Demanda pode entrar direto na `spec` sem backlog |
 | **Critério de aceite** | Frente de teste com 3 itens, 2 viram spec; índice e backlog sem informação duplicada |
 
-## 010 — Comando `doc`
+## 011 — Comando `doc`
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | 1. `doc <id>` ou `doc <área>` descreve o sistema como está hoje. 2. Comportamento por capacidade em `docs/specs/<capacidade>.md`, formato OpenSpec: `### Requirement:` com SHALL/MUST e `#### Scenario:` com WHEN/THEN. 3. Decisões em `docs/decisions/`, formato MADR, só para decisão difícil de reverter. 4. Sem arc42. 5. Specs entregues não são atualizadas: são histórico. 6. Documentação que a mudança exige continua sendo critério de aceite da spec, não depende do `doc` |
 | **Critério de aceite** | `doc` de uma spec entregue gera o arquivo da capacidade sem copiar a spec |
 
-## 011 — Regra contra testes de sobra
+## 012 — Regra contra testes de sobra
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | Trazer a regra da funcionalidade 006 da tag `v1-autopilot` para as regras de `code` e `review`. Teste de regressão de bug reproduzível continua obrigatório |
 | **Critério de aceite** | Regra presente só nas regras de `code` e `review` |
 
-## 012 — Contrato para extensões
+## 013 — Contrato para extensões
 
 | Campo | Conteúdo |
 |---|---|
 | **Decisões** | 1. Documentar a saída `--json` da ferramenta com campo de versão. 2. Documentar estados, cabeçalhos e caminhos congelados no 004. 3. Nada de execução sem supervisão, container, modelo ou canal de mensagem no `sdd-lite` |
 | **Critério de aceite** | Um consumidor de teste lista specs, valida uma e lê o estado só pelo JSON, sem ler Markdown |
 
-## 013 — Medição ponta a ponta por funcionalidade
+## 014 — Medição ponta a ponta por funcionalidade
 
 | Campo | Conteúdo |
 |---|---|
