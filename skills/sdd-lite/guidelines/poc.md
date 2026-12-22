@@ -19,7 +19,7 @@ A proof of concept (POC) is Spec's second investigation level (after analysis an
   - **Value:** what the answer changes in the Spec, the cost and reversibility of choosing wrong without it, and how many criteria or requirements depend on it.
   - **Cheaper alternatives:** deeper analysis or authoritative sources, a reduced POC answering only the decisive part, or deciding now on a stated assumption with a design that keeps the choice reversible.
   - **Recommendation:** whether the POC is justified, saying explicitly when it is too costly for its value.
-- The user decides: run as proposed, run a reduced version, or decide without the POC. Never run a POC the user has not authorized, and never exceed the authorized budget without asking again.
+- The user decides: run as proposed, run a reduced version, or decide without the POC. Never run a POC the user has not authorized, and obtain explicit renewed user authorization before exceeding the authorized budget.
 - A declined POC is still recorded (`Status: declined`) with the analysis, the alternative chosen, and the assumption or risk the user accepted, so the Spec shows how the doubt was closed.
 
 ## Running

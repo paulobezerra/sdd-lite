@@ -101,5 +101,5 @@
 <Optional — include only while open product/technical questions, undefined credentials/permissions, or proposed/authorized/undecided POCs exist. Readiness gate invariant: `spec.md` CANNOT become `approved` while this section exists. Move each resolved item to its final section (`Dependencies`, `Impacts and verifications`, `Scope`, `Acceptance criteria`, or `Technical decision`) and delete this entire section once empty.>
 
 - **Question:** <open product or technical decision, options, impact, and current proposal>
-- **Credential/permission:** <missing definition or unverified access blocking `code`>
+- **Credential or access:** <missing definition or unverified access blocking `code`>
 - **POC:** <question · status (`proposed | authorized | declined | concluded`) · user decision · link to `pocs/POC-NN-slug.md`>
