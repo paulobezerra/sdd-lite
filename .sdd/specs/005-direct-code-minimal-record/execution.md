@@ -37,3 +37,33 @@
 - **Upstream deficiency:** None
 - **Limits:** None
 - **Remaining work / next step:** None
+
+## T005-03 — Validate end-to-end direct `code` → `review` handoff on an isolated test feature (attempt 1)
+
+- **Kind:** feature task
+- **Requirements / task / finding:** T005-03, AC-01, AC-03, AC-05, AC-06, AC-07
+- **Status:** SUCCESS
+- **Agent:** self
+- **Commit:** none
+- **Changed paths:** none
+- **Checks and results:**
+  - Isolated temporary Git repo (`/tmp/sdd-lite-t005-03-8A1mAV`, outside workspace) initialized on `main` (`589a7e1`) with `feature/001-greet`, `.sdd/project-context.md`, `.sdd/implementation.md`, `calc.py`, `test_calc.py`, and `.sdd/specs/001-greet/spec.md` (`C1` `0e9fdf4` `Status: proposed` → `C2` `2055bf2` `Status: approved · Approved commit: 0e9fdf4`). Verified `git diff 0e9fdf4 -- .sdd/specs/001-greet/spec.md` touched only approval metadata (AC-06).
+  - Direct `code` Run 1 (`T001-01`, `Mode: direct`, no subagents, no per-task review): TDD red (`ImportError`, exit 1) → green (`python3 -m unittest discover -s . -p "test_*.py" -v`, 3/3 OK, exit 0), local commit `b2bba38` (`feat(T001-01): implement greet helper`), 5-section `execution.md` (`Status: PENDING`, `Approved commit: 0e9fdf4`, `Base commit: 2055bf2`, `T001-01: b2bba38 (SUCCESS)`, `unittest` `pass`/`0` and uninstalled optional `ruff check .` honestly recorded as `not run`/`n/a`, `Covered: AC-01`, `Pending: AC-02`, `Spec deviations: None`, `Pending items: T001-02`) committed as `0a3dce6` (`docs(T001-01): record execution`) (AC-01, AC-03).
+  - Direct `code` Run 2 (`T001-02`, `Mode: direct`): TDD red (`ImportError`, exit 1) → green (`unittest` 5/5 OK, exit 0), local commit `de191c9` (`feat(T001-02): implement greet_loud helper`), updated `execution.md` (`Status: SUCCESS`, `Covered: AC-01, AC-02`, `Pending: None`, `Spec deviations: None`, `Pending items: None`) committed as `9541bb7` (`docs(T001-02): record execution`). Verified `git diff 0a3dce6 9541bb7 -- .sdd/specs/001-greet/execution.md` preserved prior `## References` commit (`T001-01: b2bba38`) and both `T001-01` `## Checks` rows intact (zero deletions of prior rows/commits) with zero diffs or command logs copied inline (AC-03, AC-07).
+  - Immediate `review` using only `spec.md`, `execution.md`, and Git history: verified `Approved commit` (`0e9fdf4`), `git log`/`git diff 2055bf2..HEAD`, `poc/*` absence, and re-ran `python3 -m unittest discover -s . -p "test_*.py" -v` (5/5 OK, exit 0); completed `.sdd/specs/001-greet/review.md` (`Status: complete`) with zero clarifying questions and `grep -Ein "Task review|Changed paths|Upstream deficiency|Run summary" .sdd/specs/001-greet/execution.md .sdd/specs/001-greet/review.md` returning 0 matches (AC-05).
+  - Cleanup & repository gates: removed `/tmp/sdd-lite-t005-03-8A1mAV` (verified absent); `python3 tools/skill-security-gate.py` (SkillSpector `2.14.0`, `--no-llm`) → exit 0 (`0 finding(s)`, `PASSED`); `git status --porcelain` in `/home/paulo/Projetos/sdd-lite` confirmed zero leftover temporary files (only expected `.sdd/specs/005-direct-code-minimal-record/execution.md` and `spec.md`) (AC-06).
+- **Decisions:** None
+- **Task review:** orchestrator, pass, 0 correction rounds
+- **Upstream deficiency:** None
+- **Limits:** None
+- **Remaining work / next step:** None
+
+## Run summary — all 005
+
+- **Scope:** `all 005` (`.sdd/specs/005-direct-code-minimal-record/spec.md`)
+- **Agents:** worker=`self`, reviewer=orchestrator
+- **Tasks:**
+  - `T005-01` — SUCCESS — `4a585e5` — attempt 1
+  - `T005-02` — SUCCESS — `25e51ba` — attempt 1
+  - `T005-03` — SUCCESS — `none` — attempt 1
+- **Pending:** None
