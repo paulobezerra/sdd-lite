@@ -65,3 +65,35 @@
   - `B002-03` — `PENDING` — `none` — attempt 1
 - **Pending:**
   - `B002-03` — Awaiting user-executed `git push -u origin fix/002-skill-security-gate` and `npx skills add https://github.com/paulobezerra/sdd-lite/tree/fix/002-skill-security-gate -g` (per `bug.md`), after which `$sdd-lite code B002-03 agent=self` can poll the `skills.sh` audit API and complete the task.
+
+## B002-03 — Verify whether the `skills.sh` audit API reflects the published bug branch and add the pre-merge API gate script if it does (attempt 2)
+
+- **Kind:** bug task
+- **Requirements / task / finding:** B002-03
+- **Status:** SUCCESS
+- **Agent:** none (orchestrator, user-authorized; outcome (b) required no code changes)
+- **Commit:** none
+- **Changed paths:** none
+- **Checks and results:**
+  - User-authorized push of `fix/002-skill-security-gate` (`96028bb`) to `origin`.
+  - User-executed branch install `npx skills add https://github.com/paulobezerra/sdd-lite/tree/fix%2F002-skill-security-gate -g` (note: CLI required `%2F` for the slash in the branch name): cloned `fix/002-skill-security-gate` (confirmed by skill description showing `"draft an optional plan ... resolve a bug"` from `B002-01`) and installed globally, while displaying the repo-level `https://skills.sh/paulobezerra/sdd-lite/sdd-lite` cached `main` assessment (`Gen: Safe`, `Socket: 3 alerts: gptAnomaly, gptSecurity`, `Snyk: Risk: HIGH · 2 issues`).
+  - Live anonymous API polls of `GET https://skills.sh/api/v1/skills/audit/paulobezerra/sdd-lite/sdd-lite`:
+    - Poll 1 (`2026-12-22T11:37:58Z`, `t=0m`): `HTTP 200` — `auditedAt` unchanged (`agent-trust-hub: 2026-12-21T15:23:52.018Z`, `socket: 2026-12-20T14:38:11.161Z`, `snyk: 2026-12-21T15:23:40.966080+00:00`).
+    - Poll 2 (`2026-12-22T11:41:06Z`, `t+3m`): `HTTP 200` — `auditedAt` unchanged (identical `main` baseline timestamps).
+  - Per explicit user instruction at `t+3m`, polling stopped early; outcome `(b)` applied: the `skills.sh` audit endpoint keys by repo/skill slug without branch and reflects `main`, so `tools/skills-sh-audit-gate.py` was **not** created.
+  - Diff check: no files changed in `skills/sdd-lite/`, `tools/`, or `.sdd/project-context.md` / `.sdd/implementation.md`.
+- **Decisions:** None
+- **Task review:** orchestrator — passed (0 correction rounds; verified live API poll responses, branch installer output, and clean working tree confirming outcome (b))
+- **Upstream deficiency:** None
+- **Limits:** Polling ended at `t+3m` (2 polls) instead of 15 minutes per explicit user instruction; `skills.sh` re-audit of the fixes can only be observed after merging `fix/002-skill-security-gate` to `main`.
+- **Remaining work / next step:** None (ready for `$sdd-lite review B002`).
+
+## Run summary — B002-03 resume (`all B002` complete)
+
+- **Scope:** `B002-03` (completing `all B002` in `.sdd/bugs/002-skill-security-gate`)
+- **Agents:** workers: `self` (`B002-01`, `B002-02`), `none (orchestrator, user-authorized)` (`B002-03` attempt 2); reviewer: orchestrator
+- **Tasks:**
+  - `B002-01` — `SUCCESS` — `8149540` — attempt 1
+  - `B002-02` — `SUCCESS` — `f453e80` — attempt 1
+  - `B002-03` — `SUCCESS` — `none` — attempt 2 (outcome `(b)`: `skills.sh` API reflects `main`; no script created)
+- **Pending:** None
