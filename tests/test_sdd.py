@@ -1597,6 +1597,70 @@ class TestSddNewFromBacklog(unittest.TestCase):
                 self.assertEqual(worktree_snapshot(repo), before)
 
 
+def make_ready(artifact: Path) -> None:
+    """Fill the scaffold enough to pass the readiness gate."""
+    text = artifact.read_text(encoding="utf-8")
+    if artifact.name == "spec.md":
+        text = sdd_module.drop_section(text, "Open items")
+    else:
+        head, _, tail = text.partition("## Open decisions")
+        text = head + "## Open decisions\n\nNone\n\n## Tasks" + tail.partition("## Tasks")[2]
+    artifact.write_text(text, encoding="utf-8")
+
+
+def commit_files(repo: Path, rev: str) -> list[str]:
+    return sorted(run_git(repo, "show", "--name-only", "--format=", rev).stdout.split())
+
+
+class TestSddApprovalCarriesTheItemId(unittest.TestCase):
+    def test_c1_holds_the_artifact_and_id_line(self) -> None:
+        for kind, ref, folder, extra in (
+            ("spec", "checkout/add-cart", "specs/PROJ-7-add-cart", [".sdd/index.md"]),
+            ("bug", "checkout/fix-total", "bugs/001-fix-total", []),
+        ):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                seed_front(repo)
+                self.assertEqual(new_from(repo, kind, ref, "--apply").returncode, 0)
+                artifact = repo / ".sdd" / folder / f"{kind}.md"
+                make_ready(artifact)
+                res = run_sdd(repo, "state", str(artifact.relative_to(repo)), "approved", "--apply", "--json")
+                self.assertEqual(res.returncode, 0, res.stdout)
+                rel = f".sdd/{folder}/{kind}.md"
+                self.assertEqual(commit_files(repo, "HEAD~1"), sorted([rel, ".sdd/backlog/checkout.md"]))
+                self.assertEqual(commit_files(repo, "HEAD"), sorted([rel, *extra]))
+                self.assertEqual(run_git(repo, "status", "--porcelain").stdout, "")
+
+    def test_committed_artifact_with_pending_id_line_still_commits_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            seed_front(repo)
+            self.assertEqual(new_from(repo, "spec", "checkout/add-cart", "--apply").returncode, 0)
+            rel = ".sdd/specs/PROJ-7-add-cart/spec.md"
+            make_ready(repo / rel)
+            run_git(repo, "add", rel)
+            run_git(repo, "commit", "-m", "docs: draft")
+            res = run_sdd(repo, "state", rel, "approved", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout)
+            self.assertEqual(commit_files(repo, "HEAD~1"), [".sdd/backlog/checkout.md"])
+            self.assertEqual(run_git(repo, "status", "--porcelain", "--", ".sdd/backlog").stdout, "")
+
+    def test_other_front_change_stops_before_any_commit(self) -> None:
+        for edit in (lambda t: t + "\nmore text\n", lambda t: t.replace("### later-idea\n", "### later-idea\n- **ID:** 002\n")):
+            with self.subTest(), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                front = seed_front(repo)
+                self.assertEqual(new_from(repo, "spec", "checkout/add-cart", "--apply").returncode, 0)
+                make_ready(repo / ".sdd/specs/PROJ-7-add-cart/spec.md")
+                front.write_text(edit(front.read_text(encoding="utf-8")), encoding="utf-8")
+                for extra in ((), ("--apply",)):
+                    before = worktree_snapshot(repo)
+                    res = run_sdd(repo, "state", "PROJ-7", "approved", *extra, "--json")
+                    self.assertNotEqual(res.returncode, 0, res.stdout)
+                    self.assertIn(".sdd/backlog/checkout.md", res.stdout)
+                    self.assertEqual(worktree_snapshot(repo), before)
+
+
 def add_header_line(path: Path, line: str) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     idx = next(i for i, ln in enumerate(lines) if ln.startswith("**ID:**"))

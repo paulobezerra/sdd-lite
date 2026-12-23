@@ -29,6 +29,7 @@ ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
 FRONT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 ITEM_KEY_RE = re.compile(r"^\s*[-*]\s+\*\*Key:\*\*(.*)$")
 ITEM_ID_LINE_RE = re.compile(r"^\s*[-*]\s+\*\*ID:\*\*(.*)$")
+ORIGIN_ITEM_RE = re.compile(r"\.\./\.\./backlog/([a-z0-9][a-z0-9_-]*)\.md#([a-z0-9-]+)")
 REF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 INTEGRATION_BRANCH_RE = re.compile(r"`origin/([A-Za-z0-9._/-]+)`")
 TITLE_RE = re.compile(r"^#\s+(?:(?:SPEC|BUG|PLAN)\s+[—-]\s+)?(.+?)\s*$")
@@ -1526,6 +1527,44 @@ def commit_paths(root: Path, paths: list[str], message: str, what: str) -> str:
     return short_head(root)
 
 
+def origin_item(ctx: StateContext) -> tuple[str, str] | None:
+    """(front, item) of the backlog item this spec or bug came from, read from its Origin link."""
+    if ctx.kind == "spec":
+        text = "\n".join(get_section_lines(ctx.text, "Origin") or [])
+    elif ctx.kind == "bug":
+        text = parse_header_fields(ctx.text)[1].get("Origin", "")
+    else:
+        return None
+    match = ORIGIN_ITEM_RE.search(text)
+    return (match.group(1), match.group(2)) if match else None
+
+
+def pending_item_front(ctx: StateContext) -> str | None:
+    """The front file to commit with C1: its only change against HEAD is this item's `ID` line."""
+    origin = origin_item(ctx)
+    if not origin:
+        return None
+    front, name = origin
+    rel = front_rel(front)
+    if not git_output(run_git(ctx.root, ["status", "--porcelain", "--", rel]), f"check git status for {rel}"):
+        return None
+    refusal = SddError(
+        f"Cannot approve {ctx.rel}: {rel} has uncommitted changes other than the ID line of item '{name}'. "
+        "Commit or undo them first."
+    )
+    text = read_front(front_path(ctx.root, front))
+    committed = git_file_at(ctx.root, "HEAD", rel)
+    item = find_front_item(text, name) if text is not None else None
+    if text is None or committed is None or not item or not item["id"] or not folder_matches_id(ctx.item_id, item["id"]):
+        raise refusal
+    lines = text.splitlines(keepends=True)
+    del lines[item["id_line"]]
+    # Git output comes with universal newlines, so the comparison ignores line endings.
+    if "".join(lines).splitlines() != committed.splitlines():
+        raise refusal
+    return rel
+
+
 def transition_approved(ctx: StateContext) -> dict[str, Any]:
     allowed_from = {"proposed", "decision pending"} if ctx.kind == "spec" else {"open"}
     if ctx.current not in allowed_from:
@@ -1543,11 +1582,13 @@ def transition_approved(ctx: StateContext) -> dict[str, Any]:
     dirty = git_output(run_git(ctx.root, ["status", "--porcelain", "--", ctx.rel]), f"check git status for {ctx.rel}")
     tracked = run_git(ctx.root, ["log", "-n", "1", "--format=%h", "--", ctx.rel])
     existing_c1 = tracked.stdout.strip() if tracked.returncode == 0 else ""
-    needs_c1 = bool(dirty) or not existing_c1
+    front = pending_item_front(ctx)
+    needs_c1 = bool(dirty) or not existing_c1 or bool(front)
     if not ctx.apply:
         return ctx.result("approved", approved_commit=None if needs_c1 else existing_c1, c1_created=needs_c1)
 
-    c1_sha = commit_paths(ctx.root, [ctx.rel], f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
+    c1_paths = [ctx.rel, front] if front else [ctx.rel]
+    c1_sha = commit_paths(ctx.root, c1_paths, f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
 
     # C2: the approved header and, for a spec, the regenerated index travel in the same commit.
     ctx.path.write_text(update_artifact_header(ctx.text, new_status="approved", approved_commit=c1_sha, blocked_line=None), encoding="utf-8")
