@@ -26,8 +26,6 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 NNN_RE = re.compile(r"^\d{3}$")
 FOLDER_NNN_RE = re.compile(r"^(\d{3})(?:-|$)")
 ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
-ITEM_DIRS = ("specs", "bugs", "changes")
-BRANCH_PREFIX = {"spec": "feature", "bug": "fix", "change": "change"}
 BACKLOG_ID_RE = re.compile(r"(?:^|[\s\[*|(`])(\d{3})-[a-z0-9]")
 REF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 INTEGRATION_BRANCH_RE = re.compile(r"`origin/([A-Za-z0-9._/-]+)`")
@@ -59,11 +57,15 @@ ROUND_WARNING_CODES = frozenset(
 
 RETURN_STAGES = frozenset({"spec", "plan", "bug", "code", "review"})
 VALID_STAGES = ("spec", "plan", "bug", "code", "review")
-CONTRACT_STATUSES: dict[str, frozenset[str]] = {
-    "spec": frozenset({"proposed", "decision pending", "approved", "blocked", "cancelled"}),
-    "plan": frozenset({"open", "approved", "blocked", "cancelled"}),
-    "bug": frozenset({"open", "approved", "blocked", "cancelled"}),
+# Ordered statuses of each contract artifact: the single source for allowed statuses,
+# the pre-approval status, and the placeholder text of the templates.
+CONTRACT_STATUS_ORDER: dict[str, tuple[str, ...]] = {
+    "spec": ("proposed", "decision pending", "approved", "blocked", "cancelled"),
+    "plan": ("open", "approved", "blocked", "cancelled"),
+    "bug": ("open", "approved", "blocked", "cancelled"),
 }
+CONTRACT_STATUSES: dict[str, frozenset[str]] = {k: frozenset(v) for k, v in CONTRACT_STATUS_ORDER.items()}
+PRE_APPROVAL_DEFAULT: dict[str, str] = {k: v[0] for k, v in CONTRACT_STATUS_ORDER.items()}
 REQUIRED_HEADERS: dict[str, tuple[str, ...]] = {
     "spec": ("ID", "Status", "Date", "Branch"),
     "plan": ("Spec", "Date", "Status"),
@@ -71,11 +73,17 @@ REQUIRED_HEADERS: dict[str, tuple[str, ...]] = {
     "review": ("Source", "Date", "Status", "Result", "Self-review", "Verdict"),
     "execution": ("ID", "Mode", "Status"),
 }
-PRE_APPROVAL_DEFAULT: dict[str, str] = {
-    "spec": "proposed",
-    "plan": "open",
-    "bug": "open",
+# File name -> artifact kind, and the contract files an item folder may hold.
+ARTIFACT_FILES = {
+    "spec.md": "spec",
+    "plan.md": "plan",
+    "bug.md": "bug",
+    "review.md": "review",
+    "execution.md": "execution",
 }
+ITEM_CONTRACT_FILES = ("spec.md", "bug.md")
+FOLDER_CONTRACT_FILES = ("spec.md", "plan.md", "bug.md")
+BLOCKED_STATUSES = ("blocked", "cancelled")
 EXECUTION_SECTIONS = (
     "References",
     "Checks",
@@ -91,6 +99,34 @@ INDEX_HEADER = (
     "| ID | Title | Status | Front | Link |\n"
     "| --- | --- | --- | --- | --- |\n"
 )
+
+
+@dataclass(frozen=True)
+class ItemKind:
+    """One kind of item: where it lives, its main file, and its branch prefix (single source)."""
+
+    name: str
+    subdir: str
+    artifact: str
+    branch_prefix: str
+
+
+KINDS: dict[str, ItemKind] = {
+    "spec": ItemKind("spec", "specs", "spec.md", "feature"),
+    "bug": ItemKind("bug", "bugs", "bug.md", "fix"),
+    "change": ItemKind("change", "changes", "execution.md", "change"),
+}
+ITEM_DIRS = tuple(kind.subdir for kind in KINDS.values())
+KINDS_BY_SUBDIR = {kind.subdir: kind for kind in KINDS.values()}
+
+# Fixed texts of the templates that the tool fills in.
+TEMPLATE_SHORT_TITLES = ("<short title>", "<short name>")
+TEMPLATE_ID = "NNN-name"
+TEMPLATE_DATE = "YYYY-MM-DD"
+TEMPLATE_MODE_STATUS = "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS"
+TEMPLATE_APPROVED_COMMIT = "<C1-short-sha from spec.md, plan.md, or bug.md>"
+TEMPLATE_BASE_COMMIT = "<short-sha before the first Code run>"
+TEMPLATE_DROPPED_PREFIXES = ("**Approved commit:** <C1-short-sha>", "**Blocked:** <reason>")
 
 
 class SddError(Exception):
@@ -156,6 +192,33 @@ def run_git(root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
         raise SddError(f"Failed to execute git: {exc}") from exc
 
 
+def present(path: Path) -> bool:
+    """Whether a path exists, counting a dangling symlink (so containment is still checked)."""
+    return path.exists() or path.is_symlink()
+
+
+def ensure_git_repo(root: Path) -> None:
+    check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
+    if check.returncode != 0 or check.stdout.strip() != "true":
+        raise SddError(f"Not a Git repository: {root}")
+
+
+def git_output(proc: subprocess.CompletedProcess[str], what: str) -> str:
+    """Stdout of a Git call that must succeed; otherwise Git's own error."""
+    if proc.returncode != 0:
+        raise SddError(f"Failed to {what}: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc.stdout.strip()
+
+
+def short_head(root: Path) -> str:
+    return run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
+
+
+def make_payload(command: str, **fields: Any) -> dict[str, Any]:
+    """Common envelope of every successful command result."""
+    return {"schema_version": SCHEMA_VERSION, "ok": True, "command": command, **fields}
+
+
 def parse_header_fields(text: str) -> tuple[str, dict[str, str]]:
     """Extract document title and bold key-value header fields before the first ## section."""
     title = ""
@@ -202,10 +265,10 @@ def extract_front(text: str) -> str:
 
 def scan_artifacts(root: Path, kind: str) -> list[ArtifactSummary]:
     """Scan .sdd/specs/*/spec.md or .sdd/bugs/*/bug.md safely inside root."""
-    subdir_name = "specs" if kind == "spec" else "bugs"
-    filename = "spec.md" if kind == "spec" else "bug.md"
+    item_kind = KINDS[kind]
+    subdir_name, filename = item_kind.subdir, item_kind.artifact
     base_dir = root / ".sdd" / subdir_name
-    if not base_dir.exists() and not base_dir.is_symlink():
+    if not present(base_dir):
         return []
     resolved_base = ensure_within_root(root, base_dir)
     if not resolved_base.is_dir():
@@ -217,7 +280,7 @@ def scan_artifacts(root: Path, kind: str) -> list[ArtifactSummary]:
         if not entry_resolved.is_dir():
             continue
         artifact_path = entry_resolved / filename
-        if not artifact_path.exists() and not artifact_path.is_symlink():
+        if not present(artifact_path):
             continue
         artifact_resolved = ensure_within_root(root, artifact_path)
         if not artifact_resolved.is_file():
@@ -291,12 +354,20 @@ def parse_integration_branch(context_text: str) -> str:
     match = INTEGRATION_BRANCH_RE.search(context_text)
     if not match:
         raise SddError(
-            "No integration branch (`origin/<branch>`) declared in .sdd/project-context.md."
+            "No integration branch (`origin/<branch>`) declared in .sdd/project-context.md. "
+            "Ask the user which branch is the base and pass it with --base <branch>."
         )
     branch = match.group(1).strip()
     if not branch or ".." in branch or branch.startswith("-"):
         raise SddError(f"Invalid integration branch declared in project-context.md: {branch}")
     return branch
+
+
+def resolve_base_branch(context_text: str, explicit: str | None) -> str:
+    """The base branch the agent passed, or the one the project context declares."""
+    if explicit:
+        return validate_ref_name(explicit.strip())
+    return parse_integration_branch(context_text)
 
 
 def validate_item_id(raw: str) -> str:
@@ -309,20 +380,23 @@ def validate_item_id(raw: str) -> str:
     return raw
 
 
+def item_dirs_in(root: Path, subdir: str) -> list[Path]:
+    """Folders directly under `.sdd/<subdir>/`, validated inside root, sorted by name."""
+    base = root / ".sdd" / subdir
+    if not present(base):
+        return []
+    resolved_base = ensure_within_root(root, base)
+    if not resolved_base.is_dir():
+        return []
+    entries = (ensure_within_root(root, entry) for entry in sorted(resolved_base.iterdir(), key=lambda p: p.name))
+    return [entry for entry in entries if entry.is_dir()]
+
+
 def list_item_folders(root: Path) -> list[Path]:
     """Folders of every item (specs, bugs, changes), validated inside root."""
     folders: list[Path] = []
     for subdir in ITEM_DIRS:
-        base = root / ".sdd" / subdir
-        if not base.exists() and not base.is_symlink():
-            continue
-        resolved_base = ensure_within_root(root, base)
-        if not resolved_base.is_dir():
-            continue
-        for entry in sorted(resolved_base.iterdir(), key=lambda p: p.name):
-            resolved = ensure_within_root(root, entry)
-            if resolved.is_dir():
-                folders.append(resolved)
+        folders.extend(item_dirs_in(root, subdir))
     return folders
 
 
@@ -374,15 +448,10 @@ def collect_used_ids(root: Path, context_text: str) -> set[int]:
         m = FOLDER_NNN_RE.match(entry["folder"].rsplit("/", 1)[-1])
         if m:
             used.add(int(m.group(1)))
-    for subdir in ITEM_DIRS:
-        base = root / ".sdd" / subdir
-        if base.exists() or base.is_symlink():
-            resolved_base = ensure_within_root(root, base)
-            if resolved_base.is_dir():
-                for entry in resolved_base.iterdir():
-                    m = FOLDER_NNN_RE.match(entry.name)
-                    if m:
-                        used.add(int(m.group(1)))
+    for folder in list_item_folders(root):
+        m = FOLDER_NNN_RE.match(folder.name)
+        if m:
+            used.add(int(m.group(1)))
 
     # Inspect enabled backlog file(s): documented path, default .sdd/backlog.md, and .sdd/backlog/*.md.
     backlog_candidates: list[Path] = []
@@ -393,7 +462,7 @@ def collect_used_ids(root: Path, context_text: str) -> set[int]:
     backlog_candidates.append(root / ".sdd" / "backlog.md")
 
     backlog_dir = root / ".sdd" / "backlog"
-    if backlog_dir.exists() or backlog_dir.is_symlink():
+    if present(backlog_dir):
         resolved_bdir = ensure_within_root(root, backlog_dir)
         if resolved_bdir.is_dir():
             for md in sorted(resolved_bdir.glob("*.md")):
@@ -401,7 +470,7 @@ def collect_used_ids(root: Path, context_text: str) -> set[int]:
 
     seen_files: set[Path] = set()
     for candidate in backlog_candidates:
-        if not candidate.exists() and not candidate.is_symlink():
+        if not present(candidate):
             continue
         resolved = ensure_within_root(root, candidate)
         if resolved in seen_files or not resolved.is_file():
@@ -415,40 +484,31 @@ def collect_used_ids(root: Path, context_text: str) -> set[int]:
     return used
 
 
-def render_new_artifact(kind: str, item_id: str, branch: str, title: str) -> str:
-    template_name = "spec.md" if kind == "spec" else "bug.md"
-    template_path = TEMPLATES_DIR / template_name
+def read_template(name: str) -> str:
+    template_path = TEMPLATES_DIR / name
     if not template_path.is_file():
         raise SddError(f"Template not found: {template_path}")
-    text = template_path.read_text(encoding="utf-8")
+    return template_path.read_text(encoding="utf-8")
+
+
+def status_placeholder(artifact_kind: str) -> str:
+    """The `**Status:** a | b | c` placeholder line a template carries for a contract artifact."""
+    return "**Status:** " + " | ".join(CONTRACT_STATUS_ORDER[artifact_kind])
+
+
+def render_new_artifact(kind: str, item_id: str, branch: str, title: str) -> str:
+    text = read_template(KINDS[kind].artifact)
     today = datetime.date.today().isoformat()
 
-    text = text.replace("<short title>", title).replace("<short name>", title)
-    text = text.replace("NNN-name", item_id)
-    text = text.replace("YYYY-MM-DD", today)
-    if kind == "spec":
-        text = text.replace(
-            "**Status:** proposed | decision pending | approved | blocked | cancelled",
-            "**Status:** proposed",
-        )
-    else:
-        text = text.replace(
-            "**Status:** open | approved | blocked | cancelled",
-            "**Status:** open",
-        )
-        text = text.replace(
-            f"**Branch:** `{branch}` <record the effective local branch>.",
-            f"**Branch:** `{branch}`",
-        )
+    for short_title in TEMPLATE_SHORT_TITLES:
+        text = text.replace(short_title, title)
+    text = re.sub(r"^\*\*Branch:\*\*.*$", lambda _: f"**Branch:** `{branch}`", text, count=1, flags=re.MULTILINE)
+    text = text.replace(TEMPLATE_ID, item_id).replace(TEMPLATE_DATE, today)
+    text = text.replace(status_placeholder(kind), f"**Status:** {PRE_APPROVAL_DEFAULT[kind]}")
 
     # Remove template-only Approved commit and Blocked placeholder lines.
-    filtered_lines = [
-        line
-        for line in text.splitlines()
-        if not line.startswith("**Approved commit:** <C1-short-sha>")
-        and not line.startswith("**Blocked:** <reason>")
-    ]
-    return "\n".join(filtered_lines) + "\n"
+    kept = [line for line in text.splitlines() if not line.startswith(TEMPLATE_DROPPED_PREFIXES)]
+    return "\n".join(kept) + "\n"
 
 
 def insert_header_line(text: str, line: str) -> str:
@@ -499,10 +559,54 @@ def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def allocate_item_id(root: Path, context_text: str, explicit_id: str | None) -> str:
+    """The explicit ID (validated, never reformatted) or the next free `NNN`."""
+    used_ids = collect_used_ids(root, context_text)
+    if explicit_id is None:
+        return f"{max(used_ids, default=0) + 1:03d}"
+    raw_id = validate_item_id(explicit_id.strip())
+    if id_in_use(root, raw_id):
+        raise SddError(f"ID '{raw_id}' is already in use.")
+    elsewhere = find_item_on_branches(root, raw_id)
+    if elsewhere:
+        raise SddError(
+            f"ID '{raw_id}' already exists on another branch: {describe_branches(elsewhere)}. "
+            "Show this to the user and ask whether to continue on that branch "
+            "(check it out; then it is a round, not a new item)."
+        )
+    if NNN_RE.match(raw_id) and int(raw_id) in used_ids:
+        raise SddError(f"ID '{raw_id}' is already in use.")
+    return raw_id
+
+
+def parse_related_ids(root: Path, raw: str | None) -> list[str]:
+    related_ids = [part.strip() for part in raw.split(",") if part.strip()] if raw else []
+    for related in related_ids:
+        validate_item_id(related)
+        if not id_in_use(root, related):
+            raise SddError(f"'Relates to' ID '{related}' matches no item folder.")
+    return related_ids
+
+
+def scaffold_item(kind: str, folder: Path, artifact: Path, item_id: str, branch: str, title: str, relates: list[str], custom_branch: bool, root: Path) -> None:
+    """Write the item's first file; a branch name off the default pattern is recorded in its header."""
+    folder.mkdir(parents=True, exist_ok=False)
+    if kind == "change":
+        content = render_new_execution(item_id, change=True, base_commit=short_head(root))
+        if custom_branch:
+            content = insert_header_line(content, f"**Branch:** `{branch}`")
+    else:
+        content = render_new_artifact(kind, item_id, branch, title)
+    if relates:
+        content = insert_header_line(content, f"**Relates to:** {', '.join(relates)}")
+    artifact.write_text(content, encoding="utf-8")
+
+
 def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     require_project_files(root)
     kind = args.kind
+    item_kind = KINDS[kind]
     slug = args.slug.strip() if args.slug else ""
     if not slug and kind != "change":
         raise SddError(f"A slug is required for 'new {kind}'.")
@@ -512,108 +616,79 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
         )
 
     context_text = read_project_context(root)
-    base_branch = parse_integration_branch(context_text)
-
-    # Verify Git repository and clean working tree.
-    git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
-    if git_check.returncode != 0 or git_check.stdout.strip() != "true":
-        raise SddError(f"Not a Git repository: {root}")
-
-    status_proc = run_git(root, ["status", "--porcelain"])
-    if status_proc.returncode != 0:
-        raise SddError(f"Unable to read git status: {status_proc.stderr.strip()}")
-    if status_proc.stdout.strip():
-        raise SddError(
-            "Working tree is dirty. Commit or stash changes before running 'sdd new'."
-        )
+    base_branch = resolve_base_branch(context_text, args.base)
+    ensure_git_repo(root)
 
     if args.apply:
-        fetch = run_git(root, ["fetch", "origin"])
-        if fetch.returncode != 0:
-            raise SddError(f"Failed to refresh origin: {fetch.stderr.strip() or fetch.stdout.strip()}")
+        git_output(run_git(root, ["fetch", "origin"]), "refresh origin")
 
-    used_ids = collect_used_ids(root, context_text)
-    if args.id is not None:
-        raw_id = validate_item_id(args.id.strip())
-        if id_in_use(root, raw_id):
-            raise SddError(f"ID '{raw_id}' is already in use.")
-        elsewhere = find_item_on_branches(root, raw_id)
-        if not elsewhere and NNN_RE.match(raw_id) and int(raw_id) in used_ids:
-            raise SddError(f"ID '{raw_id}' is already in use.")
-        if elsewhere:
-            raise SddError(
-                f"ID '{raw_id}' already exists on another branch: {describe_branches(elsewhere)}. "
-                "Show this to the user and ask whether to continue on that branch "
-                "(check it out; then it is a round, not a new item)."
-            )
-        base_id = raw_id
-    else:
-        base_id = f"{max(used_ids, default=0) + 1:03d}"
-
+    base_id = allocate_item_id(root, context_text, args.id)
     item_id = f"{base_id}-{slug}" if slug else base_id
-    subdir = {"spec": "specs", "bug": "bugs", "change": "changes"}[kind]
-    filename = {"spec": "spec.md", "bug": "bug.md", "change": "execution.md"}[kind]
-    branch = f"{BRANCH_PREFIX[kind]}/{item_id}"
+    default_branch = f"{item_kind.branch_prefix}/{item_id}"
+    branch = validate_ref_name(args.branch_name.strip()) if args.branch_name else default_branch
 
-    folder = ensure_within_root(root, root / ".sdd" / subdir / item_id)
-    artifact = ensure_within_root(root, folder / filename)
-
+    folder = ensure_within_root(root, root / ".sdd" / item_kind.subdir / item_id)
+    artifact = ensure_within_root(root, folder / item_kind.artifact)
     if folder.exists() or artifact.exists():
         raise SddError(f"Target path already exists: {folder.relative_to(root)}")
-
-    branch_exists = run_git(root, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])
-    if branch_exists.returncode == 0:
+    if run_git(root, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]).returncode == 0:
         raise SddError(f"Branch already exists: {branch}")
 
-    relates: list[str] = []
-    if args.relates_to:
-        relates = [part.strip() for part in args.relates_to.split(",") if part.strip()]
-        for related in relates:
-            validate_item_id(related)
-            if not id_in_use(root, related):
-                raise SddError(f"'Relates to' ID '{related}' matches no item folder.")
-
+    relates = parse_related_ids(root, args.relates_to)
     title = args.title.strip() if args.title else (slug or base_id).replace("-", " ").capitalize()
     index_updated = False
 
     if args.apply:
-        remote_ref = f"refs/remotes/origin/{base_branch}"
-        ref_check = run_git(root, ["show-ref", "--verify", "--quiet", remote_ref])
-        if ref_check.returncode != 0:
+        if run_git(root, ["show-ref", "--verify", "--quiet", f"refs/remotes/origin/{base_branch}"]).returncode != 0:
             raise SddError(f"Integration branch not found after fetch: origin/{base_branch}")
-
+        # Local changes of the user travel with the checkout; when Git refuses, its own error is shown.
         checkout = run_git(root, ["checkout", "-b", branch, f"origin/{base_branch}"])
         if checkout.returncode != 0:
             raise SddError(
-                f"Failed to create branch '{branch}': {checkout.stderr.strip() or checkout.stdout.strip()}"
+                f"Git refused to create branch '{branch}': {checkout.stderr.strip() or checkout.stdout.strip()}"
             )
-
-        folder.mkdir(parents=True, exist_ok=False)
-        if kind == "change":
-            head = run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
-            content = render_new_execution(item_id, change=True, base_commit=head)
-        else:
-            content = render_new_artifact(kind, item_id, branch, title)
-        if relates:
-            content = insert_header_line(content, f"**Relates to:** {', '.join(relates)}")
-        artifact.write_text(content, encoding="utf-8")
-
+        scaffold_item(kind, folder, artifact, item_id, branch, title, relates, branch != default_branch, root)
         if kind == "spec":
             _, index_updated = sync_index(root, apply=True)
 
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "ok": True,
-        "command": "new",
-        "applied": bool(args.apply),
-        "kind": kind,
-        "id": item_id,
-        "branch": branch,
-        "base_branch": f"origin/{base_branch}",
-        "folder": str(folder.relative_to(root)),
-        "artifact": str(artifact.relative_to(root)),
-        "index_updated": index_updated,
-    }
+    return make_payload(
+        "new",
+        applied=bool(args.apply),
+        kind=kind,
+        id=item_id,
+        branch=branch,
+        base_branch=f"origin/{base_branch}",
+        folder=str(folder.relative_to(root)),
+        artifact=str(artifact.relative_to(root)),
+        index_updated=index_updated,
+    )
+
+
+def heading_marks(lines: list[str]) -> list[tuple[int, str]]:
+    """(line index, heading) of every `## ` heading outside fenced code blocks: the one section scanner."""
+    marks: list[tuple[int, str]] = []
+    in_fence = False
+    for idx, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            marks.append((idx, line[3:].strip()))
+    return marks
+
+
+def section_spans(lines: list[str]) -> list[tuple[str, int, int]]:
+    """(heading, heading line index, end index exclusive) of every section, in file order."""
+    marks = heading_marks(lines)
+    ends = [idx for idx, _ in marks[1:]] + [len(lines)]
+    return [(heading, start, end) for (start, heading), end in zip(marks, ends)]
+
+
+def find_section(lines: list[str], heading: str) -> tuple[int, int] | None:
+    """Span (heading line index, end exclusive) of the first section with this heading."""
+    for name, start, end in section_spans(lines):
+        if name == heading:
+            return start, end
+    return None
 
 
 def extract_sections(text: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
@@ -621,37 +696,16 @@ def extract_sections(text: str) -> tuple[list[str], list[tuple[str, list[str]]]]
 
     Code-fence aware so ## headings inside fenced code blocks are ignored.
     """
-    header_lines: list[str] = []
-    sections: list[tuple[str, list[str]]] = []
-    in_fence = False
-    current_heading: str | None = None
-    current_body: list[str] = []
-
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith("```"):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("## "):
-            if current_heading is not None:
-                sections.append((current_heading, current_body))
-            current_heading = line[3:].strip()
-            current_body = []
-        elif current_heading is None:
-            header_lines.append(line)
-        else:
-            current_body.append(line)
-
-    if current_heading is not None:
-        sections.append((current_heading, current_body))
-    return header_lines, sections
+    lines = text.splitlines()
+    spans = section_spans(lines)
+    header_end = spans[0][1] if spans else len(lines)
+    return lines[:header_end], [(name, lines[start + 1 : end]) for name, start, end in spans]
 
 
 def get_section_lines(text: str, heading: str) -> list[str] | None:
-    _, sections = extract_sections(text)
-    for name, body in sections:
-        if name == heading:
-            return body
-    return None
+    lines = text.splitlines()
+    span = find_section(lines, heading)
+    return None if span is None else lines[span[0] + 1 : span[1]]
 
 
 def has_section(text: str, heading: str) -> bool:
@@ -725,14 +779,7 @@ def normalize_contract_for_diff(text: str) -> str:
 
 
 def detect_artifact_kind(path: Path) -> str:
-    mapping = {
-        "spec.md": "spec",
-        "plan.md": "plan",
-        "bug.md": "bug",
-        "review.md": "review",
-        "execution.md": "execution",
-    }
-    kind = mapping.get(path.name)
+    kind = ARTIFACT_FILES.get(path.name)
     if not kind:
         raise SddError(f"Unsupported artifact file: {path.name}")
     return kind
@@ -751,13 +798,13 @@ def resolve_target_path(root: Path, raw_target: str) -> Path:
     matches: list[Path] = []
     for subdir in ITEM_DIRS:
         base = root / ".sdd" / subdir
-        if not base.exists() and not base.is_symlink():
+        if not present(base):
             continue
         resolved_base = ensure_within_root(root, base)
         if not resolved_base.is_dir():
             continue
         exact = resolved_base / raw_target
-        if exact.exists() or exact.is_symlink():
+        if present(exact):
             matches.append(ensure_within_root(root, exact))
             continue
         if ITEM_ID_RE.match(raw_target):
@@ -784,12 +831,12 @@ def resolve_contract_file(root: Path, raw_target: str) -> tuple[Path, str]:
     """Resolve target to a contract file (spec.md, plan.md, or bug.md) inside root."""
     resolved = resolve_target_path(root, raw_target)
     holder = resolved if resolved.is_dir() else resolved.parent
-    if holder.parent.name == "changes":
+    if holder.parent.name == KINDS["change"].subdir:
         raise SddError("'sdd state' does not apply to a change record (nothing to approve).")
     if resolved.is_dir():
-        for fname in ("spec.md", "bug.md"):
+        for fname in ITEM_CONTRACT_FILES:
             cand = resolved / fname
-            if cand.exists() or cand.is_symlink():
+            if present(cand):
                 file_path = ensure_within_root(root, cand)
                 return file_path, detect_artifact_kind(file_path)
         raise SddError(f"No spec.md or bug.md found in directory: {resolved.relative_to(root)}")
@@ -969,11 +1016,118 @@ def infer_workflow_folder(root: Path, resolved: Path) -> tuple[Path, str]:
     """Determine (workflow_folder, flow_kind ['feature' | 'bug' | 'change']) from a file or folder."""
     folder = resolved if resolved.is_dir() else resolved.parent
     folder = ensure_within_root(root, folder)
-    if folder.parent.name == "changes":
+    if folder.parent.name == KINDS["change"].subdir:
         return folder, "change"
-    if (folder / "bug.md").exists() or folder.parent.name == "bugs":
+    if (folder / KINDS["bug"].artifact).exists() or folder.parent.name == KINDS["bug"].subdir:
         return folder, "bug"
     return folder, "feature"
+
+
+def stage_artifact_names(stage: str, flow_kind: str, folder: Path) -> list[str]:
+    """Files of the item folder a stage validates besides the target itself."""
+    if flow_kind == "change":
+        return ["execution.md"]
+    names = ["spec.md" if flow_kind == "feature" else "bug.md"]
+    if flow_kind == "feature" and stage in ("plan", "code", "review") and (folder / "plan.md").exists():
+        names.append("plan.md")
+    if stage == "review" and (folder / "execution.md").exists():
+        names.append("execution.md")
+    return names
+
+
+def collect_check_artifacts(
+    root: Path, resolved: Path, folder: Path, flow_kind: str, stage: str | None
+) -> list[Path]:
+    """The artifact files `check` validates: the target, plus the stage's own files of its folder."""
+    execution_file = folder / "execution.md"
+    paths: list[Path] = []
+    if resolved.is_file():
+        paths.append(resolved)
+    elif flow_kind == "change":
+        if not execution_file.is_file():
+            raise SddError(f"No execution.md found in change record: {resolved.relative_to(root)}")
+        paths.append(ensure_within_root(root, execution_file))
+    else:
+        paths.extend(ensure_within_root(root, resolved / name) for name in FOLDER_CONTRACT_FILES if present(resolved / name))
+        if not paths:
+            raise SddError(f"No SDD contract artifacts found in: {resolved.relative_to(root)}")
+
+    if stage is not None:
+        for name in stage_artifact_names(stage, flow_kind, folder):
+            if present(folder / name):
+                candidate = ensure_within_root(root, folder / name)
+                if candidate not in paths:
+                    paths.append(candidate)
+    return paths
+
+
+def stage_errors(stage: str, flow_kind: str, by_kind: dict[str, dict[str, Any]], target_rel: str) -> list[dict[str, str]]:
+    """Stage preconditions on the artifacts already validated (the one place that knows them)."""
+    errors: list[dict[str, str]] = []
+
+    def fail(code: str, artifact: str, message: str) -> None:
+        errors.append({"code": code, "artifact": artifact, "message": message})
+
+    def missing(message: str) -> None:
+        fail("STAGE_PRECONDITION_FAILED", target_rel, message)
+
+    def inactive(key: str) -> None:
+        status = by_kind[key]["status"]
+        if status in BLOCKED_STATUSES:
+            fail("STAGE_PRECONDITION_FAILED", by_kind[key]["path"], f"Cannot proceed in stage '{stage}' while {key}.md is '{status}'.")
+
+    def approved(key: str) -> None:
+        status = by_kind[key]["status"]
+        if status != "approved":
+            fail("UPSTREAM_NOT_APPROVED", by_kind[key]["path"], f"Stage '{stage}' requires {key}.md Status 'approved' (found '{status}').")
+
+    if flow_kind == "change":
+        if stage not in ("code", "review"):
+            missing(f"Stage '{stage}' does not apply to a change record (use 'code' or 'review').")
+    elif stage in ("spec", "bug"):
+        wanted, key = ("feature", "spec") if stage == "spec" else ("bug", "bug")
+        if flow_kind != wanted or key not in by_kind:
+            missing(f"Stage '{stage}' requires a {wanted} folder with {key}.md.")
+        else:
+            inactive(key)
+    elif stage == "plan":
+        if flow_kind != "feature" or "spec" not in by_kind:
+            missing("Stage 'plan' requires an approved spec.md.")
+        else:
+            approved("spec")
+            if "plan" in by_kind:
+                inactive("plan")
+    else:
+        key = "spec" if flow_kind == "feature" else "bug"
+        if key not in by_kind:
+            missing(f"Stage '{stage}' requires an approved {key}.md.")
+        else:
+            approved(key)
+        if flow_kind == "feature" and "plan" in by_kind:
+            approved("plan")
+    return errors
+
+
+def instruction_errors(flow_kind: str, execution_text: str, rounds: list[tuple[int, list[str]]], exec_rel: str) -> list[dict[str, str]]:
+    """A change record or the latest round needs at least one filled I-NN item."""
+    if flow_kind == "change":
+        lines: list[str] | None = get_section_lines(execution_text, "Instruction") or []
+    else:
+        lines = rounds[-1][1] if rounds else None
+    if lines is None or filled_instruction_items(lines) > 0:
+        return []
+    return [
+        {
+            "code": "INSTRUCTION_MISSING",
+            "artifact": exec_rel,
+            "message": "The instruction is missing or empty: record at least one filled '- **I-NN:**' item.",
+        }
+    ]
+
+
+def is_round_warning(err: dict[str, str]) -> bool:
+    """In round mode, approval failures (and a missing `Branch` header) only warn."""
+    return err["code"] in ROUND_WARNING_CODES or (err["code"] == "MISSING_HEADER" and "'Branch'" in err["message"])
 
 
 def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
@@ -988,60 +1142,19 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     rounds = round_entries(execution_text) if flow_kind != "change" else []
     round_mode = flow_kind != "change" and (bool(getattr(args, "round", False)) or bool(rounds))
 
-    artifacts_to_check: list[Path] = []
-    if resolved.is_file():
-        artifacts_to_check.append(resolved)
-    elif flow_kind == "change":
-        if not execution_file.is_file():
-            raise SddError(f"No execution.md found in change record: {resolved.relative_to(root)}")
-        artifacts_to_check.append(ensure_within_root(root, execution_file))
-    else:
-        for fname in ("spec.md", "plan.md", "bug.md"):
-            cand = resolved / fname
-            if cand.exists() or cand.is_symlink():
-                artifacts_to_check.append(ensure_within_root(root, cand))
-        if not artifacts_to_check:
-            raise SddError(f"No SDD contract artifacts found in: {resolved.relative_to(root)}")
-
-    # When --stage is given, ensure all relevant folder artifacts are also checked.
-    if stage is not None:
-        stage_files: list[str] = []
-        if flow_kind == "change":
-            stage_files.append("execution.md")
-        elif flow_kind == "feature":
-            stage_files.append("spec.md")
-            if stage in ("plan", "code", "review") and (folder / "plan.md").exists():
-                stage_files.append("plan.md")
-            if stage == "review" and (folder / "execution.md").exists():
-                stage_files.append("execution.md")
-        else:
-            stage_files.append("bug.md")
-            if stage == "review" and (folder / "execution.md").exists():
-                stage_files.append("execution.md")
-
-        existing_set = set(artifacts_to_check)
-        for fname in stage_files:
-            cand = folder / fname
-            if cand.exists() or cand.is_symlink():
-                c_res = ensure_within_root(root, cand)
-                if c_res not in existing_set:
-                    artifacts_to_check.append(c_res)
-                    existing_set.add(c_res)
-
     summaries: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     by_kind: dict[str, dict[str, Any]] = {}
-
-    for path in artifacts_to_check:
+    for path in collect_check_artifacts(root, resolved, folder, flow_kind, stage):
         summary, art_errors = validate_artifact_file(root, path)
         summaries.append(summary)
         by_kind[summary["kind"]] = summary
         errors.extend(art_errors)
 
-    # Round mode: blocked and cancelled items still block the round.
-    if round_mode:
+    target_rel = resolved.relative_to(root).as_posix()
+    if round_mode:  # blocked and cancelled items still block the round
         for key in ("spec", "plan", "bug"):
-            if key in by_kind and by_kind[key]["status"] in ("blocked", "cancelled"):
+            if key in by_kind and by_kind[key]["status"] in BLOCKED_STATUSES:
                 errors.append(
                     {
                         "code": "STAGE_PRECONDITION_FAILED",
@@ -1049,165 +1162,23 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
                         "message": f"Cannot start a round while {key}.md is '{by_kind[key]['status']}'.",
                     }
                 )
-
-    # Stage precondition checks
-    if stage is not None and flow_kind == "change":
-        if stage not in ("code", "review"):
-            errors.append(
-                {
-                    "code": "STAGE_PRECONDITION_FAILED",
-                    "artifact": resolved.relative_to(root).as_posix(),
-                    "message": f"Stage '{stage}' does not apply to a change record (use 'code' or 'review').",
-                }
-            )
-    elif stage is not None:
-        if stage == "spec":
-            if flow_kind != "feature" or "spec" not in by_kind:
-                errors.append(
-                    {
-                        "code": "STAGE_PRECONDITION_FAILED",
-                        "artifact": resolved.relative_to(root).as_posix(),
-                        "message": "Stage 'spec' requires a feature folder with spec.md.",
-                    }
-                )
-            else:
-                st = by_kind["spec"]["status"]
-                if st in ("blocked", "cancelled"):
-                    errors.append(
-                        {
-                            "code": "STAGE_PRECONDITION_FAILED",
-                            "artifact": by_kind["spec"]["path"],
-                            "message": f"Cannot proceed in stage 'spec' while spec.md is '{st}'.",
-                        }
-                    )
-        elif stage == "bug":
-            if flow_kind != "bug" or "bug" not in by_kind:
-                errors.append(
-                    {
-                        "code": "STAGE_PRECONDITION_FAILED",
-                        "artifact": resolved.relative_to(root).as_posix(),
-                        "message": "Stage 'bug' requires a bug folder with bug.md.",
-                    }
-                )
-            else:
-                st = by_kind["bug"]["status"]
-                if st in ("blocked", "cancelled"):
-                    errors.append(
-                        {
-                            "code": "STAGE_PRECONDITION_FAILED",
-                            "artifact": by_kind["bug"]["path"],
-                            "message": f"Cannot proceed in stage 'bug' while bug.md is '{st}'.",
-                        }
-                    )
-        elif stage == "plan":
-            if flow_kind != "feature" or "spec" not in by_kind:
-                errors.append(
-                    {
-                        "code": "STAGE_PRECONDITION_FAILED",
-                        "artifact": resolved.relative_to(root).as_posix(),
-                        "message": "Stage 'plan' requires an approved spec.md.",
-                    }
-                )
-            else:
-                spec_st = by_kind["spec"]["status"]
-                if spec_st != "approved":
-                    errors.append(
-                        {
-                            "code": "UPSTREAM_NOT_APPROVED",
-                            "artifact": by_kind["spec"]["path"],
-                            "message": f"Stage 'plan' requires spec.md Status 'approved' (found '{spec_st}').",
-                        }
-                    )
-                if "plan" in by_kind and by_kind["plan"]["status"] in ("blocked", "cancelled"):
-                    errors.append(
-                        {
-                            "code": "STAGE_PRECONDITION_FAILED",
-                            "artifact": by_kind["plan"]["path"],
-                            "message": f"Cannot proceed in stage 'plan' while plan.md is '{by_kind['plan']['status']}'.",
-                        }
-                    )
-        elif stage in ("code", "review"):
-            if flow_kind == "feature":
-                if "spec" not in by_kind:
-                    errors.append(
-                        {
-                            "code": "STAGE_PRECONDITION_FAILED",
-                            "artifact": resolved.relative_to(root).as_posix(),
-                            "message": f"Stage '{stage}' requires an approved spec.md.",
-                        }
-                    )
-                elif by_kind["spec"]["status"] != "approved":
-                    errors.append(
-                        {
-                            "code": "UPSTREAM_NOT_APPROVED",
-                            "artifact": by_kind["spec"]["path"],
-                            "message": f"Stage '{stage}' requires spec.md Status 'approved' (found '{by_kind['spec']['status']}').",
-                        }
-                    )
-                if "plan" in by_kind and by_kind["plan"]["status"] != "approved":
-                    errors.append(
-                        {
-                            "code": "UPSTREAM_NOT_APPROVED",
-                            "artifact": by_kind["plan"]["path"],
-                            "message": f"Stage '{stage}' requires plan.md Status 'approved' (found '{by_kind['plan']['status']}').",
-                        }
-                    )
-            else:
-                if "bug" not in by_kind:
-                    errors.append(
-                        {
-                            "code": "STAGE_PRECONDITION_FAILED",
-                            "artifact": resolved.relative_to(root).as_posix(),
-                            "message": f"Stage '{stage}' requires an approved bug.md.",
-                        }
-                    )
-                elif by_kind["bug"]["status"] != "approved":
-                    errors.append(
-                        {
-                            "code": "UPSTREAM_NOT_APPROVED",
-                            "artifact": by_kind["bug"]["path"],
-                            "message": f"Stage '{stage}' requires bug.md Status 'approved' (found '{by_kind['bug']['status']}').",
-                        }
-                    )
-
-    # Instruction gate: a change record or the latest round needs a filled I-NN item.
+    if stage is not None:
+        errors.extend(stage_errors(stage, flow_kind, by_kind, target_rel))
     if stage in ("code", "review") and execution_text:
-        exec_rel = execution_file.relative_to(root).as_posix()
-        instruction_lines: list[str] | None = None
-        if flow_kind == "change":
-            instruction_lines = get_section_lines(execution_text, "Instruction") or []
-        elif rounds:
-            instruction_lines = rounds[-1][1]
-        if instruction_lines is not None and filled_instruction_items(instruction_lines) == 0:
-            errors.append(
-                {
-                    "code": "INSTRUCTION_MISSING",
-                    "artifact": exec_rel,
-                    "message": "The instruction is missing or empty: record at least one filled '- **I-NN:**' item.",
-                }
-            )
+        errors.extend(instruction_errors(flow_kind, execution_text, rounds, execution_file.relative_to(root).as_posix()))
 
-    warnings: list[dict[str, str]] = []
-    if round_mode:
-        def is_round_warning(err: dict[str, str]) -> bool:
-            if err["code"] in ROUND_WARNING_CODES:
-                return True
-            return err["code"] == "MISSING_HEADER" and "'Branch'" in err["message"]
-
-        warnings = [e for e in errors if is_round_warning(e)]
-        errors = [e for e in errors if not is_round_warning(e)]
-
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "ok": len(errors) == 0,
-        "command": "check",
-        "target": resolved.relative_to(root).as_posix(),
-        "stage": stage,
-        "round": round_mode,
-        "artifacts": summaries,
-        "errors": errors,
-        "warnings": warnings,
-    }
+    warnings = [e for e in errors if round_mode and is_round_warning(e)]
+    errors = [e for e in errors if e not in warnings]
+    return make_payload(
+        "check",
+        ok=not errors,
+        target=target_rel,
+        stage=stage,
+        round=round_mode,
+        artifacts=summaries,
+        errors=errors,
+        warnings=warnings,
+    )
 
 
 def update_artifact_header(
@@ -1220,14 +1191,8 @@ def update_artifact_header(
 ) -> str:
     """Update only Status, Approved commit, and Blocked header lines before the first ## heading."""
     lines = text.splitlines()
-    first_section_idx = len(lines)
-    in_fence = False
-    for idx, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("## "):
-            first_section_idx = idx
-            break
+    marks = heading_marks(lines)
+    first_section_idx = marks[0][0] if marks else len(lines)
 
     header = lines[:first_section_idx]
     body = lines[first_section_idx:]
@@ -1283,33 +1248,18 @@ def update_artifact_header(
 def append_status_history(text: str, entry: str) -> str:
     """Append a permanent bullet entry to ## Status history (creating the section if absent)."""
     lines = text.splitlines()
-    in_fence = False
-    hist_start: int | None = None
-    hist_end = len(lines)
-
-    for idx, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("## "):
-            heading = line[3:].strip()
-            if hist_start is None and heading == "Status history":
-                hist_start = idx
-            elif hist_start is not None:
-                hist_end = idx
-                break
-
-    if hist_start is None:
+    span = find_section(lines, "Status history")
+    if span is None:
         trimmed = list(lines)
         while trimmed and trimmed[-1].strip() == "":
             trimmed.pop()
         trimmed.extend(["", "## Status history", "", entry])
         return "\n".join(trimmed) + "\n"
 
-    insert_at = hist_end
-    while insert_at > hist_start + 1 and lines[insert_at - 1].strip() == "":
+    start, insert_at = span
+    while insert_at > start + 1 and lines[insert_at - 1].strip() == "":
         insert_at -= 1
-    new_lines = lines[:insert_at] + [entry] + lines[insert_at:]
-    return "\n".join(new_lines) + "\n"
+    return "\n".join(lines[:insert_at] + [entry] + lines[insert_at:]) + "\n"
 
 
 def last_history_kind(text: str) -> str | None:
@@ -1328,6 +1278,177 @@ def last_history_kind(text: str) -> str | None:
     return None
 
 
+@dataclass
+class StateContext:
+    """What every status transition needs about the contract it changes."""
+
+    root: Path
+    apply: bool
+    path: Path
+    rel: str
+    kind: str
+    text: str
+    current: str
+    item_id: str
+    approved_commit: str | None
+    blocked_reason: str | None
+    return_to: str | None
+    reason: str
+    target_return_to: str
+
+    def result(self, to_status: str, **fields: Any) -> dict[str, Any]:
+        """Common result of a transition; `fields` override the defaults (`changed`, commits, index)."""
+        base: dict[str, Any] = {
+            "applied": self.apply,
+            "changed": True,
+            "artifact": self.rel,
+            "from_status": self.current,
+            "to_status": to_status,
+            "approved_commit": None,
+            "approval_commit": None,
+            "c1_created": False,
+            "index_updated": False,
+        }
+        return make_payload("state", **{**base, **fields})
+
+    def unchanged(self) -> dict[str, Any]:
+        return self.result(self.current, changed=False, approved_commit=self.approved_commit)
+
+    def write(self, new_text: str) -> bool:
+        """Write the contract (with `--apply`) and refresh the generated index; returns whether it changed."""
+        if not self.apply:
+            return False
+        self.path.write_text(new_text, encoding="utf-8")
+        if self.kind == "spec":
+            return sync_index(self.root, apply=True)[1]
+        return False
+
+
+def verified_approval(ctx: StateContext) -> None:
+    """An approved contract must carry an intact Approved commit."""
+    if not ctx.approved_commit:
+        raise SddError(f"{ctx.rel} has Status 'approved' but is missing 'Approved commit'.")
+    ok, _, err_msg = check_post_approval_integrity(ctx.root, ctx.path, ctx.approved_commit, ctx.text)
+    if not ok:
+        raise SddError(err_msg or "Approved contract integrity check failed.")
+
+
+def transition_resume(ctx: StateContext) -> dict[str, Any]:
+    if ctx.current != "blocked":
+        if ctx.current != "cancelled" and last_history_kind(ctx.text) == "resumed":
+            return ctx.unchanged()
+        raise SddError(f"Cannot resume {ctx.rel}: current Status is '{ctx.current}', not 'blocked'.")
+
+    # Restore approved only while the contract body still matches its Approved commit.
+    intact = bool(ctx.approved_commit) and check_post_approval_integrity(ctx.root, ctx.path, ctx.approved_commit or "", ctx.text)[0]
+    to_status = "approved" if intact else PRE_APPROVAL_DEFAULT[ctx.kind]
+    restored_commit = ctx.approved_commit if intact else None
+    return_stage = ctx.return_to or ctx.kind
+    updated = update_artifact_header(ctx.text, new_status=to_status, approved_commit=restored_commit, blocked_line=None)
+    updated = append_status_history(
+        updated,
+        f"- **{datetime.date.today().isoformat()} — resumed:** blocker cleared; restored status {to_status}; return to {return_stage}",
+    )
+    return ctx.result(to_status, return_to=return_stage, approved_commit=restored_commit, index_updated=ctx.write(updated))
+
+
+def transition_blocked(ctx: StateContext) -> dict[str, Any]:
+    if ctx.current == "blocked":
+        if ctx.reason and ctx.reason != (ctx.blocked_reason or ""):
+            raise SddError(
+                f"{ctx.rel} is already blocked with reason '{ctx.blocked_reason}'; resume before changing block metadata."
+            )
+        if ctx.target_return_to and ctx.target_return_to != (ctx.return_to or ""):
+            raise SddError(
+                f"{ctx.rel} is already blocked with Return to '{ctx.return_to}'; resume before changing block metadata."
+            )
+        return ctx.unchanged()
+    if not ctx.reason:
+        raise SddError("Transitioning to 'blocked' requires --reason <text>.")
+    if ctx.target_return_to not in RETURN_STAGES:
+        raise SddError(f"Transitioning to 'blocked' requires --return-to in {sorted(RETURN_STAGES)}.")
+    was_approved = ctx.current == "approved"
+    updated = update_artifact_header(
+        ctx.text,
+        new_status="blocked",
+        keep_approved_commit=was_approved,
+        blocked_line=f"**Blocked:** {ctx.reason} · **Return to:** {ctx.target_return_to}",
+    )
+    updated = append_status_history(
+        updated,
+        f"- **{datetime.date.today().isoformat()} — blocked:** {ctx.reason} · **Return to:** {ctx.target_return_to}",
+    )
+    return ctx.result(
+        "blocked",
+        reason=ctx.reason,
+        return_to=ctx.target_return_to,
+        approved_commit=ctx.approved_commit if was_approved else None,
+        index_updated=ctx.write(updated),
+    )
+
+
+def transition_cancelled(ctx: StateContext) -> dict[str, Any]:
+    if ctx.current == "cancelled":
+        return ctx.unchanged()
+    if not ctx.reason:
+        raise SddError("Transitioning to 'cancelled' requires --reason <text>.")
+    updated = update_artifact_header(ctx.text, new_status="cancelled", approved_commit=None, blocked_line=None)
+    updated = append_status_history(updated, f"- **{datetime.date.today().isoformat()} — cancelled:** {ctx.reason}")
+    return ctx.result("cancelled", reason=ctx.reason, index_updated=ctx.write(updated))
+
+
+def transition_pre_approval(ctx: StateContext, requested: str) -> dict[str, Any]:
+    """Back to `proposed` / `decision pending` (spec) or `open` (an approved bug)."""
+    reverting_bug = requested == "open" and ctx.kind == "bug" and ctx.current == "approved"
+    spec_move = requested in ("proposed", "decision pending") and ctx.kind == "spec" and ctx.current in ("proposed", "decision pending", "approved")
+    if not (reverting_bug or spec_move):
+        raise SddError(f"Invalid transition for {ctx.kind}: '{ctx.current}' -> '{requested}'.")
+    updated = update_artifact_header(ctx.text, new_status=requested, approved_commit=None, blocked_line=None)
+    return ctx.result(requested, index_updated=ctx.write(updated))
+
+
+def commit_paths(root: Path, paths: list[str], message: str, what: str) -> str:
+    """Stage and commit only these paths locally; returns the new short SHA."""
+    git_output(run_git(root, ["add", "--", *paths]), f"stage {', '.join(paths)} for {what}")
+    git_output(run_git(root, ["commit", "--only", "-m", message, "--", *paths]), f"commit {what} for {paths[0]}")
+    return short_head(root)
+
+
+def transition_approved(ctx: StateContext) -> dict[str, Any]:
+    allowed_from = {"proposed", "decision pending"} if ctx.kind == "spec" else {"open"}
+    if ctx.current not in allowed_from:
+        raise SddError(
+            f"Cannot transition {ctx.rel} from '{ctx.current}' to 'approved'. Allowed from: {sorted(allowed_from)}."
+        )
+    # Readiness gates come before any write or Git commit.
+    if ctx.kind == "spec" and has_section(ctx.text, "Open items"):
+        raise SddError(f"Cannot approve {ctx.rel}: '## Open items' section is still present.")
+    if ctx.kind == "bug" and not bug_open_decisions_is_none(ctx.text):
+        raise SddError(f"Cannot approve {ctx.rel}: '## Open decisions' must be 'None'.")
+    ensure_git_repo(ctx.root)
+
+    # C1 is reused when the artifact is already cleanly committed.
+    dirty = git_output(run_git(ctx.root, ["status", "--porcelain", "--", ctx.rel]), f"check git status for {ctx.rel}")
+    tracked = run_git(ctx.root, ["log", "-n", "1", "--format=%h", "--", ctx.rel])
+    existing_c1 = tracked.stdout.strip() if tracked.returncode == 0 else ""
+    needs_c1 = bool(dirty) or not existing_c1
+    if not ctx.apply:
+        return ctx.result("approved", approved_commit=None if needs_c1 else existing_c1, c1_created=needs_c1)
+
+    c1_sha = commit_paths(ctx.root, [ctx.rel], f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
+
+    # C2: the approved header and, for a spec, the regenerated index travel in the same commit.
+    ctx.path.write_text(update_artifact_header(ctx.text, new_status="approved", approved_commit=c1_sha, blocked_line=None), encoding="utf-8")
+    paths = [ctx.rel]
+    if ctx.kind == "spec":
+        index_path, _ = sync_index(ctx.root, apply=True)
+        index_rel = index_path.relative_to(ctx.root).as_posix()
+        if run_git(ctx.root, ["status", "--porcelain", "--", index_rel]).stdout.strip():
+            paths.append(index_rel)
+    c2_sha = commit_paths(ctx.root, paths, f"docs({ctx.item_id}): approve {ctx.path.name}", "C2")
+    return ctx.result("approved", approved_commit=c1_sha, approval_commit=c2_sha, c1_created=needs_c1, index_updated=len(paths) > 1)
+
+
 def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     artifact_path, kind = resolve_contract_file(root, args.target)
@@ -1336,381 +1457,87 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
 
     valid_targets = set(CONTRACT_STATUSES[kind]) | {"resume"}
     if requested not in valid_targets:
-        allowed = ", ".join(sorted(valid_targets))
-        raise SddError(f"Invalid target status '{requested}' for {kind}. Allowed: {allowed}.")
+        raise SddError(f"Invalid target status '{requested}' for {kind}. Allowed: {', '.join(sorted(valid_targets))}.")
 
     text = artifact_path.read_text(encoding="utf-8")
     _, fields = parse_header_fields(text)
     current = fields.get("Status", "").strip()
     if current not in CONTRACT_STATUSES[kind]:
         raise SddError(f"Current Status '{current}' in {rel_posix} is invalid; fix headers first.")
-
-    item_id = fields.get("ID", artifact_path.parent.name).strip() or artifact_path.parent.name
-    approved_commit = fields.get("Approved commit", "").strip() or None
-    current_blocked = fields.get("Blocked", "").strip() or None
-    current_return_to = fields.get("Return to", "").strip() or None
-    today = datetime.date.today().isoformat()
-
-    # Validate required headers before any transition
     for req_key in REQUIRED_HEADERS[kind]:
         if not fields.get(req_key, "").strip():
             raise SddError(f"Missing required header '{req_key}' in {rel_posix}.")
 
-    # Determine transition & idempotency
+    ctx = StateContext(
+        root=root,
+        apply=bool(args.apply),
+        path=artifact_path,
+        rel=rel_posix,
+        kind=kind,
+        text=text,
+        current=current,
+        item_id=fields.get("ID", artifact_path.parent.name).strip() or artifact_path.parent.name,
+        approved_commit=fields.get("Approved commit", "").strip() or None,
+        blocked_reason=fields.get("Blocked", "").strip() or None,
+        return_to=fields.get("Return to", "").strip() or None,
+        reason=(args.reason or "").strip(),
+        target_return_to=(args.return_to or "").strip(),
+    )
+
     if requested == "resume":
-        if current != "blocked":
-            if current != "cancelled" and last_history_kind(text) == "resumed":
-                return {
-                    "schema_version": SCHEMA_VERSION,
-                    "ok": True,
-                    "command": "state",
-                    "applied": bool(args.apply),
-                    "changed": False,
-                    "artifact": rel_posix,
-                    "from_status": current,
-                    "to_status": current,
-                    "approved_commit": approved_commit,
-                    "approval_commit": None,
-                    "c1_created": False,
-                    "index_updated": False,
-                }
-            raise SddError(f"Cannot resume {rel_posix}: current Status is '{current}', not 'blocked'.")
-
-        # Decide whether to restore approved or revert to pre-approval
-        if approved_commit:
-            ok_diff, _, _ = check_post_approval_integrity(root, artifact_path, approved_commit, text)
-            if ok_diff:
-                to_status = "approved"
-                new_approved_commit = approved_commit
-            else:
-                to_status = PRE_APPROVAL_DEFAULT[kind]
-                new_approved_commit = None
-        else:
-            to_status = PRE_APPROVAL_DEFAULT[kind]
-            new_approved_commit = None
-
-        return_stage = current_return_to or ("spec" if kind == "spec" else "bug" if kind == "bug" else "plan")
-        updated_text = update_artifact_header(
-            text,
-            new_status=to_status,
-            approved_commit=new_approved_commit,
-            blocked_line=None,
-        )
-        updated_text = append_status_history(
-            updated_text,
-            f"- **{today} — resumed:** blocker cleared; restored status {to_status}; return to {return_stage}",
-        )
-        index_updated = False
-        if args.apply:
-            artifact_path.write_text(updated_text, encoding="utf-8")
-            if kind == "spec":
-                _, index_updated = sync_index(root, apply=True)
-
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "ok": True,
-            "command": "state",
-            "applied": bool(args.apply),
-            "changed": True,
-            "artifact": rel_posix,
-            "from_status": current,
-            "to_status": to_status,
-            "return_to": return_stage,
-            "approved_commit": new_approved_commit,
-            "approval_commit": None,
-            "c1_created": False,
-            "index_updated": index_updated,
-        }
-
-    # Cannot transition out of cancelled (except idempotent cancelled -> cancelled)
+        return transition_resume(ctx)
     if current == "cancelled" and requested != "cancelled":
         raise SddError(f"Cannot transition {rel_posix} from 'cancelled' to '{requested}'.")
-
-    # Idempotent same-state transitions
-    if current == requested:
+    if current == requested and requested not in ("blocked", "cancelled"):
         if requested == "approved":
-            if not approved_commit:
-                raise SddError(f"{rel_posix} has Status 'approved' but is missing 'Approved commit'.")
-            ok_diff, _, err_msg = check_post_approval_integrity(root, artifact_path, approved_commit, text)
-            if not ok_diff:
-                raise SddError(err_msg or "Approved contract integrity check failed.")
-        elif requested == "blocked":
-            if args.reason and args.reason.strip() != (current_blocked or ""):
-                raise SddError(
-                    f"{rel_posix} is already blocked with reason '{current_blocked}'; resume before changing block metadata."
-                )
-            if args.return_to and args.return_to.strip() != (current_return_to or ""):
-                raise SddError(
-                    f"{rel_posix} is already blocked with Return to '{current_return_to}'; resume before changing block metadata."
-                )
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "ok": True,
-            "command": "state",
-            "applied": bool(args.apply),
-            "changed": False,
-            "artifact": rel_posix,
-            "from_status": current,
-            "to_status": current,
-            "approved_commit": approved_commit,
-            "approval_commit": None,
-            "c1_created": False,
-            "index_updated": False,
-        }
-
-    # Non-noop transitions
+            verified_approval(ctx)
+        return ctx.unchanged()
     if requested == "blocked":
-        reason = (args.reason or "").strip()
-        return_to = (args.return_to or "").strip()
-        if not reason:
-            raise SddError("Transitioning to 'blocked' requires --reason <text>.")
-        if return_to not in RETURN_STAGES:
-            raise SddError(
-                f"Transitioning to 'blocked' requires --return-to in {sorted(RETURN_STAGES)}."
-            )
-        updated_text = update_artifact_header(
-            text,
-            new_status="blocked",
-            keep_approved_commit=(current == "approved"),
-            blocked_line=f"**Blocked:** {reason} · **Return to:** {return_to}",
-        )
-        updated_text = append_status_history(
-            updated_text,
-            f"- **{today} — blocked:** {reason} · **Return to:** {return_to}",
-        )
-        index_updated = False
-        if args.apply:
-            artifact_path.write_text(updated_text, encoding="utf-8")
-            if kind == "spec":
-                _, index_updated = sync_index(root, apply=True)
-
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "ok": True,
-            "command": "state",
-            "applied": bool(args.apply),
-            "changed": True,
-            "artifact": rel_posix,
-            "from_status": current,
-            "to_status": "blocked",
-            "reason": reason,
-            "return_to": return_to,
-            "approved_commit": approved_commit if current == "approved" else None,
-            "approval_commit": None,
-            "c1_created": False,
-            "index_updated": index_updated,
-        }
-
+        return transition_blocked(ctx)
     if requested == "cancelled":
-        reason = (args.reason or "").strip()
-        if not reason:
-            raise SddError("Transitioning to 'cancelled' requires --reason <text>.")
-        updated_text = update_artifact_header(
-            text,
-            new_status="cancelled",
-            approved_commit=None,
-            blocked_line=None,
-        )
-        updated_text = append_status_history(
-            updated_text,
-            f"- **{today} — cancelled:** {reason}",
-        )
-        index_updated = False
-        if args.apply:
-            artifact_path.write_text(updated_text, encoding="utf-8")
-            if kind == "spec":
-                _, index_updated = sync_index(root, apply=True)
-
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "ok": True,
-            "command": "state",
-            "applied": bool(args.apply),
-            "changed": True,
-            "artifact": rel_posix,
-            "from_status": current,
-            "to_status": "cancelled",
-            "reason": reason,
-            "approved_commit": None,
-            "approval_commit": None,
-            "c1_created": False,
-            "index_updated": index_updated,
-        }
-
-    revert_bug = requested == "open" and kind == "bug" and current == "approved"
-    if requested in ("proposed", "decision pending") or revert_bug:
-        if not revert_bug and (kind != "spec" or current not in ("proposed", "decision pending", "approved")):
-            raise SddError(f"Invalid transition for {kind}: '{current}' -> '{requested}'.")
-        updated_text = update_artifact_header(
-            text,
-            new_status=requested,
-            approved_commit=None,
-            blocked_line=None,
-        )
-        index_updated = False
-        if args.apply:
-            artifact_path.write_text(updated_text, encoding="utf-8")
-            if kind == "spec":
-                _, index_updated = sync_index(root, apply=True)
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "ok": True,
-            "command": "state",
-            "applied": bool(args.apply),
-            "changed": True,
-            "artifact": rel_posix,
-            "from_status": current,
-            "to_status": requested,
-            "approved_commit": None,
-            "approval_commit": None,
-            "c1_created": False,
-            "index_updated": index_updated,
-        }
-
-    if requested == "open":
-        raise SddError(f"Invalid transition for {kind}: '{current}' -> 'open'.")
-
+        return transition_cancelled(ctx)
     if requested == "approved":
-        allowed_from = {"proposed", "decision pending"} if kind == "spec" else {"open"}
-        if current not in allowed_from:
-            raise SddError(
-                f"Cannot transition {rel_posix} from '{current}' to 'approved'. Allowed from: {sorted(allowed_from)}."
-            )
-
-        # Enforce readiness gates before any write or Git commit
-        if kind == "spec" and has_section(text, "Open items"):
-            raise SddError(
-                f"Cannot approve {rel_posix}: '## Open items' section is still present."
-            )
-        if kind == "bug" and not bug_open_decisions_is_none(text):
-            raise SddError(
-                f"Cannot approve {rel_posix}: '## Open decisions' must be 'None'."
-            )
-
-        git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
-        if git_check.returncode != 0 or git_check.stdout.strip() != "true":
-            raise SddError(f"Not a Git repository: {root}")
-
-        # Determine if C1 needs to be created or can be reused
-        porcelain = run_git(root, ["status", "--porcelain", "--", rel_posix])
-        if porcelain.returncode != 0:
-            raise SddError(f"Failed to check git status for {rel_posix}: {porcelain.stderr.strip()}")
-        tracked_log = run_git(root, ["log", "-n", "1", "--format=%h", "--", rel_posix])
-        existing_c1 = tracked_log.stdout.strip() if tracked_log.returncode == 0 else ""
-        needs_c1 = bool(porcelain.stdout.strip()) or not existing_c1
-
-        if not args.apply:
-            return {
-                "schema_version": SCHEMA_VERSION,
-                "ok": True,
-                "command": "state",
-                "applied": False,
-                "changed": True,
-                "artifact": rel_posix,
-                "from_status": current,
-                "to_status": "approved",
-                "approved_commit": None if needs_c1 else existing_c1,
-                "approval_commit": None,
-                "c1_created": needs_c1,
-                "index_updated": False,
-            }
-
-        # Step C1: stage and commit ONLY the target artifact if dirty or untracked
-        if needs_c1:
-            add_c1 = run_git(root, ["add", "--", rel_posix])
-            if add_c1.returncode != 0:
-                raise SddError(f"Failed to stage {rel_posix} for C1: {add_c1.stderr.strip()}")
-            c1_msg = f"docs({item_id}): finalize {artifact_path.name}"
-            commit_c1 = run_git(root, ["commit", "--only", "-m", c1_msg, "--", rel_posix])
-            if commit_c1.returncode != 0:
-                raise SddError(
-                    f"Failed to commit C1 for {rel_posix}: {commit_c1.stderr.strip() or commit_c1.stdout.strip()}"
-                )
-            c1_sha = run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
-        else:
-            c1_sha = existing_c1
-
-        # Step C2: update header only, stage and commit ONLY the target artifact
-        approved_text = update_artifact_header(
-            text,
-            new_status="approved",
-            approved_commit=c1_sha,
-            blocked_line=None,
-        )
-        artifact_path.write_text(approved_text, encoding="utf-8")
-
-        add_c2 = run_git(root, ["add", "--", rel_posix])
-        if add_c2.returncode != 0:
-            raise SddError(f"Failed to stage {rel_posix} for C2: {add_c2.stderr.strip()}")
-        c2_msg = f"docs({item_id}): approve {artifact_path.name}"
-        commit_c2 = run_git(root, ["commit", "--only", "-m", c2_msg, "--", rel_posix])
-        if commit_c2.returncode != 0:
-            raise SddError(
-                f"Failed to commit C2 for {rel_posix}: {commit_c2.stderr.strip() or commit_c2.stdout.strip()}"
-            )
-        c2_sha = run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
-
-        index_updated = False
-        if kind == "spec":
-            _, index_updated = sync_index(root, apply=True)
-
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "ok": True,
-            "command": "state",
-            "applied": True,
-            "changed": True,
-            "artifact": rel_posix,
-            "from_status": current,
-            "to_status": "approved",
-            "approved_commit": c1_sha,
-            "approval_commit": c2_sha,
-            "c1_created": needs_c1,
-            "index_updated": index_updated,
-        }
-
-    raise SddError(f"Unsupported transition: '{current}' -> '{requested}'.")
+        return transition_approved(ctx)
+    return transition_pre_approval(ctx, requested)
 
 
 def drop_section(text: str, heading: str) -> str:
-    """Remove one ## section (code-fence aware), keeping everything else."""
+    """Remove every section with this heading (code-fence aware), keeping everything else."""
     lines = text.splitlines()
-    out: list[str] = []
-    in_fence = False
-    skipping = False
-    for line in lines:
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("## "):
-            skipping = line[3:].strip() == heading
-        if not skipping:
-            out.append(line)
-    return "\n".join(out) + "\n"
+    dropped = {i for name, start, end in section_spans(lines) if name == heading for i in range(start, end)}
+    return "\n".join(line for i, line in enumerate(lines) if i not in dropped) + "\n"
 
 
 def render_new_execution(item_id: str, *, change: bool = False, base_commit: str | None = None) -> str:
     """Render execution.md from the template; the ## Instruction section is change-only."""
-    template_path = TEMPLATES_DIR / "execution.md"
-    if not template_path.is_file():
-        raise SddError(f"Template not found: {template_path}")
-    text = template_path.read_text(encoding="utf-8")
-    text = text.replace("NNN-name", item_id)
-    text = text.replace(
-        "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS",
-        "**Mode:** direct · **Status:** PENDING",
-    )
+    text = read_template("execution.md").replace(TEMPLATE_ID, item_id)
+    text = text.replace(TEMPLATE_MODE_STATUS, "**Mode:** direct · **Status:** PENDING")
     if not change:
         return drop_section(text, "Instruction")
     text = text.replace(
-        "- **Approved commit:** <C1-short-sha from spec.md, plan.md, or bug.md>",
+        f"- **Approved commit:** {TEMPLATE_APPROVED_COMMIT}",
         "- **Approved commit:** none",
     )
     if base_commit:
         text = text.replace(
-            "- **Base commit:** <short-sha before the first Code run>",
+            f"- **Base commit:** {TEMPLATE_BASE_COMMIT}",
             f"- **Base commit:** {base_commit}",
         )
     return text
+
+
+def bullet_block(ref_lines: list[str], label: str) -> list[str]:
+    """Stripped lines under the `- **<label>:**` bullet, up to the next `- **` bullet."""
+    block: list[str] = []
+    inside = False
+    for line in ref_lines:
+        stripped = line.strip()
+        if stripped.startswith("- **"):
+            inside = stripped.startswith(f"- **{label}:**")
+            continue
+        if inside:
+            block.append(stripped)
+    return block
 
 
 def parse_existing_references(text: str) -> tuple[str | None, list[str]]:
@@ -1720,32 +1547,22 @@ def parse_existing_references(text: str) -> tuple[str | None, list[str]]:
         return None, []
 
     existing_base: str | None = None
-    preserved_commits: list[str] = []
-    in_delivery = False
-
     for line in ref_lines:
         stripped = line.strip()
         if stripped.startswith("- **Base commit:**"):
-            in_delivery = False
             val = stripped[len("- **Base commit:**") :].strip()
             if val and not val.startswith("<") and SHA_RE.match(val):
                 existing_base = val
-            continue
-        if stripped.startswith("- **Delivery commits:**"):
-            in_delivery = True
-            continue
-        if stripped.startswith("- **"):
-            in_delivery = False
-            continue
-        if in_delivery and stripped.startswith("- "):
-            # Skip template placeholder or empty 'none' marker
-            if "<ID>" in stripped or "<short-sha" in stripped:
-                continue
-            if stripped.lower() in ("- none", "- none."):
-                continue
-            preserved_commits.append(f"  {stripped}")
 
-    return existing_base, preserved_commits
+    preserved = [
+        f"  {line}"
+        for line in bullet_block(ref_lines, "Delivery commits")
+        if line.startswith("- ")
+        and "<ID>" not in line
+        and "<short-sha" not in line
+        and line.lower() not in ("- none", "- none.")
+    ]
+    return existing_base, preserved
 
 
 def update_references_section(
@@ -1758,23 +1575,10 @@ def update_references_section(
 ) -> str:
     """Replace only the body of ## References in execution.md, preserving all other sections."""
     lines = text.splitlines()
-    in_fence = False
-    ref_start: int | None = None
-    ref_end = len(lines)
-
-    for idx, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("## "):
-            heading = line[3:].strip()
-            if ref_start is None and heading == "References":
-                ref_start = idx
-            elif ref_start is not None:
-                ref_end = idx
-                break
-
-    if ref_start is None:
+    span = find_section(lines, "References")
+    if span is None:
         raise SddError("execution.md is missing required '## References' section.")
+    ref_start, ref_end = span
 
     new_ref_body: list[str] = [
         "",
@@ -1811,29 +1615,16 @@ def sha_already_recorded(sha: str, recorded_shas: list[str]) -> bool:
 
 
 def parse_existing_changed_files(text: str) -> list[str]:
-    ref_lines = get_section_lines(text, "References") or []
-    files: list[str] = []
-    in_files = False
-    for line in ref_lines:
-        stripped = line.strip()
-        if stripped.startswith("- **Changed files:**"):
-            in_files = True
-            continue
-        if stripped.startswith("- **"):
-            in_files = False
-            continue
-        match = re.match(r"^- `([^`]+)`$", stripped)
-        if in_files and match and match.group(1) != "<relative/path>":
-            files.append(match.group(1))
-    return files
+    block = bullet_block(get_section_lines(text, "References") or [], "Changed files")
+    matches = (re.match(r"^- `([^`]+)`$", line) for line in block)
+    return [m.group(1) for m in matches if m and m.group(1) != "<relative/path>"]
 
 
 def locate_upstream_contract(folder: Path, flow_kind: str, root: Path) -> Path | None:
     names = ("plan.md", "spec.md") if flow_kind == "feature" else ("bug.md",)
     for fname in names:
-        cand = folder / fname
-        if cand.exists() or cand.is_symlink():
-            return ensure_within_root(root, cand)
+        if present(folder / fname):
+            return ensure_within_root(root, folder / fname)
     return None
 
 
@@ -1876,9 +1667,7 @@ def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
                 )
             approved_commit = header_commit
 
-    git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
-    if git_check.returncode != 0 or git_check.stdout.strip() != "true":
-        raise SddError(f"Not a Git repository: {root}")
+    ensure_git_repo(root)
 
     if approved_commit != "none":
         verify_app = run_git(root, ["rev-parse", "--verify", f"{approved_commit}^{{commit}}"])
@@ -2014,9 +1803,15 @@ def highest_round_in(text: str | None) -> int:
 
 
 def item_branch_name(folder: Path) -> str:
-    """Branch of the item itself (round 1): the one `sdd new` creates from the kind and the folder name."""
-    prefix = {"specs": "feature", "bugs": "fix", "changes": "change"}.get(folder.parent.name, "feature")
-    return validate_ref_name(f"{prefix}/{folder.name}")
+    """Branch of the item itself (round 1): the one recorded in its `Branch` header, else the usual pattern."""
+    kind = KINDS_BY_SUBDIR.get(folder.parent.name, KINDS["spec"])
+    header_file = folder / kind.artifact
+    if header_file.is_file():
+        _, fields = parse_header_fields(header_file.read_text(encoding="utf-8"))
+        recorded = fields.get("Branch", "").strip().strip("`").strip()
+        if recorded and not recorded.startswith("<"):
+            return validate_ref_name(recorded)
+    return validate_ref_name(f"{kind.branch_prefix}/{folder.name}")
 
 
 def entry_round(root: Path, refs: list[str], exec_rel: str) -> int:
@@ -2024,19 +1819,17 @@ def entry_round(root: Path, refs: list[str], exec_rel: str) -> int:
     return max([1] + [highest_round_in(git_file_at(root, ref, exec_rel)) for ref in refs])
 
 
-def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
+def round_situation(root: Path, raw_target: str, base: str | None, branch_name: str | None) -> dict[str, Any]:
     """Read-only consultation of the item's branches (only `git fetch origin` touches Git state)."""
-    base_branch = parse_integration_branch(read_project_context(root))
+    base_branch = resolve_base_branch(read_project_context(root), base)
     folder, _ = infer_workflow_folder(root, resolve_target_path(root, raw_target))
     if folder.parent.name not in ITEM_DIRS:
         raise SddError(f"'{raw_target}' is not an item folder under .sdd/specs, .sdd/bugs, or .sdd/changes.")
     ref = raw_target if ITEM_ID_RE.match(raw_target) and folder_matches_id(folder.name, raw_target) else folder.name
     folder_rel = folder.relative_to(root).as_posix()
 
-    git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
-    if git_check.returncode != 0 or git_check.stdout.strip() != "true":
-        raise SddError(f"Not a Git repository: {root}")
-    require_git_ok(run_git(root, ["fetch", "origin"]), "refresh origin")
+    ensure_git_repo(root)
+    git_output(run_git(root, ["fetch", "origin"]), "refresh origin")
     base_ref = f"origin/{base_branch}"
     if git_commit_sha(root, f"refs/remotes/{base_ref}") is None:
         raise SddError(f"Integration branch not found: {base_ref}")
@@ -2053,6 +1846,9 @@ def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
         if match and int(match.group(1)) > last_round:
             last_round, last_branch = int(match.group(1)), name
 
+    if branch_name:
+        last_branch = validate_ref_name(branch_name.strip())
+
     exec_rel = f"{folder_rel}/execution.md"
     last_refs = [r for r in (last_branch, f"origin/{last_branch}") if git_file_at(root, r, exec_rel) is not None]
     new_round = entry_round(root, [base_ref], exec_rel) + 1
@@ -2064,14 +1860,8 @@ def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
         "on_base": git_file_at(root, base_ref, folder_rel) is not None,
         "last_branch": last_branch,
         "continue": {"branch": last_branch, "next_round": entry_round(root, last_refs, exec_rel) + 1},
-        "new_branch": {"name": f"change/{ref}-r{new_round}", "start_point": base_ref, "next_round": new_round},
+        "new_branch": {"name": last_branch if branch_name else f"change/{ref}-r{new_round}", "start_point": base_ref, "next_round": new_round},
     }
-
-
-def require_git_ok(proc: subprocess.CompletedProcess[str], what: str) -> str:
-    if proc.returncode != 0:
-        raise SddError(f"Failed to {what}: {proc.stderr.strip() or proc.stdout.strip()}")
-    return proc.stdout.strip()
 
 
 def merge_or_abort(root: Path, ref: str) -> bool:
@@ -2085,7 +1875,7 @@ def merge_or_abort(root: Path, ref: str) -> bool:
 def apply_continue(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
     """Check out the item's last-round branch (the local one when it exists) and bring it up to date."""
     name = validate_ref_name(situation["continue"]["branch"])
-    require_git_ok(run_git(root, ["checkout", name]), f"check out '{name}'")
+    git_output(run_git(root, ["checkout", name]), f"check out '{name}'")
     sources = [validate_ref_name(situation["base_ref"])]
     if git_commit_sha(root, f"refs/remotes/origin/{name}"):
         sources.insert(0, f"origin/{name}")
@@ -2106,7 +1896,7 @@ def apply_new(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
         raise SddError(f"The item's folder is not on {new['start_point']}: use 'continue'.")
     name = validate_ref_name(new["name"])
     start_point = validate_ref_name(new["start_point"])
-    require_git_ok(run_git(root, ["checkout", "--no-track", "-b", name, start_point]), f"create branch '{name}'")
+    git_output(run_git(root, ["checkout", "--no-track", "-b", name, start_point]), f"create branch '{name}'")
     return {"branch": name, "action": "new", "start_point": start_point, "updated": True}
 
 
@@ -2134,23 +1924,14 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     choice = args.branch
     if choice is None and args.apply:
         raise SddError("'--apply' needs '--branch continue|new'.")
-    situation = round_situation(root, args.target)
-    payload: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "ok": True,
-        "command": "round",
-        "applied": False,
-        "choice": choice,
-        **situation,
-    }
+    situation = round_situation(root, args.target, args.base, args.branch_name)
+    payload = make_payload("round", applied=False, choice=choice, **situation)
     if choice is None or not args.apply:
         return payload
 
-    status_proc = run_git(root, ["status", "--porcelain"])
-    if status_proc.returncode != 0:
-        raise SddError(f"Unable to read git status: {status_proc.stderr.strip()}")
-    if status_proc.stdout.strip():
-        raise SddError("Working tree is dirty. Commit or stash changes before running 'sdd round --apply'.")
+    # Only a merge needs a clean tree; a new branch carries the user's changes along, and Git refuses when it cannot.
+    if choice == "continue" and git_output(run_git(root, ["status", "--porcelain"]), "read git status"):
+        raise SddError("Working tree is dirty. Commit or stash changes before running 'sdd round --branch continue --apply'.")
 
     result = apply_continue(root, situation) if choice == "continue" else apply_new(root, situation)
     payload["applied"] = True
@@ -2166,112 +1947,111 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     return payload
 
 
-def format_text(payload: dict[str, Any]) -> str:
-    cmd = payload.get("command")
-    if not payload.get("ok"):
-        errors = payload.get("errors") or ["Unknown error"]
-        out_lines: list[str] = []
-        for err in errors:
-            if isinstance(err, dict):
-                code = err.get("code", "ERROR")
-                art = err.get("artifact", "")
-                msg = err.get("message", "Unknown error")
-                prefix = f"ERROR [{code}] ({art}): " if art else f"ERROR [{code}]: "
-                out_lines.append(f"{prefix}{msg}")
-            else:
-                out_lines.append(f"ERROR: {err}")
-        return "\n".join(out_lines)
-
-    if cmd == "list":
-        lines: list[str] = []
-        items = payload.get("items", [])
-        if not items:
-            lines.append("No matching items.")
+def format_errors(payload: dict[str, Any]) -> str:
+    lines: list[str] = []
+    for err in payload.get("errors") or ["Unknown error"]:
+        if isinstance(err, dict):
+            art = err.get("artifact", "")
+            prefix = f"ERROR [{err.get('code', 'ERROR')}] ({art}): " if art else f"ERROR [{err.get('code', 'ERROR')}]: "
+            lines.append(f"{prefix}{err.get('message', 'Unknown error')}")
         else:
-            for item in items:
-                lines.append(
-                    f"{item['id']} [{item['kind']}] status={item['status']} "
-                    f"front={item['front']} — {item['title']}"
-                )
-        mode = "applied" if payload["applied"] else "dry-run"
-        lines.append(
-            f"index={payload['index_path']} ({mode}, changed={str(payload['changed']).lower()})"
+            lines.append(f"ERROR: {err}")
+    return "\n".join(lines)
+
+
+def mode_label(payload: dict[str, Any], done: str = "applied") -> str:
+    return done if payload["applied"] else "dry-run"
+
+
+def format_list(payload: dict[str, Any]) -> str:
+    items = payload.get("items", [])
+    lines = [
+        f"{item['id']} [{item['kind']}] status={item['status']} front={item['front']} — {item['title']}"
+        for item in items
+    ] or ["No matching items."]
+    lines.append(f"index={payload['index_path']} ({mode_label(payload)}, changed={str(payload['changed']).lower()})")
+    return "\n".join(lines)
+
+
+def format_new(payload: dict[str, Any]) -> str:
+    return (
+        f"[{mode_label(payload, 'created')}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
+        f"(branch: {payload['branch']} from {payload['base_branch']})"
+    )
+
+
+def format_check(payload: dict[str, Any]) -> str:
+    stage_part = f" (stage={payload['stage']})" if payload.get("stage") else ""
+    parts = [f"OK: {payload['target']}{stage_part}"]
+    for art in payload.get("artifacts", []):
+        parts.append(
+            f"  - {art['path']} [{art['kind']}] status={art['status']} ready={str(art['ready_for_approval']).lower()}"
         )
-        return "\n".join(lines)
+    for warn in payload.get("warnings", []):
+        parts.append(f"  WARNING [{warn['code']}] ({warn['artifact']}): {warn['message']}")
+    return "\n".join(parts)
 
-    if cmd == "new":
-        mode = "created" if payload["applied"] else "dry-run"
-        return (
-            f"[{mode}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
-            f"(branch: {payload['branch']} from {payload['base_branch']})"
-        )
 
-    if cmd == "check":
-        stage_part = f" (stage={payload['stage']})" if payload.get("stage") else ""
-        parts = [f"OK: {payload['target']}{stage_part}"]
-        for art in payload.get("artifacts", []):
-            parts.append(
-                f"  - {art['path']} [{art['kind']}] status={art['status']} "
-                f"ready={str(art['ready_for_approval']).lower()}"
-            )
-        for warn in payload.get("warnings", []):
-            parts.append(f"  WARNING [{warn['code']}] ({warn['artifact']}): {warn['message']}")
-        return "\n".join(parts)
+def format_state(payload: dict[str, Any]) -> str:
+    if not payload["changed"]:
+        return f"[{mode_label(payload)}] {payload['artifact']}: unchanged ({payload['to_status']})"
+    extra = ""
+    if payload.get("approved_commit") and payload.get("approval_commit"):
+        extra = f" (C1={payload['approved_commit']}, C2={payload['approval_commit']})"
+    return f"[{mode_label(payload)}] {payload['artifact']}: {payload['from_status']} -> {payload['to_status']}{extra}"
 
-    if cmd == "state":
-        mode = "applied" if payload["applied"] else "dry-run"
-        if not payload["changed"]:
-            return f"[{mode}] {payload['artifact']}: unchanged ({payload['to_status']})"
-        extra = ""
-        if payload.get("approved_commit") and payload.get("approval_commit"):
-            extra = f" (C1={payload['approved_commit']}, C2={payload['approval_commit']})"
-        return (
-            f"[{mode}] {payload['artifact']}: {payload['from_status']} -> "
-            f"{payload['to_status']}{extra}"
-        )
 
-    if cmd == "round" and payload.get("applied"):
+def format_round(payload: dict[str, Any]) -> str:
+    if payload.get("applied"):
         result = payload["result"]
         lines = [f"[applied] {result['action']} -> {result['branch']} (updated={str(result['updated']).lower()})"]
         if payload.get("pending_round"):
             lines.append(f"  Pending round: {payload['pending_round']} written in review.md")
-        for warn_item in payload.get("warnings", []):
-            lines.append(f"  WARNING [{warn_item['code']}]: {warn_item['message']}")
+        lines.extend(f"  WARNING [{w['code']}]: {w['message']}" for w in payload.get("warnings", []))
         return "\n".join(lines)
-
-    if cmd == "round":
-        new = payload["new_branch"]
-        return "\n".join(
-            [
-                f"{payload['item']}: {'on' if payload['on_base'] else 'not on'} {payload['base_ref']}, "
-                f"last round on {payload['last_branch']}",
-                f"  continue: {payload['continue']['branch']} (round {payload['continue']['next_round']})",
-                f"  new: {new['name']} from {new['start_point']}" + ("" if payload["on_base"] else " (not available)"),
-            ]
-        )
-
-    if cmd == "evidence":
-        mode = "applied" if payload["applied"] else "dry-run"
-        lines = [
-            f"[{mode}] {payload['execution_path']} (changed={str(payload['changed']).lower()})",
-            f"  Approved commit: {payload['approved_commit']}",
-            f"  Base commit: {payload['base_commit']}",
+    new = payload["new_branch"]
+    return "\n".join(
+        [
+            f"{payload['item']}: {'on' if payload['on_base'] else 'not on'} {payload['base_ref']}, "
+            f"last round on {payload['last_branch']}",
+            f"  continue: {payload['continue']['branch']} (round {payload['continue']['next_round']})",
+            f"  new: {new['name']} from {new['start_point']}" + ("" if payload["on_base"] else " (not available)"),
         ]
-        commits = payload.get("delivery_commits", [])
-        if commits:
-            lines.append(f"  Delivery commits ({len(commits)}):")
-            for c in commits:
-                lines.append(f"    - {c['sha']}: {c['subject']}")
-        else:
-            lines.append("  Delivery commits: None")
-        files = payload.get("changed_files", [])
-        if files:
-            lines.append(f"  Changed files ({len(files)}): {', '.join(files)}")
-        else:
-            lines.append("  Changed files: None")
-        return "\n".join(lines)
+    )
 
-    return json.dumps(payload, indent=2)
+
+def format_evidence(payload: dict[str, Any]) -> str:
+    lines = [
+        f"[{mode_label(payload)}] {payload['execution_path']} (changed={str(payload['changed']).lower()})",
+        f"  Approved commit: {payload['approved_commit']}",
+        f"  Base commit: {payload['base_commit']}",
+    ]
+    commits = payload.get("delivery_commits", [])
+    if commits:
+        lines.append(f"  Delivery commits ({len(commits)}):")
+        lines.extend(f"    - {c['sha']}: {c['subject']}" for c in commits)
+    else:
+        lines.append("  Delivery commits: None")
+    files = payload.get("changed_files", [])
+    lines.append(f"  Changed files ({len(files)}): {', '.join(files)}" if files else "  Changed files: None")
+    return "\n".join(lines)
+
+
+FORMATTERS = {
+    "list": format_list,
+    "new": format_new,
+    "check": format_check,
+    "state": format_state,
+    "round": format_round,
+    "evidence": format_evidence,
+}
+
+
+def format_text(payload: dict[str, Any]) -> str:
+    if not payload.get("ok"):
+        return format_errors(payload)
+    formatter = FORMATTERS.get(payload.get("command", ""))
+    return formatter(payload) if formatter else json.dumps(payload, indent=2)
 
 
 def add_common_flags(parser: argparse.ArgumentParser, *, mutating: bool = False) -> None:
@@ -2291,6 +2071,20 @@ def add_common_flags(parser: argparse.ArgumentParser, *, mutating: bool = False)
             action="store_true",
             help="Apply changes (omit for read-only dry-run preview).",
         )
+
+
+def add_branch_flags(parser: argparse.ArgumentParser, *, what: str) -> None:
+    parser.add_argument(
+        "--base",
+        default=None,
+        help="Base branch (without 'origin/'); default: the one declared in .sdd/project-context.md.",
+    )
+    parser.add_argument(
+        "--branch-name",
+        dest="branch_name",
+        default=None,
+        help=f"Name of the branch {what}; default: the usual pattern.",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2329,6 +2123,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Comma-separated IDs of related items, written as the 'Relates to:' header.",
     )
+    add_branch_flags(p_new, what="to create")
     add_common_flags(p_new, mutating=True)
 
     p_check = sub.add_parser(
@@ -2393,9 +2188,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="The user's choice: continue on the item's last-round branch, or create change/<ID>-r<N>.",
     )
+    add_branch_flags(p_round, what="to continue on or to create (off the usual pattern)")
     add_common_flags(p_round, mutating=True)
 
     return parser
+
+
+COMMANDS = {
+    "list": cmd_list,
+    "new": cmd_new,
+    "check": cmd_check,
+    "state": cmd_state,
+    "evidence": cmd_evidence,
+    "round": cmd_round,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2405,20 +2211,7 @@ def main(argv: list[str] | None = None) -> int:
     command = getattr(args, "command", "unknown")
 
     try:
-        if command == "list":
-            payload = cmd_list(args)
-        elif command == "new":
-            payload = cmd_new(args)
-        elif command == "check":
-            payload = cmd_check(args)
-        elif command == "state":
-            payload = cmd_state(args)
-        elif command == "evidence":
-            payload = cmd_evidence(args)
-        elif command == "round":
-            payload = cmd_round(args)
-        else:
-            raise SddError(f"Unsupported command: {command}")
+        payload = COMMANDS[command](args)
     except SddError as exc:
         err_payload = {
             "schema_version": SCHEMA_VERSION,

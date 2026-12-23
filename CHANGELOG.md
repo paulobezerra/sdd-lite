@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`sdd.py` quality (round 2 of item 007):** `new` and `round` take `--base <branch>` and `--branch-name <name>` (an item's own branch is read from its `Branch` header, so a round finds a branch off the usual pattern); `new` and `round --branch new` no longer require a clean tree (the user's changes stay untouched and out of the tool's commits, and Git's own error is shown when it refuses the switch; `round --branch continue` still needs a clean tree because it merges); the regenerated `.sdd/index.md` goes into the `C2` approval commit; one table of item kinds and statuses, shared helpers for sections, `state`, and `check`; most tests run in the same process.
 - **Stateless project context:** `project-context.md` and `implementation.md` hold only stable facts; the "Current state and known risks" section is gone from the template and from `init`, and `init` is no longer suggested after each feature. `sdd new` and `sdd check` now refuse (non-zero, no writes) when either file is missing, so `init` is the mandatory first command and the only one that runs without them. Updated `README.md` and `docs/index.html`.
 - **Artifact directory layout (breaking):**
   - `.specs/` → `.sdd/`
