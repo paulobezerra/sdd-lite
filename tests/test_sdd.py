@@ -1795,6 +1795,55 @@ class TestSddRoundConsultation(unittest.TestCase):
             )
             self.assertEqual(payload["warnings"], [])
 
+    def test_item_only_on_an_unintegrated_branch_is_found_not_duplicated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            run_git(repo, "checkout", "-q", "main")
+            self.assertFalse((repo / ".sdd" / "specs" / "007-old").exists())
+
+            res = run_sdd(repo, "round", "007", "--json")
+            self.assertNotEqual(res.returncode, 0)
+            message = res.stdout + res.stderr
+            self.assertIn("feature/007-old", message)
+            self.assertIn("ask whether", message)
+
+            # A change record with that ID is refused too, before any side effect.
+            before = run_git(repo, "branch", "--list").stdout
+            for extra in ([], ["--apply"]):
+                new = run_sdd(repo, "new", "change", "--id", "007", *extra, "--json")
+                self.assertNotEqual(new.returncode, 0)
+                self.assertIn("feature/007-old", new.stdout + new.stderr)
+            self.assertEqual(run_git(repo, "branch", "--list").stdout, before)
+
+            # Only on origin (local branch deleted): still found.
+            run_git(repo, "branch", "-D", "feature/007-old")
+            self.assertIn("feature/007-old", run_sdd(repo, "round", "007", "--json").stdout)
+            self.assertNotEqual(run_sdd(repo, "new", "change", "--id", "007", "--json").returncode, 0)
+
+            # An ID that exists nowhere still becomes a new change record.
+            ok = run_sdd(repo, "new", "change", "--id", "099", "--json")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            missing = run_sdd(repo, "round", "098", "--json")
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("no local or origin branch", missing.stdout + missing.stderr)
+
+    def test_rounds_opened_with_the_short_id_or_the_folder_name_are_the_same_item(self) -> None:
+        for first, second in (("change/007-old-r2", "007"), ("change/007-r2", ".sdd/specs/007-old")):
+            with tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                start_delivered_item(repo)
+                integrate(repo, "feature/007-old", squash=False)
+                run_git(repo, "branch", first, "main")
+                run_git(repo, "push", "origin", first)
+                payload = round_json(repo, second)
+                self.assertEqual(payload["last_round"], 2, (first, second))
+                self.assertEqual(payload["last_branch"], first)
+                self.assertEqual(payload["next_round"], 3)
+                # The other spelling of the same item reaches the same conclusion.
+                other = ".sdd/specs/007-old" if second == "007" else "007"
+                self.assertEqual(round_json(repo, other)["last_round"], 2, (first, other))
+
     def test_deleted_branch_after_squash_merge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))

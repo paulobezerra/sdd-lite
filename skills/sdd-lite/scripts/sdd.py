@@ -335,6 +335,35 @@ def id_in_use(root: Path, item_id: str) -> bool:
     return any(folder_matches_id(f.name, item_id) for f in list_item_folders(root))
 
 
+def find_item_on_branches(root: Path, item_id: str) -> list[dict[str, str]]:
+    """Folders of an item ID on the local and origin branches (read-only; uses the references already known)."""
+    listing = run_git(root, ["for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/origin/"])
+    found: dict[str, dict[str, str]] = {}
+    for line in listing.stdout.splitlines():
+        name = re.sub(r"^refs/(?:heads|remotes/origin)/", "", line.strip())
+        if not name or name == "HEAD":
+            continue
+        ref = f"origin/{name}" if line.strip().startswith("refs/remotes/") else name
+        if name in found:
+            continue
+        try:
+            ref = validate_ref_name(ref)
+        except SddError:
+            continue
+        tree = run_git(root, ["ls-tree", "--name-only", ref, ".sdd/specs/", ".sdd/bugs/", ".sdd/changes/"])
+        if tree.returncode != 0:
+            continue
+        for path in tree.stdout.splitlines():
+            if folder_matches_id(path.rsplit("/", 1)[-1], item_id):
+                found[name] = {"branch": name, "folder": path.strip()}
+                break
+    return [found[key] for key in sorted(found)]
+
+
+def describe_branches(found: list[dict[str, str]]) -> str:
+    return "; ".join(f"{entry['folder']} on branch '{entry['branch']}'" for entry in found)
+
+
 def collect_used_ids(root: Path, context_text: str) -> set[int]:
     used: set[int] = set()
     for subdir in ITEM_DIRS:
@@ -497,6 +526,13 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
             NNN_RE.match(raw_id) and int(raw_id) in used_ids
         ):
             raise SddError(f"ID '{raw_id}' is already in use.")
+        elsewhere = find_item_on_branches(root, raw_id)
+        if elsewhere:
+            raise SddError(
+                f"ID '{raw_id}' already exists on another branch: {describe_branches(elsewhere)}. "
+                "Show this to the user and ask whether to continue on that branch "
+                "(check it out; then it is a round, not a new item)."
+            )
         base_id = raw_id
     else:
         base_id = f"{max(used_ids, default=0) + 1:03d}"
@@ -1984,9 +2020,14 @@ def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
     except SddError as exc:
         if "Ambiguous" in str(exc):
             raise
-        raise SddError(
-            f"{exc} (an item whose folder exists only on an unmerged branch must have that branch checked out first)"
-        ) from exc
+        elsewhere = find_item_on_branches(root, raw_target) if ITEM_ID_RE.match(raw_target) else []
+        if elsewhere:
+            raise SddError(
+                f"'{raw_target}' is not in the working tree but exists on another branch: "
+                f"{describe_branches(elsewhere)}. Show this to the user and ask whether to continue on that branch; "
+                "if so, check it out and run 'sdd round' again."
+            ) from exc
+        raise SddError(f"{exc} (the ID exists on no local or origin branch either)") from exc
     folder, _ = infer_workflow_folder(root, resolved)
     if folder.parent.name not in ITEM_DIRS:
         raise SddError(f"'{raw_target}' is not an item folder under .sdd/specs, .sdd/bugs, or .sdd/changes.")
@@ -2025,7 +2066,14 @@ def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
         warn("BASE_LOCAL_ONLY", f"'origin/{base_branch}' is unknown: the local '{base_branch}' is used as the base.")
 
     # Every branch of the item: its own (round 1) and every change/<ref>-r<N>.
-    round_re = re.compile(rf"^change/{re.escape(ref)}-r(\d+)$")
+    # A round may have been opened with the short ID or with the folder name: both name the same item.
+    spellings = {ref, item_name}
+    parts = item_name.split("-")
+    for cut in range(1, len(parts)):
+        spellings.add("-".join(parts[:cut]))
+    spellings = {name for name in spellings if folder_matches_id(item_name, name)}
+    alternatives = "|".join(re.escape(name) for name in sorted(spellings, key=len, reverse=True))
+    round_re = re.compile(rf"^change/(?:{alternatives})-r(\d+)$")
     names: dict[str, int] = {own_branch: 1}
     listing = run_git(
         root,
