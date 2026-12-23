@@ -622,6 +622,67 @@ def write_item_id(root: Path, front: str, name: str, item_id: str) -> None:
     path.write_bytes(add_item_id(text, item, item_id).encode("utf-8"))
 
 
+def item_state(root: Path, base_branch: str, name: str, ids: list[str], folders: set[str]) -> tuple[str | None, str]:
+    """(ID, state) of an item: `folders` are every item folder known in the working tree or on a branch."""
+    if not ids:
+        return None, "no spec or bug"
+    in_progress = None
+    for item_id in ids:
+        for subdir in (KINDS["spec"].subdir, KINDS["bug"].subdir):
+            folder = f".sdd/{subdir}/{item_id}-{name}"
+            if folder not in folders:
+                continue
+            review = git_file_at(root, f"origin/{base_branch}", f"{folder}/review.md")
+            if review is not None and parse_header_fields(review)[1].get("Result") == "pass":
+                return item_id, "delivered"
+            in_progress = in_progress or item_id
+    return (in_progress, "in progress") if in_progress else (ids[0], "missing")
+
+
+def cmd_backlog(args: argparse.Namespace) -> dict[str, Any]:
+    """Read-only front view: no write and no fetch, known references only."""
+    root = resolve_root(args.root)
+    context_text = read_project_context(root)
+    base_branch = resolve_base_branch(context_text, args.base)
+    ensure_git_repo(root)
+
+    if args.front is not None:
+        if not FRONT_NAME_RE.match(args.front) or read_front(front_path(root, args.front)) is None:
+            raise SddError(f"Unknown front '{args.front}': no {front_rel(args.front)}.")
+        names = [args.front]
+    else:
+        backlog_dir = root / ".sdd" / "backlog"
+        names = sorted(p.stem for p in backlog_dir.glob("*.md") if FRONT_NAME_RE.match(p.stem)) if present(backlog_dir) else []
+
+    folders = {entry["folder"] for entry in branch_item_folders(root)}
+    folders.update(folder.relative_to(root.resolve()).as_posix() for folder in list_item_folders(root))
+    refs = known_refs(root)
+
+    fronts: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for front in names:
+        rel = front_rel(front)
+        recorded: dict[str, list[str]] = {}
+        for _, ref in refs:
+            for entry in front_items(git_file_at(root, ref, rel) or ""):
+                if entry["id"]:
+                    recorded.setdefault(entry["name"], []).append(entry["id"])
+        items: list[dict[str, Any]] = []
+        for entry in front_items(read_front(front_path(root, front)) or ""):
+            own = [entry["id"]] if entry["id"] else []
+            ids = list(dict.fromkeys(own + recorded.get(entry["name"], [])))
+            item_id, state = item_state(root, base_branch, entry["name"], ids, folders)
+            if state == "missing":
+                warnings.append(f"{front}/{entry['name']}: ID {item_id} has no spec or bug folder anywhere.")
+            items.append({"name": entry["name"], "key": entry["key"], "id": item_id, "state": state})
+        finished = bool(items) and all(item["state"] == "delivered" for item in items)
+        fronts.append({"front": front, "state": "finished" if finished else "active", "items": items})
+
+    if args.front is not None:
+        return make_payload("backlog", warnings=warnings, **fronts[0])
+    return make_payload("backlog", warnings=warnings, fronts=[{**entry, "items": len(entry["items"])} for entry in fronts])
+
+
 def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     specs = scan_artifacts(root, "spec")
@@ -2126,6 +2187,16 @@ def format_list(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def format_backlog(payload: dict[str, Any]) -> str:
+    if "fronts" in payload:
+        lines = [f"{f['front']} · {f['state']} · {f['items']} item(s)" for f in payload["fronts"]] or ["No fronts."]
+    else:
+        lines = [f"{payload['front']} · {payload['state']}"]
+        lines += [f"- {i['name']} · {i['id'] or '-'} · {i['state']}" for i in payload["items"]]
+    lines += [f"warning: {warning}" for warning in payload["warnings"]]
+    return "\n".join(lines)
+
+
 def format_new(payload: dict[str, Any]) -> str:
     return (
         f"[{mode_label(payload, 'created')}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
@@ -2192,6 +2263,7 @@ def format_evidence(payload: dict[str, Any]) -> str:
 
 FORMATTERS = {
     "list": format_list,
+    "backlog": format_backlog,
     "new": format_new,
     "check": format_check,
     "state": format_state,
@@ -2255,6 +2327,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Include .sdd/bugs/ items in the listing output (index.md still lists specs only).",
     )
     add_common_flags(p_list, mutating=True)
+
+    p_backlog = sub.add_parser("backlog", help="Read-only view of the backlog fronts, or of one front's items.")
+    p_backlog.add_argument("front", nargs="?", default=None, help="Front name (.sdd/backlog/<front>.md).")
+    p_backlog.add_argument("--base", default=None, help="Base branch, when project-context.md does not declare one.")
+    add_common_flags(p_backlog, mutating=False)
 
     p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug/change, and create branch.")
     p_new.add_argument("kind", choices=["spec", "bug", "change"], help="Artifact type to create.")
@@ -2355,6 +2432,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS = {
     "list": cmd_list,
+    "backlog": cmd_backlog,
     "new": cmd_new,
     "check": cmd_check,
     "state": cmd_state,

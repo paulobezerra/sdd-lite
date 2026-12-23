@@ -1661,6 +1661,106 @@ class TestSddApprovalCarriesTheItemId(unittest.TestCase):
                     self.assertEqual(worktree_snapshot(repo), before)
 
 
+def view(repo: Path, *args: str) -> dict:
+    res = run_sdd(repo, "backlog", *args, "--json")
+    assert res.returncode == 0, res.stdout
+    return json.loads(res.stdout)
+
+
+def item_states(payload: dict) -> list[tuple[str, str | None, str]]:
+    return [(item["name"], item["id"], item["state"]) for item in payload["items"]]
+
+
+def deliver(repo: Path, folder: str, result: str = "pass") -> None:
+    """Put a review.md for the item on origin/main."""
+    review = repo / ".sdd" / folder / "review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text(f"# REVIEW\n\n**Source:** x · **Result:** {result}\n", encoding="utf-8")
+    run_git(repo, "add", str(review))
+    run_git(repo, "commit", "-m", "docs: review")
+    run_git(repo, "push", "origin", "HEAD:main")
+
+
+class TestSddBacklogView(unittest.TestCase):
+    def test_fronts_and_item_states_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            front = seed_front(repo)
+            seed_front(repo, "payments", "# BACKLOG — payments\n\n## Items\n\n### refunds\n")
+            listing = view(repo)["fronts"]
+            self.assertEqual(
+                [(f["front"], f["items"], f["state"]) for f in listing],
+                [("checkout", 3, "active"), ("payments", 1, "active")],
+            )
+            front.write_text(
+                FRONT.replace("- **Key:** PROJ-7\n", "- **Key:** PROJ-7\n- **ID:** PROJ-7\n")
+                .replace("### fix-total\n", "### fix-total\n- **ID:** 001\n"),
+                encoding="utf-8",
+            )
+            (repo / ".sdd/specs/PROJ-7-add-cart").mkdir(parents=True)
+            (repo / ".sdd/specs/PROJ-7-add-cart/spec.md").write_text("x\n", encoding="utf-8")
+            before = worktree_snapshot(repo)
+            payload = view(repo, "checkout")
+            self.assertEqual(
+                item_states(payload),
+                [
+                    ("add-cart", "PROJ-7", "in progress"),
+                    ("fix-total", "001", "missing"),
+                    ("later-idea", None, "no spec or bug"),
+                ],
+            )
+            self.assertEqual(payload["state"], "active")
+            self.assertEqual(len(payload["warnings"]), 1)
+            self.assertIn("fix-total", payload["warnings"][0])
+            self.assertEqual(worktree_snapshot(repo), before)
+            text = run_sdd(repo, "backlog", "checkout").stdout
+            self.assertIn("add-cart · PROJ-7 · in progress", text)
+            self.assertIn("checkout · active", run_sdd(repo, "backlog").stdout)
+
+    def test_ids_and_folders_from_other_branches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            seed_front(repo)
+            run_git(repo, "checkout", "-b", "elsewhere")
+            self.assertEqual(new_from(repo, "bug", "checkout/fix-total", "--apply").returncode, 0)
+            made = run_git(repo, "branch", "--show-current").stdout.strip()
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: bug")
+            run_git(repo, "push", "origin", made)
+            run_git(repo, "checkout", "main")
+            run_git(repo, "branch", "-D", made, "elsewhere")
+            self.assertEqual(item_states(view(repo, "checkout"))[1], ("fix-total", "001", "in progress"))
+
+    def test_delivered_and_front_finished_then_reactivated_then_deleted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            text = "# BACKLOG — one\n\n## Items\n\n### add-cart\n"
+            front = seed_front(repo, "one", text)
+            self.assertEqual(new_from(repo, "spec", "one/add-cart", "--apply").returncode, 0)
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: spec")
+            deliver(repo, "specs/001-add-cart", "changes_requested")
+            self.assertEqual(view(repo, "one")["items"][0]["state"], "in progress")
+            deliver(repo, "specs/001-add-cart")
+            payload = view(repo, "one")
+            self.assertEqual((payload["items"][0]["state"], payload["state"]), ("delivered", "finished"))
+            self.assertEqual(view(repo)["fronts"][0]["state"], "finished")
+
+            front.write_text(front.read_text(encoding="utf-8") + "\n### more\n", encoding="utf-8")
+            self.assertEqual(view(repo, "one")["state"], "active")
+
+            front.unlink()
+            self.assertEqual(run_sdd(repo, "list", "--apply", "--json").returncode, 0)
+            self.assertIn("| one |", (repo / ".sdd/index.md").read_text(encoding="utf-8"))
+            self.assertEqual(run_sdd(repo, "check", "001", "--json").returncode, 0)
+            self.assertIn("Unknown front", run_sdd(repo, "backlog", "one", "--json").stdout)
+
+    def test_empty_project_has_no_fronts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            self.assertEqual(view(repo)["fronts"], [])
+
+
 def add_header_line(path: Path, line: str) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     idx = next(i for i, ln in enumerate(lines) if ln.startswith("**ID:**"))
