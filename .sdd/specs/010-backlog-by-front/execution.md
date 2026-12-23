@@ -19,10 +19,21 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - f90c1df: feat(T010-04): carry the item's ID line in the approval commit
   - e4af6a6: feat(T010-05): add the read-only backlog front view
   - e3a67ac: feat(T010-06): add the backlog command, its dispatch, and the docs
+  - d1d7699: docs(T010-01..T010-06): record execution
+  - daeef3d: docs(010): review, blocked on AC-04
+  - c50de7f: docs(backlog): rewrite item 010 and register item 015
+  - 196d7da: docs(010-backlog-by-front): finalize spec.md
+  - 4136be2: docs(010-backlog-by-front): approve spec.md
+  - 09f4577: fix(R-01): keep later items and prose out of the front parser's way (R-01, R-02)
+  - d64a673: fix(R-03): name backlog in the skill description
 - **Changed files:**
+  - `.sdd/specs/010-backlog-by-front/execution.md`
+  - `.sdd/specs/010-backlog-by-front/review.md`
+  - `.sdd/specs/010-backlog-by-front/spec.md`
   - `CHANGELOG.md`
   - `README.md`
   - `docs/index.html`
+  - `sdd-lite-backlog-de-melhorias.md`
   - `skills/sdd-lite/SKILL.md`
   - `skills/sdd-lite/agents/openai.yaml`
   - `skills/sdd-lite/commands/backlog.md`
@@ -58,6 +69,10 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | T010-06 | throwaway-repo run of AC-02 to AC-08 with the real tool through the command line, with a second clone | pass | 0 | |
 | T010-06 | throwaway-repo walk-through of AC-01 and AC-11 by the session agent (front written by hand from the template; nothing committed without OK; with OK only the front pushed) | pass | 0 | |
 | T010-06 | `backlog` command run by an independent agent in a fresh session | not run | n/a | |
+| R-01, R-02 | new `TestFrontItems` against the previous `sdd.py` (red) | fail | 1 | expected: items hidden by inline or unterminated blocks; prose read as `Key`/`ID` |
+| R-01, R-02 | `python3 -m unittest tests/test_sdd.py` (82 tests) | pass | 0 | |
+| R-01, R-02 | throwaway-repo `sdd backlog p` with inline `<!--`, unclosed fence, and prose field lines | pass | 0 | |
+| R-01, R-02, R-03 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -70,7 +85,10 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-02 — `sdd backlog` also accepts `--base`. Basis: T010-05. Reason: same escape as the other subcommands when the context declares no base branch. Alternatives: none.
 - D-03 — The `ID` line goes after the item's `Key` line, else directly under the heading, as one single line. Basis: AC-03, AC-04. Reason: the approval check can require exactly that line. Alternatives: add blank lines around it.
 - D-04 — `commands/plan.md` was not edited. Basis: T010-06. Reason: a plan's approval still commits only `plan.md`, so its wording is already correct. Alternatives: none.
-- D-05 — Creating two items of one front before approving the first makes each approval stop, because the uncommitted `ID` line of the other item travels to the new branch. This follows the approved rule (any other uncommitted change stops the approval); README says to approve one item before creating the next. Basis: AC-04. Reason: staging only one of two lines needs a Git call outside the allowed set. Alternatives: refuse `new --from-backlog` while the front file is dirty (a new refusal, so a Spec decision).
+- D-05 — Creating two items of one front before approving the first makes each approval stop, because the uncommitted `ID` line of the other item travels to the new branch. This follows the approved rule (any other uncommitted change stops the approval); README says to approve one item before creating the next. Basis: AC-04. Reason: staging only one of two lines needs a Git call outside the allowed set. Alternatives: refuse `new --from-backlog` while the front file is dirty (a new refusal, so a Spec decision). Update: the re-approved Spec (196d7da) rewrote AC-04 to require exactly this behavior, which resolves P-01; a test now covers the approve-then-create sequence.
+- D-06 — A code fence or HTML comment hides headings only when it is closed; inline code never opens a comment, and a later opener (a fence with an info string, or another `<!--`) means the first one was never closed. Basis: R-01. Reason: an unterminated block must not hide items. Known limit: two bare fences, one left open in an item and one in a later item, still pair, as they also render. Alternatives: never skip blocks.
+- D-07 — R-01 and R-02 share one commit, scoped `fix(R-01)`. Basis: R-01, R-02. Reason: both are the same function and test class. Alternatives: split the hunks by hand.
+- D-08 — R-04 needed no change: the backlog file was committed in c50de7f. Basis: R-04.
 
 ## Pending items
 
