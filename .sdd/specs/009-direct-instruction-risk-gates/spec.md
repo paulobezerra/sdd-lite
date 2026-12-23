@@ -1,7 +1,8 @@
 # SPEC — Instruction-driven change with risk gates
 
-**ID:** 009-direct-instruction-risk-gates · **Status:** proposed · **Date:** 2026-12-22
+**ID:** 009-direct-instruction-risk-gates · **Status:** approved · **Date:** 2026-12-22
 **Branch:** `feature/009-direct-instruction-risk-gates`
+**Approved commit:** fdb46ac
 
 ## Origin
 
