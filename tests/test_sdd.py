@@ -1390,5 +1390,75 @@ class TestSddNewChangeAndIds(unittest.TestCase):
             self.assertFalse((repo / ".sdd" / "bugs").exists())
 
 
+def add_header_line(path: Path, line: str) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    idx = next(i for i, ln in enumerate(lines) if ln.startswith("**ID:**"))
+    lines.insert(idx + 1, line)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+class TestSddRelatesTo(unittest.TestCase):
+    def test_check_and_list_read_relates_to_and_report_unknown_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "007-old", status="proposed")
+            write_bug(repo, "PROJ-9-bug")
+            spec = write_spec(repo, "010-new", status="proposed")
+            add_header_line(spec, "**Relates to:** 007, PROJ-9")
+
+            ok = run_sdd(repo, "check", "010", "--json")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            payload = json.loads(ok.stdout)
+            self.assertEqual(payload["artifacts"][0]["relates_to"], ["007", "PROJ-9"])
+
+            lst = json.loads(run_sdd(repo, "list", "--json", "--include-bugs").stdout)
+            by_id = {i["id"]: i for i in lst["items"]}
+            self.assertEqual(by_id["010-new"]["relates_to"], ["007", "PROJ-9"])
+            self.assertEqual(by_id["007-old"]["relates_to"], [])
+
+            add_header_line(spec, "**Relates to:** 007, NOPE-1")
+            bad = run_sdd(repo, "check", "010", "--json")
+            self.assertNotEqual(bad.returncode, 0)
+            codes = [e["code"] for e in json.loads(bad.stdout)["errors"]]
+            self.assertIn("UNKNOWN_RELATED_ID", codes)
+
+    def test_new_writes_relates_to_header_and_refuses_unknown_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "007-old", status="proposed")
+            write_spec(repo, "006-older", status="proposed")
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: seed")
+            run_git(repo, "push", "origin", "main")
+
+            unknown = run_sdd(repo, "new", "spec", "x", "--relates-to", "NOPE", "--apply", "--json")
+            self.assertNotEqual(unknown.returncode, 0)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
+
+            res = run_sdd(repo, "new", "spec", "follow-up", "--relates-to", "007", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            text = (repo / ".sdd" / "specs" / "008-follow-up" / "spec.md").read_text(encoding="utf-8")
+            self.assertIn("**Relates to:** 007", text)
+            chk = json.loads(run_sdd(repo, "check", "008-follow-up", "--json").stdout)
+            self.assertEqual(chk["artifacts"][0]["relates_to"], ["007"])
+            self.assertTrue(chk["ok"])
+
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: add 008")
+            run_git(repo, "checkout", "main")
+            chg = run_sdd(repo, "new", "change", "--relates-to", "007, 006", "--apply", "--json")
+            self.assertEqual(chg.returncode, 0, chg.stdout + chg.stderr)
+            ctext = (repo / ".sdd" / "changes" / "008" / "execution.md").read_text(encoding="utf-8")
+            self.assertIn("**Relates to:** 007, 006", ctext)
+
+    def test_items_without_the_field_read_as_before(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-plain", status="proposed")
+            payload = json.loads(run_sdd(repo, "check", "001", "--json").stdout)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["artifacts"][0]["relates_to"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -89,6 +89,7 @@ class ArtifactSummary:
     front: str
     rel_link: str
     path: Path
+    relates_to: tuple[str, ...] = ()
 
 
 def resolve_root(raw_root: str | None) -> Path:
@@ -160,6 +161,11 @@ def parse_header_fields(text: str) -> tuple[str, dict[str, str]]:
     return title, fields
 
 
+def parse_relates_to(fields: dict[str, str]) -> list[str]:
+    """Comma-separated item IDs of the `Relates to:` header line."""
+    return [part.strip() for part in fields.get("Relates to", "").split(",") if part.strip()]
+
+
 def extract_front(text: str) -> str:
     """Extract backlog front name from ## Origin if linked to backlog/<front>.md."""
     in_origin = False
@@ -214,6 +220,7 @@ def scan_artifacts(root: Path, kind: str) -> list[ArtifactSummary]:
                 front=front,
                 rel_link=rel_link,
                 path=artifact_resolved,
+                relates_to=tuple(parse_relates_to(fields)),
             )
         )
     return items
@@ -390,6 +397,19 @@ def render_new_artifact(kind: str, item_id: str, branch: str, title: str) -> str
     return "\n".join(filtered_lines) + "\n"
 
 
+def insert_header_line(text: str, line: str) -> str:
+    """Insert one header line after **Branch:** (or after the **ID:** line when no Branch exists)."""
+    lines = text.splitlines()
+    for prefix in ("**Branch:**", "**ID:**"):
+        for idx, existing in enumerate(lines):
+            if existing.startswith("## "):
+                break
+            if existing.startswith(prefix):
+                lines.insert(idx + 1, line)
+                return "\n".join(lines) + "\n"
+    raise SddError("Could not locate a header line to place 'Relates to'.")
+
+
 def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     specs = scan_artifacts(root, "spec")
@@ -418,6 +438,7 @@ def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
                 "status": item.status,
                 "front": item.front,
                 "link": item.rel_link,
+                "relates_to": list(item.relates_to),
             }
             for item in items
         ],
@@ -478,6 +499,14 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     if branch_exists.returncode == 0:
         raise SddError(f"Branch already exists: {branch}")
 
+    relates: list[str] = []
+    if args.relates_to:
+        relates = [part.strip() for part in args.relates_to.split(",") if part.strip()]
+        for related in relates:
+            validate_item_id(related)
+            if not id_in_use(root, related):
+                raise SddError(f"'Relates to' ID '{related}' matches no item folder.")
+
     title = args.title.strip() if args.title else (slug or base_id).replace("-", " ").capitalize()
     index_updated = False
 
@@ -504,6 +533,8 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
             content = render_new_execution(item_id, change=True, base_commit=head)
         else:
             content = render_new_artifact(kind, item_id, branch, title)
+        if relates:
+            content = insert_header_line(content, f"**Relates to:** {', '.join(relates)}")
         artifact.write_text(content, encoding="utf-8")
 
         if kind == "spec":
@@ -731,6 +762,11 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
         if not val:
             add_err("MISSING_HEADER", f"Missing required header '{req_key}'.")
 
+    relates_to = parse_relates_to(fields)
+    for related in relates_to:
+        if not ITEM_ID_RE.match(related) or ".." in related or not id_in_use(root, related):
+            add_err("UNKNOWN_RELATED_ID", f"'Relates to' lists '{related}', which matches no item folder.")
+
     status = fields.get("Status", "").strip()
     approved_commit = fields.get("Approved commit", "").strip() or None
     blocked_reason = fields.get("Blocked", "").strip() or None
@@ -837,6 +873,7 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
         "return_to": return_to,
         "ready_for_approval": len(readiness_blockers) == 0,
         "readiness_blockers": readiness_blockers,
+        "relates_to": relates_to,
     }
     return summary, errors
 
@@ -1890,6 +1927,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Explicit ID: 1 to 16 characters of letters, digits, '_', '-' and '.' (e.g. 008 or PROJ-123).",
     )
     p_new.add_argument("--title", default=None, help="Short human-readable title.")
+    p_new.add_argument(
+        "--relates-to",
+        dest="relates_to",
+        default=None,
+        help="Comma-separated IDs of related items, written as the 'Relates to:' header.",
+    )
     add_common_flags(p_new, mutating=True)
 
     p_check = sub.add_parser(
