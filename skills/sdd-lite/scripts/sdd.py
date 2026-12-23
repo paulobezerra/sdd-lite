@@ -26,13 +26,8 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 NNN_RE = re.compile(r"^\d{3}$")
 FOLDER_NNN_RE = re.compile(r"^(\d{3})(?:-|$)")
 ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
-BACKLOG_ID_RE = re.compile(r"(?:^|[\s\[*|(`])(\d{3})-[a-z0-9]")
 REF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 INTEGRATION_BRANCH_RE = re.compile(r"`origin/([A-Za-z0-9._/-]+)`")
-BACKLOG_PATH_RE = re.compile(
-    r"(?:backlog(?:\s+path)?|active\s+backlog)[^`\n]*`([^`\n]+\.md)`",
-    re.IGNORECASE,
-)
 TITLE_RE = re.compile(r"^#\s+(?:(?:SPEC|BUG|PLAN)\s+[—-]\s+)?(.+?)\s*$")
 FIELD_RE = re.compile(r"\*\*([A-Za-z][A-Za-z0-9 -]*):\*\*\s*([^·\n]+)")
 FRONT_LINK_RE = re.compile(r"backlog/([a-z0-9][a-z0-9_-]*)\.md", re.IGNORECASE)
@@ -442,7 +437,7 @@ def describe_branches(found: list[dict[str, str]]) -> str:
     return "; ".join(f"{entry['folder']} on branch '{entry['branch']}'" for entry in found)
 
 
-def collect_used_ids(root: Path, context_text: str) -> set[int]:
+def collect_used_ids(root: Path) -> set[int]:
     used: set[int] = set()
     for entry in branch_item_folders(root):
         m = FOLDER_NNN_RE.match(entry["folder"].rsplit("/", 1)[-1])
@@ -452,34 +447,6 @@ def collect_used_ids(root: Path, context_text: str) -> set[int]:
         m = FOLDER_NNN_RE.match(folder.name)
         if m:
             used.add(int(m.group(1)))
-
-    # Inspect enabled backlog file(s): documented path, default .sdd/backlog.md, and .sdd/backlog/*.md.
-    backlog_candidates: list[Path] = []
-    for match in BACKLOG_PATH_RE.finditer(context_text):
-        raw_rel = match.group(1).strip()
-        if raw_rel:
-            backlog_candidates.append(root / raw_rel)
-    backlog_candidates.append(root / ".sdd" / "backlog.md")
-
-    backlog_dir = root / ".sdd" / "backlog"
-    if present(backlog_dir):
-        resolved_bdir = ensure_within_root(root, backlog_dir)
-        if resolved_bdir.is_dir():
-            for md in sorted(resolved_bdir.glob("*.md")):
-                backlog_candidates.append(md)
-
-    seen_files: set[Path] = set()
-    for candidate in backlog_candidates:
-        if not present(candidate):
-            continue
-        resolved = ensure_within_root(root, candidate)
-        if resolved in seen_files or not resolved.is_file():
-            continue
-        seen_files.add(resolved)
-        text = resolved.read_text(encoding="utf-8")
-        for line in text.splitlines():
-            for match in BACKLOG_ID_RE.finditer(line):
-                used.add(int(match.group(1)))
 
     return used
 
@@ -559,9 +526,9 @@ def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def allocate_item_id(root: Path, context_text: str, explicit_id: str | None) -> str:
+def allocate_item_id(root: Path, explicit_id: str | None) -> str:
     """The explicit ID (validated, never reformatted) or the next free `NNN`."""
-    used_ids = collect_used_ids(root, context_text)
+    used_ids = collect_used_ids(root)
     if explicit_id is None:
         return f"{max(used_ids, default=0) + 1:03d}"
     raw_id = validate_item_id(explicit_id.strip())
@@ -622,7 +589,7 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     if args.apply:
         git_output(run_git(root, ["fetch", "origin"]), "refresh origin")
 
-    base_id = allocate_item_id(root, context_text, args.id)
+    base_id = allocate_item_id(root, args.id)
     item_id = f"{base_id}-{slug}" if slug else base_id
     default_branch = f"{item_kind.branch_prefix}/{item_id}"
     branch = validate_ref_name(args.branch_name.strip()) if args.branch_name else default_branch

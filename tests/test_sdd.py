@@ -69,7 +69,7 @@ def run_sdd_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def create_temp_repo(base_tmp: Path, *, backlog_path: str | None = None) -> tuple[Path, Path]:
+def create_temp_repo(base_tmp: Path) -> tuple[Path, Path]:
     """Create a bare origin repo and a working clone with .sdd/project-context.md."""
     origin = base_tmp / "origin.git"
     work = base_tmp / "work"
@@ -81,16 +81,10 @@ def create_temp_repo(base_tmp: Path, *, backlog_path: str | None = None) -> tupl
 
     sdd_dir = work / ".sdd"
     sdd_dir.mkdir(parents=True, exist_ok=True)
-    backlog_line = (
-        f"\nBacklog path: `{backlog_path}`\n"
-        if backlog_path
-        else "\nBacklog path: `.sdd/backlog.md`\n"
-    )
     (sdd_dir / "project-context.md").write_text(
         "# PROJECT CONTEXT — Sample\n\n"
         "## Conventions\n\n"
-        "The origin integration branch for new feature and bug branches is `origin/main`.\n"
-        + backlog_line,
+        "The origin integration branch for new feature and bug branches is `origin/main`.\n",
         encoding="utf-8",
     )
     (sdd_dir / "implementation.md").write_text(
@@ -305,23 +299,23 @@ class TestSddNew(unittest.TestCase):
             write_spec(repo, "001-existing", title="Existing", status="approved", approved_commit="1111111")
             write_bug(repo, "002-existing-bug", title="Existing bug", status="open")
             (repo / ".sdd" / "backlog.md").write_text(
-                "# Backlog\n\n- **003-planned-item:** Planned work\n",
+                "# Backlog (leftover, ignored)\n\n- **003-planned-item:** Planned work\n",
                 encoding="utf-8",
             )
             run_git(repo, "add", ".")
             run_git(repo, "commit", "-m", "docs: seed specs bugs backlog")
             run_git(repo, "push", "origin", "main")
 
-            # Dry-run previews next free ID = 004 without creating files or branch
+            # Dry-run previews next free ID = 003 without creating files or branch
             dry = run_sdd(repo, "new", "spec", "widget-api", "--json")
             self.assertEqual(dry.returncode, 0, dry.stderr)
             dp = json.loads(dry.stdout)
             self.assertEqual(dp["schema_version"], 1)
             self.assertTrue(dp["ok"])
             self.assertFalse(dp["applied"])
-            self.assertEqual(dp["id"], "004-widget-api")
-            self.assertEqual(dp["branch"], "feature/004-widget-api")
-            self.assertFalse((repo / ".sdd" / "specs" / "004-widget-api").exists())
+            self.assertEqual(dp["id"], "003-widget-api")
+            self.assertEqual(dp["branch"], "feature/003-widget-api")
+            self.assertFalse((repo / ".sdd" / "specs" / "003-widget-api").exists())
             self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
 
             # Apply creates spec from template, creates branch, and updates .sdd/index.md
@@ -329,21 +323,21 @@ class TestSddNew(unittest.TestCase):
             self.assertEqual(applied.returncode, 0, applied.stderr)
             ap = json.loads(applied.stdout)
             self.assertTrue(ap["applied"])
-            self.assertEqual(ap["id"], "004-widget-api")
-            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "feature/004-widget-api")
-            spec_file = repo / ".sdd" / "specs" / "004-widget-api" / "spec.md"
+            self.assertEqual(ap["id"], "003-widget-api")
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "feature/003-widget-api")
+            spec_file = repo / ".sdd" / "specs" / "003-widget-api" / "spec.md"
             self.assertTrue(spec_file.is_file())
             spec_text = spec_file.read_text(encoding="utf-8")
             self.assertIn("# SPEC — Widget API", spec_text)
-            self.assertIn("**ID:** 004-widget-api · **Status:** proposed", spec_text)
-            self.assertIn("**Branch:** `feature/004-widget-api`", spec_text)
+            self.assertIn("**ID:** 003-widget-api · **Status:** proposed", spec_text)
+            self.assertIn("**Branch:** `feature/003-widget-api`", spec_text)
             self.assertNotIn("<C1-short-sha>", spec_text)
-            self.assertIn("004-widget-api", (repo / ".sdd" / "index.md").read_text(encoding="utf-8"))
+            self.assertIn("003-widget-api", (repo / ".sdd" / "index.md").read_text(encoding="utf-8"))
 
             # Commit created files so tree is clean, then repeat with same explicit ID -> must fail safely
             run_git(repo, "add", ".")
-            run_git(repo, "commit", "-m", "docs: add 004")
-            repeat = run_sdd(repo, "new", "spec", "widget-api", "--id", "004", "--apply", "--json")
+            run_git(repo, "commit", "-m", "docs: add 003")
+            repeat = run_sdd(repo, "new", "spec", "widget-api", "--id", "003", "--apply", "--json")
             self.assertNotEqual(repeat.returncode, 0)
             rp = json.loads(repeat.stdout)
             self.assertEqual(rp["schema_version"], 1)
