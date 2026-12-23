@@ -1,6 +1,7 @@
 # PLAN — Instruction-driven change with risk gates
 
-**Spec:** [spec.md](spec.md) · **Date:** 2026-12-23 · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** 2026-12-23 · **Status:** approved
+**Approved commit:** 41462b0
 
 ## Delivery strategy
 
