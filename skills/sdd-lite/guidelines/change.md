@@ -58,3 +58,14 @@ The batch holds, when they apply: the risk choice (section 2), the branch choice
 ## 7. Boundaries
 
 Code may edit `spec.md` or `bug.md` only in the criterion path above, and `review.md` is written only by `sdd` (the `Pending round:` marker) and by `review`. Everything else follows `commands/code.md`: local commits only, never push, no `.sdd/index.md` read, no per-task review.
+
+## 8. Review of a change record or a round
+
+`review` reads this section only when the target is a change record or a round. It keeps `commands/review.md` for everything else, with these differences.
+
+1. **Baseline.** Run `sdd.py check <target> --stage review` (a change record needs a filled instruction and has no artifact to approve; a round reports approval failures as `warnings`, which `blocked` or `cancelled` still override) and `sdd.py evidence <target>` read-only. The contract is the recorded instruction: for a round, the latest `## Round N` entry; for a change record, `## Instruction`. The diff to audit is `Base commit..HEAD` of the change record, or of that round, plus delivery working-tree changes.
+2. **Instruction audit.** Compare the diff, `## Checks`, and `execution.md` with each `I-NN` item, its expected observable result, and its check. A change outside what the instruction asks, or an item without delivery, is an `R-NN` finding (`major` for an out-of-scope change, `critical` for an item that is not delivered).
+3. **Risk triggers.** Compare the recorded `**Risk triggers:**` line with the actual diff against the five triggers. A trigger that applied but was recorded as `none`, or one the line shows as skipped but the diff contains, is at least `major`. A recorded `user chose to proceed` is not a finding.
+4. **Criterion audit.** Audit the classification recorded in the round entry: an instruction recorded as an error fix must keep the cited `AC-XX` unchanged in meaning, and a recorded criterion change must show the updated criterion in `spec.md` or `bug.md`, the round's what/why/previous `Approved commit`, and an intact `Approved commit` from `sdd.py check`. A delivery that contradicts a criterion that was not updated is a `critical` finding. Compare the delivery with the updated spec as well as the instruction.
+5. **Record.** For a change record, `review.md` sits in the change folder with `**Source:** [execution.md](execution.md)`. For a round, write the round's entry at the top of `## Round history`, delete the `Pending round: N` line, set the header `Status`, `Result`, and `Verdict` for the latest round, and keep earlier rounds below as history, so an earlier `pass` never reads as valid for the new round. `Result: pass` completes the audit only and awaits the user's final acceptance.
+6. `review` does not edit `spec.md`, `bug.md`, or `execution.md`, and creates no `pr.md` for a change record or a round.
