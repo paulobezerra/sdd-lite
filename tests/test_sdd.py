@@ -1516,7 +1516,7 @@ class TestSddChangesAndRounds(unittest.TestCase):
     def test_round_mode_turns_approval_failures_into_warnings_but_blocked_and_cancelled_block(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
-            spec = write_spec(repo, "007-old", status="approved", approved_commit="deadbeef", include_branch=False)
+            spec = write_spec(repo, "007-old", status="approved", approved_commit="deadbeef")
             normal = run_sdd(repo, "check", "007", "--stage", "code", "--json")
             self.assertNotEqual(normal.returncode, 0)
 
@@ -1526,8 +1526,15 @@ class TestSddChangesAndRounds(unittest.TestCase):
             self.assertTrue(fp["ok"])
             self.assertEqual(fp["errors"], [])
             warn_codes = {w["code"] for w in fp["warnings"]}
-            self.assertTrue({"UNKNOWN_APPROVED_COMMIT", "MISSING_HEADER"} <= warn_codes, warn_codes)
+            self.assertEqual(warn_codes, {"UNKNOWN_APPROVED_COMMIT"})
             self.assertIn("WARNING", run_sdd(repo, "check", "007", "--stage", "code", "--round").stdout)
+
+            # A format problem is not an approval failure: it still blocks in round mode.
+            write_spec(repo, "007-old", status="approved", approved_commit="deadbeef", include_branch=False)
+            fmt = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
+            self.assertNotEqual(fmt.returncode, 0)
+            self.assertIn("MISSING_HEADER", [e["code"] for e in json.loads(fmt.stdout)["errors"]])
+            write_spec(repo, "007-old", status="approved", approved_commit="deadbeef")
 
             # A recorded round entry puts the item in round mode without the flag.
             execution = spec.parent / "execution.md"
@@ -1560,7 +1567,6 @@ class TestSddChangesAndRounds(unittest.TestCase):
                     status=status,
                     blocked_line=extra or None,
                     status_history=f"- **2026-12-23 — {status}:** reason",
-                    include_branch=False,
                 )
                 res = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
                 self.assertNotEqual(res.returncode, 0, status)
@@ -1785,7 +1791,8 @@ class TestSddRoundConsultation(unittest.TestCase):
                 "branch": "feature/007-old", "action": "recreate", "needs_confirmation": False,
                 "start_point": "origin/main",
             })
-            self.assertEqual(payload["warnings"], [])
+            self.assertEqual([w["code"] for w in payload["warnings"]], ["BRANCH_NOT_FOUND"])
+            self.assertIn("deduced", payload["warnings"][0]["message"])
 
     def test_origin_unreachable_and_missing_origin_warn_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

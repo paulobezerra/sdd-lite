@@ -44,18 +44,16 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{4,40}$")
 I_ITEM_RE = re.compile(r"^\s*[-*]\s+\*\*I-(\d{2}):\*\*\s*(.*?)\s*$")
 ROUND_HEADING_RE = re.compile(r"^Round (\d+)\b")
 BASE_COMMIT_LINE_RE = re.compile(r"\*\*Base commit:\*\*\s*`?([0-9a-fA-F]{4,40})`?")
-# Round mode: every error in these codes still blocks; the others become warnings.
-ROUND_HARD_ERROR_CODES = frozenset(
+# Round mode: only approval-validation failures become warnings; every other error still blocks.
+ROUND_WARNING_CODES = frozenset(
     {
-        "INVALID_STATUS",
-        "STAGE_PRECONDITION_FAILED",
-        "MISSING_BLOCKED_REASON",
-        "INVALID_RETURN_STAGE",
-        "MISSING_STATUS_HISTORY",
-        "STALE_BLOCKED_HEADER",
-        "MISSING_SECTION",
-        "INSTRUCTION_MISSING",
-        "UNKNOWN_RELATED_ID",
+        "MISSING_APPROVED_COMMIT",
+        "INVALID_APPROVED_COMMIT",
+        "UNKNOWN_APPROVED_COMMIT",
+        "APPROVED_COMMIT_MISSING_ARTIFACT",
+        "POST_APPROVAL_BODY_MODIFIED",
+        "UPSTREAM_NOT_APPROVED",
+        "UNEXPECTED_APPROVED_COMMIT",
     }
 )
 
@@ -1147,8 +1145,8 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
 
     warnings: list[dict[str, str]] = []
     if round_mode:
-        warnings = [e for e in errors if e["code"] not in ROUND_HARD_ERROR_CODES]
-        errors = [e for e in errors if e["code"] in ROUND_HARD_ERROR_CODES]
+        warnings = [e for e in errors if e["code"] in ROUND_WARNING_CODES]
+        errors = [e for e in errors if e["code"] not in ROUND_WARNING_CODES]
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -2076,8 +2074,15 @@ def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
         count = run_git(root, ["rev-list", "--count", f"{base_ref}..{tip_ref}"])
         ahead = int(count.stdout.strip() or 0) if count.returncode == 0 else 0
 
-    if tip_ref is None and not integrated:
-        warn("BRANCH_NOT_FOUND", f"Branch '{last_branch}' is neither integrated nor available anywhere.")
+    if tip_ref is None:
+        if integrated:
+            warn(
+                "BRANCH_NOT_FOUND",
+                f"Branch '{last_branch}' (deduced from the item's kind and folder name) exists neither locally "
+                f"nor on origin; 'continue' would create it from {base_ref}. Confirm the name with the user.",
+            )
+        else:
+            warn("BRANCH_NOT_FOUND", f"Branch '{last_branch}' is neither integrated nor available anywhere.")
     if last is not None and last["local"] and not last["origin"] and not integrated:
         warn("BRANCH_LOCAL_ONLY", f"Branch '{last_branch}' exists only locally; ask the user before using it.")
     if integration == "content" and ahead > 0:
