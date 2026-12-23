@@ -6,6 +6,9 @@ Uses Python standard library unittest only.
 from __future__ import annotations
 
 import ast
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -16,6 +19,14 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SDD_SCRIPT = REPO_ROOT / "skills" / "sdd-lite" / "scripts" / "sdd.py"
+
+# Importing the tool must not leave bytecode inside the skill folder (the security gate rejects it).
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location("sdd_under_test", SDD_SCRIPT)
+assert _spec is not None and _spec.loader is not None
+sdd_module = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = sdd_module
+_spec.loader.exec_module(sdd_module)
 
 
 def run_git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -35,6 +46,19 @@ def run_git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedPr
 
 
 def run_sdd(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Call the tool in this process (most tests); `cwd` is the project root."""
+    argv = [*args] if "--root" in args else [*args, "--root", str(cwd)]
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = sdd_module.main(argv)
+        except SystemExit as exc:  # argparse refusals exit with status 2
+            code = exc.code if isinstance(exc.code, int) else 1
+    return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
+
+
+def run_sdd_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Call the tool through the command line, as an agent does (a few tests keep this path)."""
     return subprocess.run(
         [sys.executable, str(SDD_SCRIPT), *args],
         cwd=str(cwd),
@@ -340,7 +364,7 @@ class TestSddNew(unittest.TestCase):
             self.assertIn("**ID:** 001-null-pointer · **Status:** open", bug_file.read_text(encoding="utf-8"))
             self.assertFalse((repo / ".sdd" / "index.md").exists())
 
-    def test_new_refuses_dirty_tree_existing_branch_and_id_collision(self) -> None:
+    def test_new_refuses_existing_branch_and_id_collision(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
             write_spec(repo, "001-first")
@@ -361,12 +385,35 @@ class TestSddNew(unittest.TestCase):
             self.assertFalse(json.loads(collide.stdout)["ok"])
             self.assertFalse((repo / ".sdd" / "specs" / "001-other").exists())
 
-            # Dirty working tree refusal
-            (repo / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
-            dirty = run_sdd(repo, "new", "spec", "clean-check", "--apply", "--json")
-            self.assertNotEqual(dirty.returncode, 0)
-            self.assertFalse(json.loads(dirty.stdout)["ok"])
-            self.assertFalse((repo / ".sdd" / "specs" / "002-clean-check").exists())
+    def test_new_keeps_the_users_changes_and_shows_gits_error_when_git_refuses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            (repo / "shared.txt").write_text("base\n", encoding="utf-8")
+            run_git(repo, "add", "shared.txt")
+            run_git(repo, "commit", "-m", "chore: shared")
+            run_git(repo, "push", "origin", "main")
+
+            # A dirty tree no longer blocks: the user's changes stay put and out of the tool's files.
+            (repo / "scratch.txt").write_text("mine\n", encoding="utf-8")
+            (repo / "shared.txt").write_text("edited by the user\n", encoding="utf-8")
+            ok = run_sdd(repo, "new", "spec", "dirty-ok", "--apply", "--json")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "feature/001-dirty-ok")
+            self.assertEqual((repo / "scratch.txt").read_text(encoding="utf-8"), "mine\n")
+            self.assertEqual((repo / "shared.txt").read_text(encoding="utf-8"), "edited by the user\n")
+            self.assertEqual(run_git(repo, "log", "-1", "--format=%H").stdout, run_git(repo, "rev-parse", "origin/main").stdout)
+
+            # When the branch switch would overwrite the user's change, Git refuses and its error is shown.
+            run_git(repo, "checkout", "-q", "--", "shared.txt")
+            run_git(repo, "checkout", "-q", "-b", "side", "main")
+            (repo / "shared.txt").write_text("side version\n", encoding="utf-8")
+            run_git(repo, "commit", "-a", "-m", "side")
+            (repo / "shared.txt").write_text("dirty on side\n", encoding="utf-8")
+            refused = run_sdd(repo, "new", "spec", "refused", "--apply", "--json")
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("overwritten", json.loads(refused.stdout)["errors"][0])
+            self.assertFalse((repo / ".sdd" / "specs" / "002-refused").exists())
+            self.assertEqual((repo / "shared.txt").read_text(encoding="utf-8"), "dirty on side\n")
 
     def test_safety_rejects_path_traversal_and_symlink_escape(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -650,7 +697,8 @@ class TestSddState(unittest.TestCase):
             c1_files = run_git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", c1).stdout.splitlines()
             c2_files = run_git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", c2).stdout.splitlines()
             self.assertEqual(c1_files, [".sdd/specs/001-feat/spec.md"])
-            self.assertEqual(c2_files, [".sdd/specs/001-feat/spec.md"])
+            self.assertEqual(sorted(c2_files), [".sdd/index.md", ".sdd/specs/001-feat/spec.md"])
+            self.assertEqual(run_git(repo, "status", "--porcelain", "--", ".sdd/index.md").stdout, "")
 
             # Verify unrelated dirty files remain untouched in working tree / staging area
             status_out = run_git(repo, "status", "--porcelain").stdout
@@ -1217,12 +1265,12 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             repo, _ = create_temp_repo(Path(tmp))
 
             # 1. Triage via sdd list (read-only)
-            ls0 = run_sdd(repo, "list", "--json")
+            ls0 = run_sdd_cli(repo, "list", "--json")
             self.assertEqual(ls0.returncode, 0, ls0.stderr)
             self.assertEqual(json.loads(ls0.stdout)["items"], [])
 
             # 2. Spec creation via sdd new (ID and branch chosen automatically)
-            created = run_sdd(
+            created = run_sdd_cli(
                 repo, "new", "spec", "hello-world", "--title", "Hello World", "--apply", "--json"
             )
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
@@ -1243,11 +1291,11 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             spec_path.write_text(spec_without_open, encoding="utf-8")
 
             # Check spec stage passes, code stage still blocked before approval
-            self.assertEqual(run_sdd(repo, "check", folder_rel, "--stage", "spec", "--json").returncode, 0)
-            self.assertNotEqual(run_sdd(repo, "check", folder_rel, "--stage", "code", "--json").returncode, 0)
+            self.assertEqual(run_sdd_cli(repo, "check", folder_rel, "--stage", "spec", "--json").returncode, 0)
+            self.assertNotEqual(run_sdd_cli(repo, "check", folder_rel, "--stage", "code", "--json").returncode, 0)
 
             # 3. Approve spec via sdd state (automated C1 -> C2 commits + index sync)
-            approved = run_sdd(repo, "state", spec_rel, "approved", "--apply", "--json")
+            approved = run_sdd_cli(repo, "state", spec_rel, "approved", "--apply", "--json")
             self.assertEqual(approved.returncode, 0, approved.stdout + approved.stderr)
             ap = json.loads(approved.stdout)
             c1 = ap["approved_commit"]
@@ -1256,7 +1304,7 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             self.assertIn(f"| {item_id} | Hello World | approved |", (repo / ".sdd" / "index.md").read_text(encoding="utf-8"))
 
             # 4. Code stage precondition passes
-            chk_code = run_sdd(repo, "check", folder_rel, "--stage", "code", "--json")
+            chk_code = run_sdd_cli(repo, "check", folder_rel, "--stage", "code", "--json")
             self.assertEqual(chk_code.returncode, 0, chk_code.stdout + chk_code.stderr)
 
             # Deliver implementation commit locally
@@ -1266,7 +1314,7 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             d1 = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
 
             # Collect evidence into execution.md via sdd evidence --apply
-            ev = run_sdd(repo, "evidence", folder_rel, "--apply", "--json")
+            ev = run_sdd_cli(repo, "evidence", folder_rel, "--apply", "--json")
             self.assertEqual(ev.returncode, 0, ev.stdout + ev.stderr)
             ep = json.loads(ev.stdout)
             self.assertTrue(ep["ok"])
@@ -1278,12 +1326,12 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             self.assertEqual(ep["changed_files"], ["hello.py"])
 
             # Idempotent evidence re-run
-            ev2 = run_sdd(repo, "evidence", folder_rel, "--apply", "--json")
+            ev2 = run_sdd_cli(repo, "evidence", folder_rel, "--apply", "--json")
             self.assertEqual(ev2.returncode, 0)
             self.assertFalse(json.loads(ev2.stdout)["changed"])
 
             # 5. Review stage precondition passes (validates spec.md + execution.md)
-            chk_review = run_sdd(repo, "check", folder_rel, "--stage", "review", "--json")
+            chk_review = run_sdd_cli(repo, "check", folder_rel, "--stage", "review", "--json")
             self.assertEqual(chk_review.returncode, 0, chk_review.stdout + chk_review.stderr)
             rp = json.loads(chk_review.stdout)
             self.assertTrue(rp["ok"])
@@ -1291,7 +1339,7 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             self.assertEqual(kinds, {"spec", "execution"})
 
             # Index is already synced -> sdd list --apply is a no-op
-            ls_final = run_sdd(repo, "list", "--apply", "--json")
+            ls_final = run_sdd_cli(repo, "list", "--apply", "--json")
             self.assertEqual(ls_final.returncode, 0)
             self.assertFalse(json.loads(ls_final.stdout)["changed"])
 
@@ -1862,15 +1910,26 @@ class TestSddRoundExecution(unittest.TestCase):
             self.assertEqual(self._head(repo), main_tip)
             self.assertTrue((folder / "execution.md").is_file())
 
-    def test_apply_refuses_dirty_tree_and_missing_or_unknown_choice(self) -> None:
+    def test_new_branch_keeps_the_users_changes_but_continue_needs_a_clean_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
             start_delivered_item(repo)
             integrate(repo, "feature/007-old", squash=False)
             (repo / "dirty.txt").write_text("x\n", encoding="utf-8")
-            dirty = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
-            self.assertNotEqual(dirty.returncode, 0)
-            (repo / "dirty.txt").unlink()
+            dirty_continue = run_sdd(repo, "round", "007", "--branch", "continue", "--apply", "--json")
+            self.assertNotEqual(dirty_continue.returncode, 0)
+            self.assertIn("dirty", json.loads(dirty_continue.stdout)["errors"][0])
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
+            fresh = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "change/007-r2")
+            self.assertEqual((repo / "dirty.txt").read_text(encoding="utf-8"), "x\n")
+
+    def test_apply_refuses_missing_or_unknown_choice(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=False)
             self.assertNotEqual(run_sdd(repo, "round", "007", "--apply", "--json").returncode, 0)
             self.assertNotEqual(run_sdd(repo, "round", "007", "--branch", "other", "--json").returncode, 0)
 
@@ -2022,3 +2081,124 @@ class TestSddPendingRoundMarker(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSddCommandLine(unittest.TestCase):
+    """The few tests that go through the real command line: exit codes, streams, and the plain text output."""
+
+    def test_exit_codes_streams_and_text_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            ok = run_sdd_cli(repo, "new", "spec", "cli-check")
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("[dry-run] spec 001-cli-check", ok.stdout)
+            refused = run_sdd_cli(repo, "new", "spec", "Bad Slug")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("Invalid slug", refused.stderr)
+            self.assertEqual(refused.stdout, "")
+            usage = run_sdd_cli(repo, "new", "spec", "x", "--nope")
+            self.assertEqual(usage.returncode, 2)
+
+    def test_in_process_and_command_line_agree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            inside = run_sdd(repo, "new", "bug", "same-answer", "--json")
+            outside = run_sdd_cli(repo, "new", "bug", "same-answer", "--json")
+            self.assertEqual(inside.returncode, outside.returncode)
+            self.assertEqual(json.loads(inside.stdout), json.loads(outside.stdout))
+
+
+class TestSddBaseAndBranchName(unittest.TestCase):
+    """The agent can pass the base branch and the branch name instead of the tool guessing them."""
+
+    def _repo_without_declared_base(self, tmp: str) -> Path:
+        repo, _ = create_temp_repo(Path(tmp))
+        (repo / ".sdd" / "project-context.md").write_text("# PROJECT CONTEXT\n\nNo base declared.\n", encoding="utf-8")
+        run_git(repo, "commit", "-a", "-m", "docs: no base")
+        run_git(repo, "push", "origin", "main")
+        return repo
+
+    def test_unclear_base_asks_for_the_parameter_and_the_parameter_resolves_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_without_declared_base(tmp)
+            refused = run_sdd(repo, "new", "spec", "needs-base", "--json")
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("--base", json.loads(refused.stdout)["errors"][0])
+            run_git(repo, "branch", "-f", "develop", "main")
+            run_git(repo, "push", "origin", "develop")
+            created = run_sdd(repo, "new", "spec", "needs-base", "--base", "develop", "--apply", "--json")
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            self.assertEqual(json.loads(created.stdout)["base_branch"], "origin/develop")
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "feature/001-needs-base")
+            unsafe = run_sdd(repo, "new", "spec", "other", "--base", "--upload-pack=x", "--json")
+            self.assertNotEqual(unsafe.returncode, 0)
+
+    def test_declared_base_still_works_without_the_parameters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            plain = json.loads(run_sdd(repo, "new", "bug", "plain", "--json").stdout)
+            self.assertEqual((plain["base_branch"], plain["branch"]), ("origin/main", "fix/001-plain"))
+
+    def test_custom_branch_name_is_used_recorded_and_found_by_the_round(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            created = run_sdd(repo, "new", "spec", "named", "--branch-name", "team/JIRA-1_named", "--apply", "--json")
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "team/JIRA-1_named")
+            spec = repo / ".sdd" / "specs" / "001-named" / "spec.md"
+            self.assertIn("**Branch:** `team/JIRA-1_named`", spec.read_text(encoding="utf-8"))
+            (spec.parent / "execution.md").write_text(EXECUTION_BODY, encoding="utf-8")
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "feat(001): deliver")
+            run_git(repo, "push", "-u", "origin", "team/JIRA-1_named")
+            situation = round_json(repo, "001")
+            self.assertEqual(situation["last_branch"], "team/JIRA-1_named")
+            self.assertEqual(situation["continue"]["branch"], "team/JIRA-1_named")
+            run_git(repo, "checkout", "-q", "main")
+            run_git(repo, "merge", "--no-ff", "-m", "merge", "team/JIRA-1_named")
+            run_git(repo, "push", "origin", "main")
+            renamed = run_sdd(repo, "round", "001", "--branch", "new", "--branch-name", "team/JIRA-1_round2", "--apply", "--json")
+            self.assertEqual(renamed.returncode, 0, renamed.stdout + renamed.stderr)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "team/JIRA-1_round2")
+
+    def test_change_record_with_custom_branch_records_it_and_unsafe_names_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            created = run_sdd(repo, "new", "change", "--id", "QA-7", "--branch-name", "qa/fix-7", "--apply", "--json")
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            record = repo / ".sdd" / "changes" / "QA-7" / "execution.md"
+            self.assertIn("**Branch:** `qa/fix-7`", record.read_text(encoding="utf-8"))
+            self.assertEqual(item_branch(record.parent), "qa/fix-7")
+            for bad in ("-x", "a..b", "a b", "x/"):
+                refused = run_sdd(repo, "new", "change", "--branch-name", bad, "--json")
+                self.assertNotEqual(refused.returncode, 0, bad)
+
+    def test_default_branch_name_keeps_the_header_free_of_a_branch_line_for_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            run_sdd(repo, "new", "change", "--id", "QA-8", "--apply")
+            record = repo / ".sdd" / "changes" / "QA-8" / "execution.md"
+            self.assertNotIn("**Branch:**", record.read_text(encoding="utf-8"))
+            self.assertEqual(item_branch(record.parent), "change/QA-8")
+
+
+def item_branch(folder: Path) -> str:
+    return sdd_module.item_branch_name(folder)
+
+
+class TestSddApprovalCommitCarriesTheIndex(unittest.TestCase):
+    def test_a_new_item_after_an_approval_needs_no_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            created = run_sdd(repo, "new", "spec", "first", "--apply", "--json")
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            spec = repo / ".sdd" / "specs" / "001-first" / "spec.md"
+            spec.write_text(sdd_module.drop_section(spec.read_text(encoding="utf-8"), "Open items"), encoding="utf-8")
+            approved = run_sdd(repo, "state", "001", "approved", "--apply", "--json")
+            self.assertEqual(approved.returncode, 0, approved.stdout + approved.stderr)
+            self.assertTrue(json.loads(approved.stdout)["index_updated"])
+            self.assertEqual(run_git(repo, "status", "--porcelain").stdout, "")
+            run_git(repo, "push", "-u", "origin", "feature/001-first")
+            second = run_sdd(repo, "new", "spec", "second", "--apply", "--json")
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+
