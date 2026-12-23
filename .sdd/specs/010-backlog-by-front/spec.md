@@ -1,7 +1,8 @@
 # SPEC — Optional backlog by front
 
-**ID:** 010-backlog-by-front · **Status:** proposed · **Date:** 2026-12-23
+**ID:** 010-backlog-by-front · **Status:** approved · **Date:** 2026-12-23
 **Branch:** `feature/010-backlog-by-front`
+**Approved commit:** 196d7da
 
 <!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, Risk triggers, Open items, Status history, TNNN-XX, etc.) fixed in English; write prose in the project's configured artifact language. Fixed sections (5) are always included. Optional sections (7) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 
