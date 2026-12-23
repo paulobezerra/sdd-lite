@@ -1,6 +1,8 @@
+Pending round: 2
+
 # REVIEW — `sdd` CLI tool and generated index
 
-**Source:** [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-22 · **Status:** complete · **Result:** pass · **Self-review:** yes
+**Source:** [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-22 · **Status:** open · **Result:** pass · **Self-review:** yes
 **Verdict:** 0 open R-NN, 0 open blocking P-NN; all ACs verified and local gate passes — awaiting user acceptance. Re-audit 2026-12-22 (round 4).
 
 ## Re-audit (round 4, R-02 correction)
