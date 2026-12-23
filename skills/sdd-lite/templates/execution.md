@@ -8,6 +8,14 @@ Point to Git commits; never copy diffs or full command outputs, and never record
 On subsequent runs (new task, retry, or Review correction), preserve previously listed delivery commits in ## References and previously recorded rows in ## Checks intact (append-only), and update ## Acceptance criteria, ## Spec deviations, and ## Pending items in place to reflect the current state.
 When optional subagents (agent=<name>) run, only the session agent updates this file. -->
 
+## Instruction
+
+<!-- Change records and rounds only. One "- **I-NN:**" item per line; an unfilled item fails `sdd check`. -->
+
+- **I-01:** <verbatim instruction> · Expected: <observable result> · Check: <command or manual check>
+
+**Risk triggers:** none | <trigger> — user chose to proceed | <trigger> — skipped, see Pending items
+
 ## References
 
 - **Approved commit:** <C1-short-sha from spec.md, plan.md, or bug.md>

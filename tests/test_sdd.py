@@ -1296,5 +1296,99 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             self.assertFalse(json.loads(ls_final.stdout)["changed"])
 
 
+class TestSddNewChangeAndIds(unittest.TestCase):
+    def _seed(self, repo: Path) -> None:
+        write_spec(repo, "001-existing", status="approved", approved_commit="1111111")
+        write_bug(repo, "002-existing-bug")
+        (repo / ".sdd" / "backlog.md").write_text(
+            "# Backlog\n\n- **003-planned-item:** Planned work\n", encoding="utf-8"
+        )
+        change = repo / ".sdd" / "changes" / "004-old-tweak"
+        change.mkdir(parents=True)
+        (change / "execution.md").write_text("# Code execution record — 004-old-tweak\n", encoding="utf-8")
+        run_git(repo, "add", ".")
+        run_git(repo, "commit", "-m", "docs: seed items")
+        run_git(repo, "push", "origin", "main")
+
+    def test_new_change_accepts_external_ids_and_creates_record(self) -> None:
+        for given in ("PROJ-123", "v1.2_a", "BUG-45", "a"):
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                dry = run_sdd(repo, "new", "change", "--id", given, "--json")
+                self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+                dp = json.loads(dry.stdout)
+                self.assertEqual(dp["id"], given)
+                self.assertEqual(dp["branch"], f"change/{given}")
+                self.assertFalse((repo / ".sdd" / "changes").exists())
+                res = run_sdd(repo, "new", "change", "--id", given, "--apply", "--json")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                folder = repo / ".sdd" / "changes" / given
+                text = (folder / "execution.md").read_text(encoding="utf-8")
+                self.assertIn(f"**ID:** {given} ·", text)
+                self.assertIn("## Instruction", text)
+                self.assertIn("**Approved commit:** none", text)
+                self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), f"change/{given}")
+                head = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+                self.assertIn(f"**Base commit:** {head}", text)
+                self.assertFalse((repo / ".sdd" / "index.md").exists())
+
+    def test_new_change_with_slug_and_next_free_nnn_across_four_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            self._seed(repo)
+            res = run_sdd(repo, "new", "change", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["id"], "005")
+            self.assertTrue((repo / ".sdd" / "changes" / "005" / "execution.md").is_file())
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: record 005")
+            run_git(repo, "checkout", "main")
+            res2 = run_sdd(repo, "new", "change", "tweak-copy", "--id", "PROJ-9", "--apply", "--json")
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            p2 = json.loads(res2.stdout)
+            self.assertEqual(p2["id"], "PROJ-9-tweak-copy")
+            self.assertEqual(p2["branch"], "change/PROJ-9-tweak-copy")
+
+    def test_new_spec_and_bug_accept_external_id_and_still_require_slug(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            res = run_sdd(repo, "new", "spec", "widget", "--id", "PROJ-1", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["id"], "PROJ-1-widget")
+            self.assertTrue((repo / ".sdd" / "specs" / "PROJ-1-widget" / "spec.md").is_file())
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: add")
+            run_git(repo, "checkout", "main")
+            noslug = run_sdd(repo, "new", "bug", "--json")
+            self.assertNotEqual(noslug.returncode, 0)
+            self.assertFalse(json.loads(noslug.stdout)["ok"])
+
+    def test_new_refuses_malformed_and_used_ids_without_side_effects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            self._seed(repo)
+            bad = ["-a", "a..b", "a.", "x" * 17, "a b", "a/b", "_a", "001", "004", "002-existing-bug", "PROJ?1"]
+            for given in bad:
+                with self.subTest(given=given):
+                    res = run_sdd(repo, "new", "change", f"--id={given}", "--apply", "--json")
+                    self.assertNotEqual(res.returncode, 0, given)
+                    self.assertFalse(json.loads(res.stdout)["ok"])
+                    self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
+                    self.assertEqual(run_git(repo, "status", "--porcelain").stdout.strip(), "")
+                    self.assertEqual(
+                        sorted(p.name for p in (repo / ".sdd" / "changes").iterdir()), ["004-old-tweak"]
+                    )
+            ok16 = run_sdd(repo, "new", "change", "--id", "a" * 16, "--json")
+            self.assertEqual(ok16.returncode, 0, ok16.stdout + ok16.stderr)
+
+    def test_id_prefix_is_never_read_as_a_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            res = run_sdd(repo, "new", "change", "--id", "BUG-45", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((repo / ".sdd" / "changes" / "BUG-45" / "execution.md").is_file())
+            self.assertFalse((repo / ".sdd" / "bugs").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

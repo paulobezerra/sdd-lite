@@ -24,7 +24,10 @@ TEMPLATES_DIR = SKILL_DIR / "templates"
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 NNN_RE = re.compile(r"^\d{3}$")
-FOLDER_NNN_RE = re.compile(r"^(\d{3})-")
+FOLDER_NNN_RE = re.compile(r"^(\d{3})(?:-|$)")
+ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
+ITEM_DIRS = ("specs", "bugs", "changes")
+BRANCH_PREFIX = {"spec": "feature", "bug": "fix", "change": "change"}
 BACKLOG_ID_RE = re.compile(r"(?:^|[\s\[*|(`])(\d{3})-[a-z0-9]")
 INTEGRATION_BRANCH_RE = re.compile(r"`origin/([A-Za-z0-9._/-]+)`")
 BACKLOG_PATH_RE = re.compile(
@@ -272,9 +275,45 @@ def parse_integration_branch(context_text: str) -> str:
     return branch
 
 
+def validate_item_id(raw: str) -> str:
+    """Validate the format of an item ID (never reformats it)."""
+    if not ITEM_ID_RE.match(raw) or ".." in raw:
+        raise SddError(
+            f"Invalid ID '{raw}'. Use 1 to 16 characters of letters, digits, '_', '-' and '.', "
+            "starting and ending with a letter or digit, with no '..'."
+        )
+    return raw
+
+
+def list_item_folders(root: Path) -> list[Path]:
+    """Folders of every item (specs, bugs, changes), validated inside root."""
+    folders: list[Path] = []
+    for subdir in ITEM_DIRS:
+        base = root / ".sdd" / subdir
+        if not base.exists() and not base.is_symlink():
+            continue
+        resolved_base = ensure_within_root(root, base)
+        if not resolved_base.is_dir():
+            continue
+        for entry in sorted(resolved_base.iterdir(), key=lambda p: p.name):
+            resolved = ensure_within_root(root, entry)
+            if resolved.is_dir():
+                folders.append(resolved)
+    return folders
+
+
+def folder_matches_id(folder_name: str, item_id: str) -> bool:
+    low_name, low_id = folder_name.lower(), item_id.lower()
+    return low_name == low_id or low_name.startswith(low_id + "-")
+
+
+def id_in_use(root: Path, item_id: str) -> bool:
+    return any(folder_matches_id(f.name, item_id) for f in list_item_folders(root))
+
+
 def collect_used_ids(root: Path, context_text: str) -> set[int]:
     used: set[int] = set()
-    for subdir in ("specs", "bugs"):
+    for subdir in ITEM_DIRS:
         base = root / ".sdd" / subdir
         if base.exists() or base.is_symlink():
             resolved_base = ensure_within_root(root, base)
@@ -389,8 +428,10 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     require_project_files(root)
     kind = args.kind
-    slug = args.slug.strip()
-    if not SLUG_RE.match(slug):
+    slug = args.slug.strip() if args.slug else ""
+    if not slug and kind != "change":
+        raise SddError(f"A slug is required for 'new {kind}'.")
+    if slug and not SLUG_RE.match(slug):
         raise SddError(
             f"Invalid slug '{slug}'. Use lowercase letters, digits, and single hyphens only."
         )
@@ -413,22 +454,19 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
 
     used_ids = collect_used_ids(root, context_text)
     if args.id is not None:
-        raw_id = args.id.strip()
-        if not NNN_RE.match(raw_id):
-            raise SddError(f"Invalid explicit ID '{raw_id}'. Expected three digits (e.g. 008).")
-        num = int(raw_id)
-        if num in used_ids:
+        raw_id = validate_item_id(args.id.strip())
+        if id_in_use(root, raw_id) or (
+            NNN_RE.match(raw_id) and int(raw_id) in used_ids
+        ):
             raise SddError(f"ID '{raw_id}' is already in use.")
-        nnn = raw_id
+        base_id = raw_id
     else:
-        next_num = max(used_ids, default=0) + 1
-        nnn = f"{next_num:03d}"
+        base_id = f"{max(used_ids, default=0) + 1:03d}"
 
-    item_id = f"{nnn}-{slug}"
-    subdir = "specs" if kind == "spec" else "bugs"
-    filename = "spec.md" if kind == "spec" else "bug.md"
-    branch_prefix = "feature" if kind == "spec" else "fix"
-    branch = f"{branch_prefix}/{item_id}"
+    item_id = f"{base_id}-{slug}" if slug else base_id
+    subdir = {"spec": "specs", "bug": "bugs", "change": "changes"}[kind]
+    filename = {"spec": "spec.md", "bug": "bug.md", "change": "execution.md"}[kind]
+    branch = f"{BRANCH_PREFIX[kind]}/{item_id}"
 
     folder = ensure_within_root(root, root / ".sdd" / subdir / item_id)
     artifact = ensure_within_root(root, folder / filename)
@@ -440,7 +478,7 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     if branch_exists.returncode == 0:
         raise SddError(f"Branch already exists: {branch}")
 
-    title = args.title.strip() if args.title else slug.replace("-", " ").capitalize()
+    title = args.title.strip() if args.title else (slug or base_id).replace("-", " ").capitalize()
     index_updated = False
 
     if args.apply:
@@ -461,7 +499,11 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
             )
 
         folder.mkdir(parents=True, exist_ok=False)
-        content = render_new_artifact(kind, item_id, branch, title)
+        if kind == "change":
+            head = run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
+            content = render_new_execution(item_id, change=True, base_commit=head)
+        else:
+            content = render_new_artifact(kind, item_id, branch, title)
         artifact.write_text(content, encoding="utf-8")
 
         if kind == "spec":
@@ -1442,7 +1484,24 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
     raise SddError(f"Unsupported transition: '{current}' -> '{requested}'.")
 
 
-def render_new_execution(item_id: str) -> str:
+def drop_section(text: str, heading: str) -> str:
+    """Remove one ## section (code-fence aware), keeping everything else."""
+    lines = text.splitlines()
+    out: list[str] = []
+    in_fence = False
+    skipping = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            skipping = line[3:].strip() == heading
+        if not skipping:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def render_new_execution(item_id: str, *, change: bool = False, base_commit: str | None = None) -> str:
+    """Render execution.md from the template; the ## Instruction section is change-only."""
     template_path = TEMPLATES_DIR / "execution.md"
     if not template_path.is_file():
         raise SddError(f"Template not found: {template_path}")
@@ -1452,6 +1511,17 @@ def render_new_execution(item_id: str) -> str:
         "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS",
         "**Mode:** direct · **Status:** PENDING",
     )
+    if not change:
+        return drop_section(text, "Instruction")
+    text = text.replace(
+        "- **Approved commit:** <C1-short-sha from spec.md, plan.md, or bug.md>",
+        "- **Approved commit:** none",
+    )
+    if base_commit:
+        text = text.replace(
+            "- **Base commit:** <short-sha before the first Code run>",
+            f"- **Base commit:** {base_commit}",
+        )
     return text
 
 
@@ -1806,10 +1876,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(p_list, mutating=True)
 
-    p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug, and create branch.")
-    p_new.add_argument("kind", choices=["spec", "bug"], help="Artifact type to create.")
-    p_new.add_argument("slug", help="Lowercase kebab-case slug (e.g. my-feature).")
-    p_new.add_argument("--id", default=None, help="Explicit 3-digit ID (e.g. 008).")
+    p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug/change, and create branch.")
+    p_new.add_argument("kind", choices=["spec", "bug", "change"], help="Artifact type to create.")
+    p_new.add_argument(
+        "slug",
+        nargs="?",
+        default=None,
+        help="Lowercase kebab-case slug (e.g. my-feature); optional for a change record.",
+    )
+    p_new.add_argument(
+        "--id",
+        default=None,
+        help="Explicit ID: 1 to 16 characters of letters, digits, '_', '-' and '.' (e.g. 008 or PROJ-123).",
+    )
     p_new.add_argument("--title", default=None, help="Short human-readable title.")
     add_common_flags(p_new, mutating=True)
 
