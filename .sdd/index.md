@@ -13,3 +13,4 @@
 | 007-sdd-tool-and-index | `sdd` CLI tool and generated index | approved | - | [spec.md](specs/007-sdd-tool-and-index/spec.md) |
 | 008-stateless-project-context | Stateless project context | approved | - | [spec.md](specs/008-stateless-project-context/spec.md) |
 | 009-direct-instruction-risk-gates | Instruction-driven change with risk gates | approved | - | [spec.md](specs/009-direct-instruction-risk-gates/spec.md) |
+| 010-backlog-by-front | Optional backlog by front | approved | - | [spec.md](specs/010-backlog-by-front/spec.md) |
