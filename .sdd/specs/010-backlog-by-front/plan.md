@@ -1,6 +1,7 @@
 # PLAN — Optional backlog by front
 
-**Spec:** [spec.md](spec.md) · **Date:** 2026-12-23 · **Status:** open
+**Spec:** [spec.md](spec.md) · **Date:** 2026-12-23 · **Status:** approved
+**Approved commit:** 0520866
 
 ## Delivery strategy
 
