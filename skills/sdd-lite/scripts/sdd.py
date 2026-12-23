@@ -335,29 +335,33 @@ def id_in_use(root: Path, item_id: str) -> bool:
     return any(folder_matches_id(f.name, item_id) for f in list_item_folders(root))
 
 
-def find_item_on_branches(root: Path, item_id: str) -> list[dict[str, str]]:
-    """Folders of an item ID on the local and origin branches (read-only; uses the references already known)."""
+def branch_item_folders(root: Path) -> list[dict[str, str]]:
+    """Item folders (`.sdd/specs|bugs|changes/<name>`) on every local and origin branch (known references only)."""
     listing = run_git(root, ["for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/origin/"])
-    found: dict[str, dict[str, str]] = {}
+    found: dict[tuple[str, str], dict[str, str]] = {}
+    seen: set[str] = set()
     for line in listing.stdout.splitlines():
         name = re.sub(r"^refs/(?:heads|remotes/origin)/", "", line.strip())
-        if not name or name == "HEAD":
+        if not name or name == "HEAD" or name in seen:
             continue
-        ref = f"origin/{name}" if line.strip().startswith("refs/remotes/") else name
-        if name in found:
-            continue
+        seen.add(name)
         try:
-            ref = validate_ref_name(ref)
+            ref = validate_ref_name(f"origin/{name}" if line.strip().startswith("refs/remotes/") else name)
         except SddError:
             continue
         tree = run_git(root, ["ls-tree", "--name-only", ref, ".sdd/specs/", ".sdd/bugs/", ".sdd/changes/"])
-        if tree.returncode != 0:
-            continue
-        for path in tree.stdout.splitlines():
-            if folder_matches_id(path.rsplit("/", 1)[-1], item_id):
-                found[name] = {"branch": name, "folder": path.strip()}
-                break
+        for path in tree.stdout.splitlines() if tree.returncode == 0 else []:
+            found[(name, path.strip())] = {"branch": name, "folder": path.strip()}
     return [found[key] for key in sorted(found)]
+
+
+def find_item_on_branches(root: Path, item_id: str) -> list[dict[str, str]]:
+    """First folder of an item ID on each local and origin branch."""
+    first: dict[str, dict[str, str]] = {}
+    for entry in branch_item_folders(root):
+        if folder_matches_id(entry["folder"].rsplit("/", 1)[-1], item_id):
+            first.setdefault(entry["branch"], entry)
+    return [first[key] for key in sorted(first)]
 
 
 def describe_branches(found: list[dict[str, str]]) -> str:
@@ -366,6 +370,10 @@ def describe_branches(found: list[dict[str, str]]) -> str:
 
 def collect_used_ids(root: Path, context_text: str) -> set[int]:
     used: set[int] = set()
+    for entry in branch_item_folders(root):
+        m = FOLDER_NNN_RE.match(entry["folder"].rsplit("/", 1)[-1])
+        if m:
+            used.add(int(m.group(1)))
     for subdir in ITEM_DIRS:
         base = root / ".sdd" / subdir
         if base.exists() or base.is_symlink():
@@ -519,14 +527,19 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
             "Working tree is dirty. Commit or stash changes before running 'sdd new'."
         )
 
+    if args.apply:
+        fetch = run_git(root, ["fetch", "origin"])
+        if fetch.returncode != 0:
+            raise SddError(f"Failed to refresh origin: {fetch.stderr.strip() or fetch.stdout.strip()}")
+
     used_ids = collect_used_ids(root, context_text)
     if args.id is not None:
         raw_id = validate_item_id(args.id.strip())
-        if id_in_use(root, raw_id) or (
-            NNN_RE.match(raw_id) and int(raw_id) in used_ids
-        ):
+        if id_in_use(root, raw_id):
             raise SddError(f"ID '{raw_id}' is already in use.")
         elsewhere = find_item_on_branches(root, raw_id)
+        if not elsewhere and NNN_RE.match(raw_id) and int(raw_id) in used_ids:
+            raise SddError(f"ID '{raw_id}' is already in use.")
         if elsewhere:
             raise SddError(
                 f"ID '{raw_id}' already exists on another branch: {describe_branches(elsewhere)}. "
@@ -564,11 +577,6 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     index_updated = False
 
     if args.apply:
-        fetch = run_git(root, ["fetch", "origin", base_branch])
-        if fetch.returncode != 0:
-            raise SddError(
-                f"Failed to refresh origin/{base_branch}: {fetch.stderr.strip() or fetch.stdout.strip()}"
-            )
         remote_ref = f"refs/remotes/origin/{base_branch}"
         ref_check = run_git(root, ["show-ref", "--verify", "--quiet", remote_ref])
         if ref_check.returncode != 0:

@@ -1448,7 +1448,8 @@ class TestSddRelatesTo(unittest.TestCase):
             run_git(repo, "checkout", "main")
             chg = run_sdd(repo, "new", "change", "--relates-to", "007, 006", "--apply", "--json")
             self.assertEqual(chg.returncode, 0, chg.stdout + chg.stderr)
-            ctext = (repo / ".sdd" / "changes" / "008" / "execution.md").read_text(encoding="utf-8")
+            # 008 exists on the other branch, so the next free NNN is 009.
+            ctext = (repo / ".sdd" / "changes" / "009" / "execution.md").read_text(encoding="utf-8")
             self.assertIn("**Relates to:** 007, 006", ctext)
 
     def test_items_without_the_field_read_as_before(self) -> None:
