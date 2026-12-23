@@ -2217,6 +2217,24 @@ def apply_new(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
     return {"branch": new_name, "action": "new", "start_point": start_point, "updated": True}
 
 
+PENDING_ROUND_RE = re.compile(r"^Pending round: \d+\s*$")
+
+
+def mark_pending_round(review_path: Path, number: int) -> None:
+    """Put the single `Pending round: N` line at the top; a `complete` review becomes `open`."""
+    lines = review_path.read_text(encoding="utf-8").splitlines()
+    while lines and (PENDING_ROUND_RE.match(lines[0]) or not lines[0].strip()):
+        lines.pop(0)
+    in_header = True
+    for idx, line in enumerate(lines):
+        if line.startswith("## "):
+            in_header = False
+        if in_header and "**Status:** complete" in line:
+            lines[idx] = STATUS_SUB_RE.sub(r"\g<1>open\g<3>", line, count=1)
+            break
+    review_path.write_text("\n".join([f"Pending round: {number}", ""] + lines) + "\n", encoding="utf-8")
+
+
 def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     require_project_files(root)
@@ -2246,6 +2264,11 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     )
     payload["applied"] = True
     payload["updated"] = result["updated"]
+    payload["pending_round"] = None
+    review_path = ensure_within_root(root, root / situation["item"] / "review.md")
+    if result["updated"] and review_path.is_file():
+        mark_pending_round(review_path, situation["next_round"])
+        payload["pending_round"] = situation["next_round"]
     payload["result"] = result
     payload["warnings"] = situation["warnings"] + result.get("warnings", [])
     return payload

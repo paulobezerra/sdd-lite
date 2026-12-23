@@ -1994,5 +1994,85 @@ class TestSddRoundExecution(unittest.TestCase):
             self.assertEqual(self._head(repo), main_tip)
 
 
+def write_review(folder: Path, status: str) -> Path:
+    review = folder / "review.md"
+    review.write_text(
+        "# REVIEW — Old\n\n"
+        f"**Source:** [spec.md](spec.md) · **Date:** 2026-12-22 · **Status:** {status} · **Result:** pass · **Self-review:** no\n"
+        "**Verdict:** awaiting user acceptance\n\n## Findings\n\n- None\n",
+        encoding="utf-8",
+    )
+    return review
+
+
+class TestSddPendingRoundMarker(unittest.TestCase):
+    def _start(self, tmp: str, status: str | None) -> tuple[Path, Path | None]:
+        repo, _ = create_temp_repo(Path(tmp))
+        folder = start_delivered_item(repo)
+        review = None
+        if status is not None:
+            review = write_review(folder, status)
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs(007): review")
+            run_git(repo, "push", "origin", "feature/007-old")
+        integrate(repo, "feature/007-old", squash=False)
+        return repo, review
+
+    def test_complete_review_reopens_and_gets_the_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "complete")
+            assert review is not None
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["pending_round"], 2)
+            text = review.read_text(encoding="utf-8")
+            self.assertEqual(text.splitlines()[0], "Pending round: 2")
+            self.assertEqual(text.count("Pending round:"), 1)
+            self.assertIn("**Status:** open", text)
+            self.assertNotIn("**Status:** complete", text)
+            self.assertIn("**Result:** pass", text)
+
+    def test_corrections_pending_keeps_status_and_open_corrections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "corrections pending")
+            assert review is not None
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            text = review.read_text(encoding="utf-8")
+            self.assertEqual(text.splitlines()[0], "Pending round: 2")
+            self.assertIn("**Status:** corrections pending", text)
+            self.assertIn("## Findings\n\n- None", text)
+
+    def test_open_review_keeps_status_and_marker_is_single_and_replaced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "open")
+            assert review is not None
+            review.write_text("Pending round: 9\n\n" + review.read_text(encoding="utf-8"), encoding="utf-8")
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: stale marker")
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            text = review.read_text(encoding="utf-8")
+            self.assertEqual(text.count("Pending round:"), 1)
+            self.assertEqual(text.splitlines()[0], "Pending round: 2")
+            self.assertIn("**Status:** open", text)
+
+    def test_no_review_file_means_no_marker_and_dry_run_or_conflict_write_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = self._start(tmp, None)
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIsNone(json.loads(res.stdout)["pending_round"])
+            self.assertFalse((repo / ".sdd" / "specs" / "007-old" / "review.md").exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "complete")
+            assert review is not None
+            before = review.read_text(encoding="utf-8")
+            dry = run_sdd(repo, "round", "007", "--branch", "new", "--json")
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertEqual(review.read_text(encoding="utf-8"), before)
+
+
 if __name__ == "__main__":
     unittest.main()
