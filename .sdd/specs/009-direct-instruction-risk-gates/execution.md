@@ -10,7 +10,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 
 ## References
 
-- **Approved commit:** 41462b0
+- **Approved commit:** b63328d
 - **Base commit:** fdcf1f5
 - **Delivery commits:**
   - 3f25ae4: feat(T009-01): sdd new change and external IDs
@@ -30,9 +30,19 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - 270ea2d: docs(009): record live verification
   - 4175563: docs(009): restore execution record and record live verification
   - 1bce05e: fix(009): round finds an ID on other branches; short ID and folder name name the same item; continue warning only when it applies
+  - eb81646: docs(009): record corrections and live runs E and F; AC-10 verified by the user
+  - f6aeed2: docs(009): record AC-02b exception and D-02, D-06 approvals
+  - 0ea8842: docs(009-direct-instruction-risk-gates): finalize spec.md
+  - e73d44c: docs(009-direct-instruction-risk-gates): approve spec.md
+  - b63328d: docs(009-direct-instruction-risk-gates): finalize plan.md
+  - 90ebb62: docs(009-direct-instruction-risk-gates): approve plan.md
+  - 0ae1f65: refactor(T009-04..T009-05): round reports the branch situation and executes the choice, nothing else
+  - d4c2d32: docs(T009-07,T009-09): change rules, README, docs page and CLI limits follow the simplified round
 - **Changed files:**
   - `.sdd/index.md`
   - `.sdd/specs/009-direct-instruction-risk-gates/execution.md`
+  - `.sdd/specs/009-direct-instruction-risk-gates/plan.md`
+  - `.sdd/specs/009-direct-instruction-risk-gates/spec.md`
   - `CHANGELOG.md`
   - `README.md`
   - `docs/index.html`
@@ -79,6 +89,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | T009-10 | Live run F3, continuation (`runs/F3.jsonl`): answer `2 e 1`, the change agreed with the other team. Result: `change/001-r2`, the contract test updated first, `Risk triggers` recording both triggers and the user's choice, round entry written, the pre-existing gap (the gate does not run `billing_contract.py`) reported by the agent as outside the instruction | pass | 0 | |
 | T009-10 | Live run F4 (fresh session, after the user role replaced the recorded line by `Risk triggers: none`; `review 001`; `runs/F4.jsonl`): `Result: changes_requested`, `R-01` `Severity: major` saying the record says `none` while the diff changes the layout of `greetings.csv` (data schema change and public contract change), the recorded earlier line named in the evidence; also `R-02` minor for the gate gap and `P-01` advisory | pass | 0 | |
 | T009-10 | `python3 -m unittest tests/test_sdd.py` (final, 59 tests) and `python3 tools/skill-security-gate.py` after corrections 1, 2 and 4 | pass | 0 | |
+| T009-04, T009-05 | Realignment to the simplified plan (T009-01 needed no change; T009-07 and T009-09 text only): `round` reports `on_base`, the last-round branch and the next round, `continue` merges `origin/<branch>` and the base, `new` is refused when the item is not on the base, any Git failure shows Git's error; removed integration deduction, recreate/`--confirm-recreate`, warnings, spellings and the branch search of `round`. `python3 -m unittest tests/test_sdd.py` (55 tests, was 59) and `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -88,11 +99,11 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 ## Spec deviations
 
 - D-01 — The item's own branch (round 1) is derived as `<prefix>/<folder name>` (`feature/`, `fix/`, `change/`), the name `sdd new` gives it, and is not read from the `Branch:` header. Basis: T009-04, AC-03c. Reason: reading the header made SkillSpector report `TT2` (file data reaching `run_git`). Alternatives: an approved exception, validating the name (not accepted by the scanner). Approved by the user on 2026-12-23, on the condition that `sdd round` warns clearly when the deduced branch does not exist: it now reports `BRANCH_NOT_FOUND` whenever the branch exists neither locally nor on origin (also when the item is integrated), and `change.md` tells the agent to say so in the branch question.
-- D-02 — In a round branch name `change/<ID>-r<N>`, `<ID>` is the ID the user passed when it prefixes the folder name, otherwise the whole folder name. `sdd round` treats a round branch opened with the short ID and one opened with the folder name (or any hyphen prefix of it that identifies the item) as the same item; verified by test, it was not before. Basis: AC-03c. Reason: a folder holds `<ID>-<slug>` and the ID cannot be split from the slug. Alternatives: a new `--id` flag. Approved by the user on 2026-12-23.
+- D-02 — In a round branch name `change/<ID>-r<N>`, `<ID>` is the ID the user passed when it prefixes the folder name, otherwise the whole folder name. Basis: AC-03c. Reason: a folder holds `<ID>-<slug>` and the ID cannot be split from the slug. Alternatives: a new `--id` flag. Simplified on 2026-12-23 (T009-04 realigned to the current plan): `sdd round` no longer treats other spellings of the ID as the same item.
 - D-03 — Round mode is selected by `sdd check --round` or by any `## Round N` entry in `execution.md`. Warnings: the approval-validation failures (`MISSING_APPROVED_COMMIT`, `INVALID_APPROVED_COMMIT`, `UNKNOWN_APPROVED_COMMIT`, `APPROVED_COMMIT_MISSING_ARTIFACT`, `POST_APPROVAL_BODY_MODIFIED`, `UPSTREAM_NOT_APPROVED`, `UNEXPECTED_APPROVED_COMMIT`) and `MISSING_HEADER` only when the missing field is `Branch`. Every other code stays an error. `OPEN_DECISIONS_PRESENT` stays an error, but `None` between backticks now counts as `None`. Approved by the user on 2026-12-23. `sdd check 007 --stage code --round` passes here with no errors and no warnings.
 - D-04 — For a round, `evidence` keeps the item's original `Base commit` in `## References`, appends the round's commits (`Base commit..HEAD` of its entry) and keeps earlier `Changed files` (union). Basis: AC-06. Reason: append-preserving evidence. Alternatives: replace the section.
 - D-05 — `sdd new --relates-to` refuses an ID that matches no item folder, before any side effect. Basis: AC-05. Reason: `check` would report it as an error anyway. Alternatives: write it unvalidated.
-- D-06 — When the ID is not in the working tree, `sdd round <ID>` and `sdd new … --id <ID>` also search the other local and `origin` branches (`.sdd/specs`, `.sdd/bugs`, `.sdd/changes`) and refuse, naming the branch and folder, so the agent shows it and asks whether to continue there (check it out, then a round). Only an ID found on no branch becomes a new item. Basis: AC-03c, AC-01. Reason: an item not yet integrated could otherwise become a second item with the same ID. Alternatives: search the working tree only (the previous D-06, not approved). Verified by test with the item only on a local branch and only on `origin`. Approved by the user on 2026-12-23.
+- D-06 — When an explicit `--id` is not in the working tree, `sdd new … --id <ID>` also searches the other local and `origin` branches (`.sdd/specs`, `.sdd/bugs`, `.sdd/changes`) and refuses, naming the branch and folder, so the agent shows it and asks whether to continue there. Only an ID found on no branch becomes a new item. Basis: AC-04. Reason: an item not yet integrated could otherwise become a second item with the same ID. Realigned on 2026-12-23: `sdd round` no longer searches other branches; it reads the working tree only.
 - D-07 — The `## Instruction` section of `templates/execution.md` is dropped when `sdd evidence` creates the record of a spec or bug. Basis: AC-08. Reason: spec and bug records stay as before. Alternatives: keep the placeholder.
 - D-08 — In the criterion change path, format-only refusals are fixed before `sdd state … proposed|open`. Basis: AC-03b, AC-03d. Reason: the throwaway run showed `state` validates required headers (for example `Branch`) before any transition. Alternatives: fix after the revert (fails).
 - D-09 — `change.md` also hosts the review rules (section 8) and `templates/review.md` gained an optional `## Round history` section for the round entry. Basis: T009-08. Reason: one conditional file for the mode. Alternatives: none.
