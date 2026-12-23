@@ -1631,6 +1631,22 @@ class TestSddApprovalCarriesTheItemId(unittest.TestCase):
                 self.assertEqual(commit_files(repo, "HEAD"), sorted([rel, *extra]))
                 self.assertEqual(run_git(repo, "status", "--porcelain").stdout, "")
 
+    def test_each_item_approved_before_the_next_is_created(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            seed_front(repo)
+            for kind, ref, folder in (
+                ("spec", "checkout/add-cart", "specs/PROJ-7-add-cart"),
+                ("bug", "checkout/fix-total", "bugs/001-fix-total"),
+            ):
+                made = new_from(repo, kind, ref, "--apply")
+                self.assertEqual(made.returncode, 0, made.stdout)
+                artifact = repo / ".sdd" / folder / f"{kind}.md"
+                make_ready(artifact)
+                res = run_sdd(repo, "state", str(artifact.relative_to(repo)), "approved", "--apply", "--json")
+                self.assertEqual(res.returncode, 0, res.stdout)
+                self.assertEqual(run_git(repo, "status", "--porcelain").stdout, "")
+
     def test_committed_artifact_with_pending_id_line_still_commits_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
@@ -1679,6 +1695,40 @@ def deliver(repo: Path, folder: str, result: str = "pass") -> None:
     run_git(repo, "add", str(review))
     run_git(repo, "commit", "-m", "docs: review")
     run_git(repo, "push", "origin", "HEAD:main")
+
+
+class TestFrontItems(unittest.TestCase):
+    @staticmethod
+    def names(body: str) -> list[str]:
+        return [item["name"] for item in sdd_module.front_items("# BACKLOG\n\n## Items\n\n" + body)]
+
+    def test_free_text_never_hides_later_items(self) -> None:
+        for text in (
+            "The `<!--` marker is literal.",
+            "An opener <!-- never closed.",
+            "```\nnever closed",
+            "An opener <!-- never closed.\n\n### two\n\n<!-- a note -->",
+            "```\nnever closed\n\n### two\n\n```sh\nls\n```",
+        ):
+            with self.subTest(text=text):
+                tail = "" if "### two" in text else "\n\n### two\n"
+                self.assertEqual(self.names(f"### one\n\n{text}{tail}"), ["one", "two"])
+
+    def test_closed_comment_and_fence_still_hide_headings(self) -> None:
+        for text in ("<!--\n### no\n-->", "```md\n### no\n```", "````\n```\n### no\n````", "<!-- a -->\n<!--\n### no\n-->"):
+            with self.subTest(text=text):
+                self.assertEqual(self.names(f"### one\n\n{text}\n\n### two\n"), ["one", "two"])
+
+    def test_fields_are_read_only_directly_under_the_heading(self) -> None:
+        items = sdd_module.front_items(
+            "## Items\n\n### one\n\n- **Key:** PROJ-1\n- **ID:** PROJ-1\n\nText.\n\n- **Key:** the primary key\n"
+            "\n### two\n- **ID:** 002\n\n- **ID:** customer number\n"
+            "\n### three\n\nText.\n- **ID:** customer number\n- **Key:** the primary key\n"
+        )
+        self.assertEqual(
+            [(item["name"], item["key"], item["id"]) for item in items],
+            [("one", "PROJ-1", "PROJ-1"), ("two", None, "002"), ("three", None, None)],
+        )
 
 
 class TestSddBacklogView(unittest.TestCase):

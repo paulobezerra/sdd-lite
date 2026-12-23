@@ -27,6 +27,8 @@ NNN_RE = re.compile(r"^\d{3}$")
 FOLDER_NNN_RE = re.compile(r"^(\d{3})(?:-|$)")
 ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
 FRONT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+CODE_SPAN_RE = re.compile(r"(`+).*?\1")
 ITEM_KEY_RE = re.compile(r"^\s*[-*]\s+\*\*Key:\*\*(.*)$")
 ITEM_ID_LINE_RE = re.compile(r"^\s*[-*]\s+\*\*ID:\*\*(.*)$")
 ORIGIN_ITEM_RE = re.compile(r"\.\./\.\./backlog/([a-z0-9][a-z0-9_-]*)\.md#([a-z0-9-]+)")
@@ -524,22 +526,48 @@ def read_front(path: Path) -> str | None:
     return path.read_bytes().decode("utf-8") if path.is_file() else None
 
 
+def hidden_lines(lines: list[str]) -> set[int]:
+    """Lines inside a closed code fence or HTML comment. An unterminated one hides nothing."""
+    hidden: set[int] = set()
+    idx = 0
+    while idx < len(lines):
+        fence = FENCE_RE.match(lines[idx])
+        if fence:
+            mark = fence.group(1)
+            for at in range(idx + 1, len(lines)):
+                other = FENCE_RE.match(lines[at])
+                if not other or other.group(1)[0] != mark[0] or len(other.group(1)) < len(mark):
+                    continue
+                # A new opener (with an info string) means this one was never closed.
+                if not other.group(2).strip():
+                    hidden.update(range(idx, at + 1))
+                    idx = at
+                break
+        else:
+            bare = CODE_SPAN_RE.sub("", lines[idx])
+            if bare.rfind("<!--") > bare.rfind("-->"):
+                for at in range(idx + 1, len(lines)):
+                    later = CODE_SPAN_RE.sub("", lines[at])
+                    if "-->" in later.split("<!--")[0]:
+                        hidden.update(range(idx + 1, at + 1))
+                        idx = at - 1  # the closing line may open another comment
+                        break
+                    if "<!--" in later:
+                        break
+        idx += 1
+    return hidden
+
+
 def front_items(text: str) -> list[dict[str, Any]]:
-    """Items of a front: each `### <name>` block after `## Items` (all of them without that heading), outside fences."""
+    """Items of a front: each `### <name>` block after `## Items` (all of them without that heading).
+
+    `Key` and `ID` are read only from the field lines directly under the heading; the rest is free text.
+    """
     lines = text.splitlines()
-    headings: list[tuple[int, str]] = []
-    in_fence = in_comment = False
-    for idx, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
-        if not in_fence:
-            if not in_comment and re.match(r"#{1,3}\s", line):
-                headings.append((idx, line.rstrip()))
-            opened, closed = line.rfind("<!--"), line.rfind("-->")
-            if opened > closed:
-                in_comment = True
-            elif closed > opened:
-                in_comment = False
+    hidden = hidden_lines(lines)
+    headings = [
+        (idx, line.rstrip()) for idx, line in enumerate(lines) if idx not in hidden and re.match(r"#{1,3}\s", line)
+    ]
     start = next((idx for idx, line in headings if line == "## Items"), -1)
     items: list[dict[str, Any]] = []
     for position, (idx, heading) in enumerate(headings):
@@ -547,19 +575,20 @@ def front_items(text: str) -> list[dict[str, Any]]:
             continue
         end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
         item: dict[str, Any] = {"name": heading[4:].strip(), "line": idx, "key": None, "key_line": None, "id": None, "id_line": None}
-        fenced = False
         for at in range(idx + 1, end):
-            if lines[at].lstrip().startswith("```"):
-                fenced = not fenced
-            if fenced:
+            if not lines[at].strip():
+                if item["key"] or item["id"]:
+                    break
                 continue
-            for field, pattern in (("key", ITEM_KEY_RE), ("id", ITEM_ID_LINE_RE)):
-                match = pattern.match(lines[at])
-                value = match.group(1).strip() if match else ""
-                if value:
-                    if item[field]:
-                        raise SddError(f"Item '{item['name']}' has more than one '{field}' line.")
-                    item[field], item[f"{field}_line"] = value, at
+            key, item_id = ITEM_KEY_RE.match(lines[at]), ITEM_ID_LINE_RE.match(lines[at])
+            match = key or item_id
+            if not match:
+                break
+            field, value = "key" if key else "id", match.group(1).strip()
+            if value:
+                if item[field]:
+                    raise SddError(f"Item '{item['name']}' has more than one '{field}' line.")
+                item[field], item[f"{field}_line"] = value, at
         items.append(item)
     return items
 

@@ -10,7 +10,7 @@
 
 ## Items
 
-<Items in the order they should be done. Each is a `### <item-title>` heading (lowercase kebab-case, unique in the front, also the slug of its spec or bug), an optional `- **Key:** <external ID>` line, and free text. Nothing else is required.>
+<Items in the order they should be done. Each is a `### <item-title>` heading (lowercase kebab-case, unique in the front, also the slug of its spec or bug), an optional `- **Key:** <external ID>` line directly under it, and free text. Nothing else is required.>
 
 ### <item-title>
 
