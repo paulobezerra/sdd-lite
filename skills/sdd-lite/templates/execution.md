@@ -5,14 +5,14 @@
 <!-- Owned by Code (one file per workflow folder; edits here never invalidate upstream approval).
 Keep all section headings, header keys, Status values, and structural markers fixed in English; write prose in the project's configured artifact language.
 Point to Git commits; never copy diffs or full command outputs, and never record an unrun check as pass.
-On subsequent runs (new task, retry, or Review correction), preserve previously listed delivery commits in ## References and previously recorded rows in ## Checks intact (append-only), and update ## Acceptance criteria, ## Spec deviations, and ## Pending items in place to reflect the current state.
+On subsequent runs (new task, retry, or Review correction), preserve previously listed delivery commits in the References section and previously recorded rows in the Checks section intact (append-only), and update the Acceptance criteria, Spec deviations, and Pending items sections in place to reflect the current state.
 When optional subagents (agent=<name>) run, only the session agent updates this file. -->
 
 ## Instruction
 
 <!-- Change records and rounds only. One "- **I-NN:**" item per line; an unfilled item fails `sdd check`. -->
 
-<!-- Round entry on a delivered item, appended at the end of this file: "## Round N — YYYY-MM-DD", then the I-NN items, "**Risk triggers:**", "**Base commit:**", the branch, and notes (rules in guidelines/change.md). -->
+<!-- Round entry on a delivered item, appended at the end of this file under a level-2 heading "Round N — YYYY-MM-DD", then the I-NN items, "**Risk triggers:**", "**Base commit:**", the branch, and notes (rules in guidelines/change.md). -->
 
 - **I-01:** <verbatim instruction> · Expected: <observable result> · Check: <command or manual check>
 
