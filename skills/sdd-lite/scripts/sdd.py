@@ -2011,185 +2011,52 @@ def item_branch_name(folder: Path) -> str:
     return validate_ref_name(f"{prefix}/{folder.name}")
 
 
+def entry_round(root: Path, refs: list[str], exec_rel: str) -> int:
+    """Highest `## Round` number in the item's execution.md on the given refs (1 when there is none)."""
+    return max([1] + [highest_round_in(git_file_at(root, ref, exec_rel)) for ref in refs])
+
+
 def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
-    """Read-only consultation of the item's rounds and branches (only `git fetch origin` touches Git state)."""
-    context_text = read_project_context(root)
-    base_branch = parse_integration_branch(context_text)
-    try:
-        resolved = resolve_target_path(root, raw_target)
-    except SddError as exc:
-        if "Ambiguous" in str(exc):
-            raise
-        elsewhere = find_item_on_branches(root, raw_target) if ITEM_ID_RE.match(raw_target) else []
-        if elsewhere:
-            raise SddError(
-                f"'{raw_target}' is not in the working tree but exists on another branch: "
-                f"{describe_branches(elsewhere)}. Show this to the user and ask whether to continue on that branch; "
-                "if so, check it out and run 'sdd round' again."
-            ) from exc
-        raise SddError(f"{exc} (the ID exists on no local or origin branch either)") from exc
-    folder, _ = infer_workflow_folder(root, resolved)
+    """Read-only consultation of the item's branches (only `git fetch origin` touches Git state)."""
+    base_branch = parse_integration_branch(read_project_context(root))
+    folder, _ = infer_workflow_folder(root, resolve_target_path(root, raw_target))
     if folder.parent.name not in ITEM_DIRS:
         raise SddError(f"'{raw_target}' is not an item folder under .sdd/specs, .sdd/bugs, or .sdd/changes.")
-    item_name = folder.name
-    ref = raw_target if ITEM_ID_RE.match(raw_target) and folder_matches_id(item_name, raw_target) else item_name
-    own_branch = item_branch_name(folder)
-    exec_rel = (folder / "execution.md").relative_to(root).as_posix()
+    ref = raw_target if ITEM_ID_RE.match(raw_target) and folder_matches_id(folder.name, raw_target) else folder.name
+    folder_rel = folder.relative_to(root).as_posix()
 
     git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
     if git_check.returncode != 0 or git_check.stdout.strip() != "true":
         raise SddError(f"Not a Git repository: {root}")
-
-    warnings: list[dict[str, str]] = []
-
-    def warn(code: str, message: str) -> None:
-        warnings.append({"code": code, "message": message})
-
-    has_origin = run_git(root, ["remote", "get-url", "origin"]).returncode == 0
-    fetched = False
-    if not has_origin:
-        warn("NO_ORIGIN", "No 'origin' remote: only local branches are known; ask the user before using them.")
-    else:
-        fetch = run_git(root, ["fetch", "origin"])
-        fetched = fetch.returncode == 0
-        if not fetched:
-            warn(
-                "ORIGIN_UNREACHABLE",
-                "Could not refresh origin (references may be stale); ask the user before using local copies.",
-            )
-
+    require_git_ok(run_git(root, ["fetch", "origin"]), "refresh origin")
     base_ref = f"origin/{base_branch}"
     if git_commit_sha(root, f"refs/remotes/{base_ref}") is None:
-        if git_commit_sha(root, f"refs/heads/{base_branch}") is None:
-            raise SddError(f"Integration branch not found: {base_ref}")
-        base_ref = base_branch
-        warn("BASE_LOCAL_ONLY", f"'origin/{base_branch}' is unknown: the local '{base_branch}' is used as the base.")
+        raise SddError(f"Integration branch not found: {base_ref}")
 
-    # Every branch of the item: its own (round 1) and every change/<ref>-r<N>.
-    # A round may have been opened with the short ID or with the folder name: both name the same item.
-    spellings = {ref, item_name}
-    parts = item_name.split("-")
-    for cut in range(1, len(parts)):
-        spellings.add("-".join(parts[:cut]))
-    spellings = {name for name in spellings if folder_matches_id(item_name, name)}
-    alternatives = "|".join(re.escape(name) for name in sorted(spellings, key=len, reverse=True))
-    round_re = re.compile(rf"^change/(?:{alternatives})-r(\d+)$")
-    names: dict[str, int] = {own_branch: 1}
+    # The branch holding the latest round: the highest change/<ID>-r<N> (local or origin), else the item's own branch.
+    last_round, last_branch = 1, item_branch_name(folder)
+    round_re = re.compile(rf"^change/{re.escape(ref)}-r(\d+)$")
     listing = run_git(
-        root,
-        ["for-each-ref", "--format=%(refname)", "refs/heads/change/", "refs/remotes/origin/change/"],
+        root, ["for-each-ref", "--format=%(refname)", "refs/heads/change/", "refs/remotes/origin/change/"]
     )
     for line in listing.stdout.splitlines():
         name = re.sub(r"^refs/(?:heads|remotes/origin)/", "", line.strip())
         match = round_re.match(name)
-        if match:
-            names[name] = int(match.group(1))
+        if match and int(match.group(1)) > last_round:
+            last_round, last_branch = int(match.group(1)), name
 
-    branches: list[dict[str, Any]] = []
-    for name, name_round in sorted(names.items(), key=lambda kv: (kv[1], kv[0])):
-        local = git_commit_sha(root, f"refs/heads/{name}")
-        remote = git_commit_sha(root, f"refs/remotes/origin/{name}")
-        tip_ref = f"origin/{name}" if remote else (name if local else None)
-        entry_round = highest_round_in(git_file_at(root, tip_ref, exec_rel)) if tip_ref else 0
-        branches.append(
-            {
-                "branch": name,
-                "name_round": name_round,
-                "local": local is not None,
-                "origin": remote is not None,
-                "tip_ref": tip_ref,
-                "round": max(name_round, entry_round) if tip_ref else name_round,
-            }
-        )
-
-    base_round = highest_round_in(git_file_at(root, base_ref, exec_rel))
-    existing = [b for b in branches if b["tip_ref"]]
-    last_round = max([1, base_round] + [b["round"] for b in existing])
-    holders = [b for b in existing if b["round"] == last_round]
-    last: dict[str, Any] | None = max(holders, key=lambda b: b["name_round"]) if holders else None
-    if last is not None:
-        last_branch = last["branch"]
-    elif last_round == 1 or len(names) == 1:
-        last_branch = own_branch
-    else:
-        last_branch = f"change/{ref}-r{last_round}"
-    tip_ref = last["tip_ref"] if last else None
-
-    integration = "none"
-    if tip_ref and run_git(root, ["merge-base", "--is-ancestor", tip_ref, base_ref]).returncode == 0:
-        integration = "ancestor"
-    elif base_round >= last_round:
-        integration = "content"
-    integrated = integration != "none"
-
-    ahead = 0
-    if tip_ref:
-        count = run_git(root, ["rev-list", "--count", f"{base_ref}..{tip_ref}"])
-        ahead = int(count.stdout.strip() or 0) if count.returncode == 0 else 0
-
-    if tip_ref is None:
-        if integrated:
-            warn(
-                "BRANCH_NOT_FOUND",
-                f"Branch '{last_branch}' (deduced from the item's kind and folder name) exists neither locally "
-                f"nor on origin; 'continue' would create it from {base_ref}. Confirm the name with the user.",
-            )
-        else:
-            warn("BRANCH_NOT_FOUND", f"Branch '{last_branch}' is neither integrated nor available anywhere.")
-    if last is not None and last["local"] and not last["origin"] and not integrated:
-        warn("BRANCH_LOCAL_ONLY", f"Branch '{last_branch}' exists only locally; ask the user before using it.")
-    if integration == "content" and ahead > 0:
-        warn(
-            "COMMITS_OUTSIDE_BASE",
-            f"'{last_branch}' holds {ahead} commit(s) outside {base_ref} (squash-merged); "
-            "continuing on it recreates the branch from the base and replaces them.",
-        )
-
-    next_round = last_round + 1
-    if integrated:
-        start_point: str | None = base_ref
-    else:
-        start_point = tip_ref
-    new_name = f"change/{ref}-r{next_round}"
-    new_exists = git_commit_sha(root, f"refs/heads/{new_name}") or git_commit_sha(
-        root, f"refs/remotes/origin/{new_name}"
-    )
-
-    if integration == "content" or tip_ref is None:
-        cont = {
-            "branch": last_branch,
-            "action": "recreate",
-            "needs_confirmation": tip_ref is not None and ahead > 0,
-            "start_point": base_ref,
-        }
-    else:
-        cont = {
-            "branch": last_branch,
-            "action": "update",
-            "needs_confirmation": False,
-            "start_point": tip_ref,
-        }
-
+    exec_rel = f"{folder_rel}/execution.md"
+    last_refs = [r for r in (last_branch, f"origin/{last_branch}") if git_file_at(root, r, exec_rel) is not None]
+    new_round = entry_round(root, [base_ref], exec_rel) + 1
     return {
-        "item": folder.relative_to(root).as_posix(),
+        "item": folder_rel,
         "id": ref,
         "base_branch": base_branch,
         "base_ref": base_ref,
-        "fetched": fetched,
-        "own_branch": own_branch,
-        "rounds": [
-            {k: b[k] for k in ("branch", "round", "local", "origin")} for b in branches
-        ],
-        "last_round": last_round,
+        "on_base": git_file_at(root, base_ref, folder_rel) is not None,
         "last_branch": last_branch,
-        "integrated": integrated,
-        "integration": integration,
-        "ahead": ahead,
-        "next_round": next_round,
-        "continue": cont,
-        "new_branch": {"name": new_name, "start_point": start_point},
-        "new_branch_exists": bool(new_exists),
-        "warnings": warnings,
+        "continue": {"branch": last_branch, "next_round": entry_round(root, last_refs, exec_rel) + 1},
+        "new_branch": {"name": f"change/{ref}-r{new_round}", "start_point": base_ref, "next_round": new_round},
     }
 
 
@@ -2199,80 +2066,40 @@ def require_git_ok(proc: subprocess.CompletedProcess[str], what: str) -> str:
     return proc.stdout.strip()
 
 
-def merge_or_abort(root: Path, ref: str, extra: list[str] | None = None) -> bool:
+def merge_or_abort(root: Path, ref: str) -> bool:
     """Merge `ref` into the current branch; on a conflict abort and report False (never rebases)."""
-    proc = run_git(root, ["merge", "--no-edit", *(extra or []), ref])
-    if proc.returncode == 0:
+    if run_git(root, ["merge", "--no-edit", ref]).returncode == 0:
         return True
     run_git(root, ["merge", "--abort"])
     return False
 
 
-def apply_continue(root: Path, situation: dict[str, Any], confirm_recreate: bool) -> dict[str, Any]:
-    cont = situation["continue"]
-    name = validate_ref_name(cont["branch"])
-    base_ref = validate_ref_name(situation["base_ref"])
-    local = git_commit_sha(root, f"refs/heads/{name}")
-    remote = git_commit_sha(root, f"refs/remotes/origin/{name}")
-    result: dict[str, Any] = {"branch": name, "action": cont["action"], "updated": True}
-
-    if cont["action"] == "recreate":
-        old_tip = local or remote
-        if cont["needs_confirmation"] and not confirm_recreate:
-            raise SddError(
-                f"Continuing on '{name}' recreates it from {base_ref} and replaces "
-                f"{situation['ahead']} commit(s) outside the base. Ask the user, then pass --confirm-recreate."
-            )
-        require_git_ok(run_git(root, ["checkout", "--no-track", "-B", name, base_ref]), f"recreate branch '{name}'")
-        result["replaced_tip"] = old_tip
-        if remote:
+def apply_continue(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
+    """Check out the item's last-round branch (the local one when it exists) and bring it up to date."""
+    name = validate_ref_name(situation["continue"]["branch"])
+    require_git_ok(run_git(root, ["checkout", name]), f"check out '{name}'")
+    sources = [validate_ref_name(situation["base_ref"])]
+    if git_commit_sha(root, f"refs/remotes/origin/{name}"):
+        sources.insert(0, f"origin/{name}")
+    result: dict[str, Any] = {"branch": name, "action": "continue", "updated": True}
+    for source in sources:
+        if not merge_or_abort(root, source):
+            result["updated"] = False
             result["warnings"] = [
-                {
-                    "code": "ORIGIN_COPY_KEPT",
-                    "message": f"origin still holds '{name}'; the tool never force-pushes, so use a new branch to push.",
-                }
+                {"code": "MERGE_CONFLICT", "message": f"Merging {source} into '{name}' conflicts; aborted."}
             ]
-        return result
-
-    if local:
-        require_git_ok(run_git(root, ["checkout", name]), f"check out '{name}'")
-    else:
-        require_git_ok(run_git(root, ["checkout", "--no-track", "-b", name, f"origin/{name}"]), f"create '{name}' from origin")
-        local = git_commit_sha(root, f"refs/heads/{name}")
-    conflict_sources: list[str] = []
-    if remote and remote != local:
-        behind = run_git(root, ["merge-base", "--is-ancestor", "HEAD", f"origin/{name}"]).returncode == 0
-        ahead_only = run_git(root, ["merge-base", "--is-ancestor", f"origin/{name}", "HEAD"]).returncode == 0
-        if behind:
-            require_git_ok(run_git(root, ["merge", "--ff-only", f"origin/{name}"]), f"fast-forward '{name}'")
-        elif not ahead_only and not merge_or_abort(root, f"origin/{name}"):
-            conflict_sources.append(f"origin/{name}")
-    if not conflict_sources and not merge_or_abort(root, base_ref):
-        conflict_sources.append(base_ref)
-    if conflict_sources:
-        result["updated"] = False
-        result["warnings"] = [
-            {
-                "code": "MERGE_CONFLICT",
-                "message": f"Merging {conflict_sources[0]} into '{name}' conflicts; aborted, the branch is as it was.",
-            }
-        ]
+            break
     return result
 
 
 def apply_new(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
     new = situation["new_branch"]
-    if situation["new_branch_exists"]:
-        raise SddError(f"Branch '{new['name']}' already exists.")
-    if not new["start_point"]:
-        raise SddError(f"No start point for '{new['name']}': the last round's branch is not available.")
-    new_name = validate_ref_name(new["name"])
+    if not situation["on_base"]:
+        raise SddError(f"The item's folder is not on {new['start_point']}: use 'continue'.")
+    name = validate_ref_name(new["name"])
     start_point = validate_ref_name(new["start_point"])
-    require_git_ok(
-        run_git(root, ["checkout", "--no-track", "-b", new_name, start_point]),
-        f"create branch '{new_name}'",
-    )
-    return {"branch": new_name, "action": "new", "start_point": start_point, "updated": True}
+    require_git_ok(run_git(root, ["checkout", "--no-track", "-b", name, start_point]), f"create branch '{name}'")
+    return {"branch": name, "action": "new", "start_point": start_point, "updated": True}
 
 
 PENDING_ROUND_RE = re.compile(r"^Pending round: \d+\s*$")
@@ -2297,8 +2124,8 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     require_project_files(root)
     choice = args.branch
-    if choice is None and (args.apply or args.confirm_recreate):
-        raise SddError("'--apply' and '--confirm-recreate' need '--branch continue|new'.")
+    if choice is None and args.apply:
+        raise SddError("'--apply' needs '--branch continue|new'.")
     situation = round_situation(root, args.target)
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -2317,18 +2144,17 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     if status_proc.stdout.strip():
         raise SddError("Working tree is dirty. Commit or stash changes before running 'sdd round --apply'.")
 
-    result = apply_continue(root, situation, bool(args.confirm_recreate)) if choice == "continue" else apply_new(
-        root, situation
-    )
+    result = apply_continue(root, situation) if choice == "continue" else apply_new(root, situation)
     payload["applied"] = True
     payload["updated"] = result["updated"]
     payload["pending_round"] = None
     review_path = ensure_within_root(root, root / situation["item"] / "review.md")
     if result["updated"] and review_path.is_file():
-        mark_pending_round(review_path, situation["next_round"])
-        payload["pending_round"] = situation["next_round"]
+        number = situation["continue" if choice == "continue" else "new_branch"]["next_round"]
+        mark_pending_round(review_path, number)
+        payload["pending_round"] = number
     payload["result"] = result
-    payload["warnings"] = situation["warnings"] + result.get("warnings", [])
+    payload["warnings"] = result.get("warnings", [])
     return payload
 
 
@@ -2407,16 +2233,14 @@ def format_text(payload: dict[str, Any]) -> str:
 
     if cmd == "round":
         new = payload["new_branch"]
-        lines = [
-            f"{payload['item']}: last round {payload['last_round']} on {payload['last_branch']} "
-            f"({'integrated by ' + payload['integration'] if payload['integrated'] else 'not integrated'}, "
-            f"base {payload['base_ref']}, {payload['ahead']} commit(s) ahead)",
-            f"  continue: {payload['continue']['action']} {payload['continue']['branch']}",
-            f"  new: {new['name']} from {new['start_point']}",
-        ]
-        for warn_item in payload.get("warnings", []):
-            lines.append(f"  WARNING [{warn_item['code']}]: {warn_item['message']}")
-        return "\n".join(lines)
+        return "\n".join(
+            [
+                f"{payload['item']}: {'on' if payload['on_base'] else 'not on'} {payload['base_ref']}, "
+                f"last round on {payload['last_branch']}",
+                f"  continue: {payload['continue']['branch']} (round {payload['continue']['next_round']})",
+                f"  new: {new['name']} from {new['start_point']}" + ("" if payload["on_base"] else " (not available)"),
+            ]
+        )
 
     if cmd == "evidence":
         mode = "applied" if payload["applied"] else "dry-run"
@@ -2560,12 +2384,6 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["continue", "new"],
         default=None,
         help="The user's choice: continue on the item's last-round branch, or create change/<ID>-r<N>.",
-    )
-    p_round.add_argument(
-        "--confirm-recreate",
-        dest="confirm_recreate",
-        action="store_true",
-        help="The user confirmed that 'continue' may recreate a branch holding commits outside the base.",
     )
     add_common_flags(p_round, mutating=True)
 
