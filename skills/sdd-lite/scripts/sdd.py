@@ -2338,6 +2338,15 @@ def format_text(payload: dict[str, Any]) -> str:
             f"{payload['to_status']}{extra}"
         )
 
+    if cmd == "round" and payload.get("applied"):
+        result = payload["result"]
+        lines = [f"[applied] {result['action']} -> {result['branch']} (updated={str(result['updated']).lower()})"]
+        if payload.get("pending_round"):
+            lines.append(f"  Pending round: {payload['pending_round']} written in review.md")
+        for warn_item in payload.get("warnings", []):
+            lines.append(f"  WARNING [{warn_item['code']}]: {warn_item['message']}")
+        return "\n".join(lines)
+
     if cmd == "round":
         new = payload["new_branch"]
         lines = [

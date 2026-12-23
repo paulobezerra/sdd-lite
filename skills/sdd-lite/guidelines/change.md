@@ -48,10 +48,10 @@ The batch holds, when they apply: the risk choice (section 2), the branch choice
 
 - **Error fix** (the instruction fixes behavior against an existing criterion without changing it): proceed with no question. The round entry names the criterion (`AC-XX`) and says it is an error fix, so `review` can audit the classification.
 - **Criterion change** (the instruction changes an acceptance criterion): before changing any file, ask once which criterion changes and how (not asked again when the instruction states it). The user's confirmation is the approval. Then:
-  1. Revert the item with `sdd.py state <target> proposed --apply` (spec) or `sdd.py state <target> open --apply` (bug). Never edit `Status` or `Approved commit` by hand.
-  2. Update only that criterion in `spec.md` or `bug.md`.
-  3. Fix refusals from `sdd.py check <target> --stage code` that are format only (for example a missing `Branch` field, or `None` between backticks in `Open decisions`) without changing content. A refusal of content, such as a decision really open, stops the agent to ask.
-  4. Run `sdd.py state <target> approved --apply` (a new `C1 → C2` pair).
+  1. Fix refusals from `sdd.py check <target> --stage code --round` that are format only (for example a missing `Branch` field, or `None` between backticks in `Open decisions`) without changing content: `sdd.py state` validates the required headers before any transition, so this comes first. A refusal of content, such as a decision really open, stops the agent to ask.
+  2. Revert the item with `sdd.py state <target> proposed --apply` (spec) or `sdd.py state <target> open --apply` (bug). Never edit `Status` or `Approved commit` by hand.
+  3. Update only that criterion in `spec.md` or `bug.md`.
+  4. Run `sdd.py state <target> approved --apply` (a new `C1 → C2` pair); `sdd.py check <target> --stage code` then reports the new `Approved commit` intact.
   5. Record in the round entry what changed, why, what format fixes were made, and the previous `Approved commit`.
 - An instruction that hits a risk trigger still gets the warning first (section 2).
 
