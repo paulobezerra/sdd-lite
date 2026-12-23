@@ -1529,12 +1529,31 @@ class TestSddChangesAndRounds(unittest.TestCase):
             self.assertEqual(warn_codes, {"UNKNOWN_APPROVED_COMMIT"})
             self.assertIn("WARNING", run_sdd(repo, "check", "007", "--stage", "code", "--round").stdout)
 
-            # A format problem is not an approval failure: it still blocks in round mode.
+            # A missing Branch header is the one format problem that only warns in round mode.
             write_spec(repo, "007-old", status="approved", approved_commit="deadbeef", include_branch=False)
-            fmt = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
-            self.assertNotEqual(fmt.returncode, 0)
-            self.assertIn("MISSING_HEADER", [e["code"] for e in json.loads(fmt.stdout)["errors"]])
+            nobranch = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
+            self.assertEqual(nobranch.returncode, 0, nobranch.stdout + nobranch.stderr)
+            self.assertIn("MISSING_HEADER", [w["code"] for w in json.loads(nobranch.stdout)["warnings"]])
+            self.assertNotEqual(run_sdd(repo, "check", "007", "--stage", "code", "--json").returncode, 0)
+
+            # Any other missing header, or a really open decision, still blocks.
+            spec_path = write_spec(repo, "007-old", status="approved", approved_commit="deadbeef")
+            spec_path.write_text(
+                spec_path.read_text(encoding="utf-8").replace(" · **Date:** 2026-12-22", ""), encoding="utf-8"
+            )
+            nodate = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
+            self.assertNotEqual(nodate.returncode, 0)
+            self.assertIn("MISSING_HEADER", [e["code"] for e in json.loads(nodate.stdout)["errors"]])
+            write_bug(repo, "008-bug", status="approved", approved_commit="deadbeef", open_decisions="- Decide the limit")
+            open_dec = run_sdd(repo, "check", "008", "--stage", "code", "--round", "--json")
+            self.assertNotEqual(open_dec.returncode, 0)
+            self.assertIn("OPEN_DECISIONS_PRESENT", [e["code"] for e in json.loads(open_dec.stdout)["errors"]])
+            write_bug(repo, "008-bug", status="open", open_decisions="`None`")
+            ticks = json.loads(run_sdd(repo, "check", "008", "--json").stdout)
+            self.assertTrue(ticks["artifacts"][0]["ready_for_approval"])
             write_spec(repo, "007-old", status="approved", approved_commit="deadbeef")
+            (repo / ".sdd" / "bugs" / "008-bug" / "bug.md").unlink()
+            (repo / ".sdd" / "bugs" / "008-bug").rmdir()
 
             # A recorded round entry puts the item in round mode without the flag.
             execution = spec.parent / "execution.md"

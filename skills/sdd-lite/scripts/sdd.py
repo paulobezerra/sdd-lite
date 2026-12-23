@@ -44,7 +44,7 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{4,40}$")
 I_ITEM_RE = re.compile(r"^\s*[-*]\s+\*\*I-(\d{2}):\*\*\s*(.*?)\s*$")
 ROUND_HEADING_RE = re.compile(r"^Round (\d+)\b")
 BASE_COMMIT_LINE_RE = re.compile(r"\*\*Base commit:\*\*\s*`?([0-9a-fA-F]{4,40})`?")
-# Round mode: only approval-validation failures become warnings; every other error still blocks.
+# Round mode: only approval-validation failures (and a missing `Branch` header) become warnings; every other error still blocks.
 ROUND_WARNING_CODES = frozenset(
     {
         "MISSING_APPROVED_COMMIT",
@@ -649,7 +649,7 @@ def bug_open_decisions_is_none(text: str) -> bool:
     lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
     if len(lines) != 1:
         return False
-    normalized = lines[0].lstrip("-* ").rstrip(".").strip().lower()
+    normalized = lines[0].lstrip("-* ").rstrip(".").strip().strip("`").strip().lower()
     return normalized == "none"
 
 
@@ -1145,8 +1145,13 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
 
     warnings: list[dict[str, str]] = []
     if round_mode:
-        warnings = [e for e in errors if e["code"] in ROUND_WARNING_CODES]
-        errors = [e for e in errors if e["code"] not in ROUND_WARNING_CODES]
+        def is_round_warning(err: dict[str, str]) -> bool:
+            if err["code"] in ROUND_WARNING_CODES:
+                return True
+            return err["code"] == "MISSING_HEADER" and "'Branch'" in err["message"]
+
+        warnings = [e for e in errors if is_round_warning(e)]
+        errors = [e for e in errors if not is_round_warning(e)]
 
     return {
         "schema_version": SCHEMA_VERSION,
