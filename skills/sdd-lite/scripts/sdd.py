@@ -29,6 +29,7 @@ ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
 ITEM_DIRS = ("specs", "bugs", "changes")
 BRANCH_PREFIX = {"spec": "feature", "bug": "fix", "change": "change"}
 BACKLOG_ID_RE = re.compile(r"(?:^|[\s\[*|(`])(\d{3})-[a-z0-9]")
+REF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 INTEGRATION_BRANCH_RE = re.compile(r"`origin/([A-Za-z0-9._/-]+)`")
 BACKLOG_PATH_RE = re.compile(
     r"(?:backlog(?:\s+path)?|active\s+backlog)[^`\n]*`([^`\n]+\.md)`",
@@ -1940,6 +1941,13 @@ def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def validate_ref_name(raw: str) -> str:
+    """Allowlist for branch and ref names before they reach a Git argument list."""
+    if not REF_NAME_RE.match(raw) or ".." in raw or raw.endswith(("/", ".lock", ".")):
+        raise SddError(f"Unsafe branch or ref name: '{raw}'.")
+    return raw
+
+
 def git_commit_sha(root: Path, ref: str) -> str | None:
     proc = run_git(root, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])
     sha = proc.stdout.strip()
@@ -1959,16 +1967,9 @@ def highest_round_in(text: str | None) -> int:
 
 
 def item_branch_name(folder: Path) -> str:
-    """Branch of the item itself (round 1): the recorded Branch header, else the kind's prefix."""
-    for fname in ("spec.md", "bug.md"):
-        candidate = folder / fname
-        if candidate.is_file():
-            _, fields = parse_header_fields(candidate.read_text(encoding="utf-8"))
-            recorded = fields.get("Branch", "").strip().strip("`").strip()
-            if recorded and not recorded.startswith("<"):
-                return recorded.split()[0].strip("`")
+    """Branch of the item itself (round 1): the one `sdd new` creates from the kind and the folder name."""
     prefix = {"specs": "feature", "bugs": "fix", "changes": "change"}.get(folder.parent.name, "feature")
-    return f"{prefix}/{folder.name}"
+    return validate_ref_name(f"{prefix}/{folder.name}")
 
 
 def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
@@ -2134,17 +2135,120 @@ def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
     }
 
 
+def require_git_ok(proc: subprocess.CompletedProcess[str], what: str) -> str:
+    if proc.returncode != 0:
+        raise SddError(f"Failed to {what}: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc.stdout.strip()
+
+
+def merge_or_abort(root: Path, ref: str, extra: list[str] | None = None) -> bool:
+    """Merge `ref` into the current branch; on a conflict abort and report False (never rebases)."""
+    proc = run_git(root, ["merge", "--no-edit", *(extra or []), ref])
+    if proc.returncode == 0:
+        return True
+    run_git(root, ["merge", "--abort"])
+    return False
+
+
+def apply_continue(root: Path, situation: dict[str, Any], confirm_recreate: bool) -> dict[str, Any]:
+    cont = situation["continue"]
+    name = validate_ref_name(cont["branch"])
+    base_ref = validate_ref_name(situation["base_ref"])
+    local = git_commit_sha(root, f"refs/heads/{name}")
+    remote = git_commit_sha(root, f"refs/remotes/origin/{name}")
+    result: dict[str, Any] = {"branch": name, "action": cont["action"], "updated": True}
+
+    if cont["action"] == "recreate":
+        old_tip = local or remote
+        if cont["needs_confirmation"] and not confirm_recreate:
+            raise SddError(
+                f"Continuing on '{name}' recreates it from {base_ref} and replaces "
+                f"{situation['ahead']} commit(s) outside the base. Ask the user, then pass --confirm-recreate."
+            )
+        require_git_ok(run_git(root, ["checkout", "--no-track", "-B", name, base_ref]), f"recreate branch '{name}'")
+        result["replaced_tip"] = old_tip
+        if remote:
+            result["warnings"] = [
+                {
+                    "code": "ORIGIN_COPY_KEPT",
+                    "message": f"origin still holds '{name}'; the tool never force-pushes, so use a new branch to push.",
+                }
+            ]
+        return result
+
+    if local:
+        require_git_ok(run_git(root, ["checkout", name]), f"check out '{name}'")
+    else:
+        require_git_ok(run_git(root, ["checkout", "--no-track", "-b", name, f"origin/{name}"]), f"create '{name}' from origin")
+        local = git_commit_sha(root, f"refs/heads/{name}")
+    conflict_sources: list[str] = []
+    if remote and remote != local:
+        behind = run_git(root, ["merge-base", "--is-ancestor", "HEAD", f"origin/{name}"]).returncode == 0
+        ahead_only = run_git(root, ["merge-base", "--is-ancestor", f"origin/{name}", "HEAD"]).returncode == 0
+        if behind:
+            require_git_ok(run_git(root, ["merge", "--ff-only", f"origin/{name}"]), f"fast-forward '{name}'")
+        elif not ahead_only and not merge_or_abort(root, f"origin/{name}"):
+            conflict_sources.append(f"origin/{name}")
+    if not conflict_sources and not merge_or_abort(root, base_ref):
+        conflict_sources.append(base_ref)
+    if conflict_sources:
+        result["updated"] = False
+        result["warnings"] = [
+            {
+                "code": "MERGE_CONFLICT",
+                "message": f"Merging {conflict_sources[0]} into '{name}' conflicts; aborted, the branch is as it was.",
+            }
+        ]
+    return result
+
+
+def apply_new(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
+    new = situation["new_branch"]
+    if situation["new_branch_exists"]:
+        raise SddError(f"Branch '{new['name']}' already exists.")
+    if not new["start_point"]:
+        raise SddError(f"No start point for '{new['name']}': the last round's branch is not available.")
+    new_name = validate_ref_name(new["name"])
+    start_point = validate_ref_name(new["start_point"])
+    require_git_ok(
+        run_git(root, ["checkout", "--no-track", "-b", new_name, start_point]),
+        f"create branch '{new_name}'",
+    )
+    return {"branch": new_name, "action": "new", "start_point": start_point, "updated": True}
+
+
 def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     require_project_files(root)
+    choice = args.branch
+    if choice is None and (args.apply or args.confirm_recreate):
+        raise SddError("'--apply' and '--confirm-recreate' need '--branch continue|new'.")
     situation = round_situation(root, args.target)
-    return {
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "ok": True,
         "command": "round",
         "applied": False,
+        "choice": choice,
         **situation,
     }
+    if choice is None or not args.apply:
+        return payload
+
+    status_proc = run_git(root, ["status", "--porcelain"])
+    if status_proc.returncode != 0:
+        raise SddError(f"Unable to read git status: {status_proc.stderr.strip()}")
+    if status_proc.stdout.strip():
+        raise SddError("Working tree is dirty. Commit or stash changes before running 'sdd round --apply'.")
+
+    result = apply_continue(root, situation, bool(args.confirm_recreate)) if choice == "continue" else apply_new(
+        root, situation
+    )
+    payload["applied"] = True
+    payload["updated"] = result["updated"]
+    payload["result"] = result
+    payload["warnings"] = situation["warnings"] + result.get("warnings", [])
+    return payload
 
 
 def format_text(payload: dict[str, Any]) -> str:
@@ -2361,7 +2465,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Report the branch situation of a delivered item for a new round (fetches origin references only).",
     )
     p_round.add_argument("target", help="Item ID or folder path (spec, bug, or change record).")
-    add_common_flags(p_round, mutating=False)
+    p_round.add_argument(
+        "--branch",
+        choices=["continue", "new"],
+        default=None,
+        help="The user's choice: continue on the item's last-round branch, or create change/<ID>-r<N>.",
+    )
+    p_round.add_argument(
+        "--confirm-recreate",
+        dest="confirm_recreate",
+        action="store_true",
+        help="The user confirmed that 'continue' may recreate a branch holding commits outside the base.",
+    )
+    add_common_flags(p_round, mutating=True)
 
     return parser
 
