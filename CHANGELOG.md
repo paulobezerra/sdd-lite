@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 > **Breaking / Incompatible Change:** SDD Lite now stores all project artifacts under `.sdd/` and `.sdd/specs/` and no longer carries legacy compatibility rules or automatic fallbacks for V1 `.specs/` repositories. Existing V1 projects **must migrate** before using this version rather than running mixed `.specs/` and `.sdd/` directories.
 
+### Added
+
+- **Change mode (instruction as the contract, item 009):** `code "<instruction>"` records the instruction as `I-NN` items in `.sdd/changes/<ID>[-slug]/execution.md` and implements it directly, with no spec, plan, or approval; `review` audits the delivery against the instruction and the recorded `Risk triggers`. Only the 5 risk triggers stop the agent, with one warning (follow without a spec, open the spec now, or skip that part) before any change. `code <ID> "<instruction>"` on a delivered item is a round: a dated entry in its `execution.md` and `review.md`, on a branch the user chooses, with `Pending round: N` on top of `review.md` until `review` writes the round. Rules live in the new conditional `guidelines/change.md`.
+- **External IDs and links:** `sdd new --id` accepts 1 to 16 characters of letters, digits, `_`, `-`, and `.` (never reformatted); task IDs are `T<ID>-XX` and `B<ID>-XX`; the optional `Relates to:` header is read, validated, and exposed in `--json`; `sdd new change` and `--relates-to` were added.
+- **`sdd round`:** reports the branch situation of a delivered item (fetching `origin` references only) and executes the user's `continue`/`new` choice without rebasing or force-pushing; on any Git failure it shows Git's error and stops. `sdd check --round` and change records report approval problems as `warnings`; `sdd evidence` works without an upstream contract; `sdd state` can return an approved spec or bug to its pre-approval status and refuses a change record.
+
 ### Changed
 
 - **Stateless project context:** `project-context.md` and `implementation.md` hold only stable facts; the "Current state and known risks" section is gone from the template and from `init`, and `init` is no longer suggested after each feature. `sdd new` and `sdd check` now refuse (non-zero, no writes) when either file is missing, so `init` is the mandatory first command and the only one that runs without them. Updated `README.md` and `docs/index.html`.

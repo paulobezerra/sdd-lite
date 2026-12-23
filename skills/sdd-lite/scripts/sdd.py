@@ -24,8 +24,12 @@ TEMPLATES_DIR = SKILL_DIR / "templates"
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 NNN_RE = re.compile(r"^\d{3}$")
-FOLDER_NNN_RE = re.compile(r"^(\d{3})-")
+FOLDER_NNN_RE = re.compile(r"^(\d{3})(?:-|$)")
+ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
+ITEM_DIRS = ("specs", "bugs", "changes")
+BRANCH_PREFIX = {"spec": "feature", "bug": "fix", "change": "change"}
 BACKLOG_ID_RE = re.compile(r"(?:^|[\s\[*|(`])(\d{3})-[a-z0-9]")
+REF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 INTEGRATION_BRANCH_RE = re.compile(r"`origin/([A-Za-z0-9._/-]+)`")
 BACKLOG_PATH_RE = re.compile(
     r"(?:backlog(?:\s+path)?|active\s+backlog)[^`\n]*`([^`\n]+\.md)`",
@@ -36,6 +40,22 @@ FIELD_RE = re.compile(r"\*\*([A-Za-z][A-Za-z0-9 -]*):\*\*\s*([^·\n]+)")
 FRONT_LINK_RE = re.compile(r"backlog/([a-z0-9][a-z0-9_-]*)\.md", re.IGNORECASE)
 STATUS_SUB_RE = re.compile(r"(\*\*Status:\*\*\s*)([^·\n]+?)(\s*(?:·|$))")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{4,40}$")
+
+I_ITEM_RE = re.compile(r"^\s*[-*]\s+\*\*I-(\d{2}):\*\*\s*(.*?)\s*$")
+ROUND_HEADING_RE = re.compile(r"^Round (\d+)\b")
+BASE_COMMIT_LINE_RE = re.compile(r"\*\*Base commit:\*\*\s*`?([0-9a-fA-F]{4,40})`?")
+# Round mode: only approval-validation failures (and a missing `Branch` header) become warnings; every other error still blocks.
+ROUND_WARNING_CODES = frozenset(
+    {
+        "MISSING_APPROVED_COMMIT",
+        "INVALID_APPROVED_COMMIT",
+        "UNKNOWN_APPROVED_COMMIT",
+        "APPROVED_COMMIT_MISSING_ARTIFACT",
+        "POST_APPROVAL_BODY_MODIFIED",
+        "UPSTREAM_NOT_APPROVED",
+        "UNEXPECTED_APPROVED_COMMIT",
+    }
+)
 
 RETURN_STAGES = frozenset({"spec", "plan", "bug", "code", "review"})
 VALID_STAGES = ("spec", "plan", "bug", "code", "review")
@@ -86,6 +106,7 @@ class ArtifactSummary:
     front: str
     rel_link: str
     path: Path
+    relates_to: tuple[str, ...] = ()
 
 
 def resolve_root(raw_root: str | None) -> Path:
@@ -157,6 +178,11 @@ def parse_header_fields(text: str) -> tuple[str, dict[str, str]]:
     return title, fields
 
 
+def parse_relates_to(fields: dict[str, str]) -> list[str]:
+    """Comma-separated item IDs of the `Relates to:` header line."""
+    return [part.strip() for part in fields.get("Relates to", "").split(",") if part.strip()]
+
+
 def extract_front(text: str) -> str:
     """Extract backlog front name from ## Origin if linked to backlog/<front>.md."""
     in_origin = False
@@ -211,6 +237,7 @@ def scan_artifacts(root: Path, kind: str) -> list[ArtifactSummary]:
                 front=front,
                 rel_link=rel_link,
                 path=artifact_resolved,
+                relates_to=tuple(parse_relates_to(fields)),
             )
         )
     return items
@@ -272,9 +299,82 @@ def parse_integration_branch(context_text: str) -> str:
     return branch
 
 
+def validate_item_id(raw: str) -> str:
+    """Validate the format of an item ID (never reformats it)."""
+    if not ITEM_ID_RE.match(raw) or ".." in raw:
+        raise SddError(
+            f"Invalid ID '{raw}'. Use 1 to 16 characters of letters, digits, '_', '-' and '.', "
+            "starting and ending with a letter or digit, with no '..'."
+        )
+    return raw
+
+
+def list_item_folders(root: Path) -> list[Path]:
+    """Folders of every item (specs, bugs, changes), validated inside root."""
+    folders: list[Path] = []
+    for subdir in ITEM_DIRS:
+        base = root / ".sdd" / subdir
+        if not base.exists() and not base.is_symlink():
+            continue
+        resolved_base = ensure_within_root(root, base)
+        if not resolved_base.is_dir():
+            continue
+        for entry in sorted(resolved_base.iterdir(), key=lambda p: p.name):
+            resolved = ensure_within_root(root, entry)
+            if resolved.is_dir():
+                folders.append(resolved)
+    return folders
+
+
+def folder_matches_id(folder_name: str, item_id: str) -> bool:
+    low_name, low_id = folder_name.lower(), item_id.lower()
+    return low_name == low_id or low_name.startswith(low_id + "-")
+
+
+def id_in_use(root: Path, item_id: str) -> bool:
+    return any(folder_matches_id(f.name, item_id) for f in list_item_folders(root))
+
+
+def branch_item_folders(root: Path) -> list[dict[str, str]]:
+    """Item folders (`.sdd/specs|bugs|changes/<name>`) on every local and origin branch (known references only)."""
+    listing = run_git(root, ["for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/origin/"])
+    found: dict[tuple[str, str], dict[str, str]] = {}
+    seen: set[str] = set()
+    for line in listing.stdout.splitlines():
+        name = re.sub(r"^refs/(?:heads|remotes/origin)/", "", line.strip())
+        if not name or name == "HEAD" or name in seen:
+            continue
+        seen.add(name)
+        try:
+            ref = validate_ref_name(f"origin/{name}" if line.strip().startswith("refs/remotes/") else name)
+        except SddError:
+            continue
+        tree = run_git(root, ["ls-tree", "--name-only", ref, ".sdd/specs/", ".sdd/bugs/", ".sdd/changes/"])
+        for path in tree.stdout.splitlines() if tree.returncode == 0 else []:
+            found[(name, path.strip())] = {"branch": name, "folder": path.strip()}
+    return [found[key] for key in sorted(found)]
+
+
+def find_item_on_branches(root: Path, item_id: str) -> list[dict[str, str]]:
+    """First folder of an item ID on each local and origin branch."""
+    first: dict[str, dict[str, str]] = {}
+    for entry in branch_item_folders(root):
+        if folder_matches_id(entry["folder"].rsplit("/", 1)[-1], item_id):
+            first.setdefault(entry["branch"], entry)
+    return [first[key] for key in sorted(first)]
+
+
+def describe_branches(found: list[dict[str, str]]) -> str:
+    return "; ".join(f"{entry['folder']} on branch '{entry['branch']}'" for entry in found)
+
+
 def collect_used_ids(root: Path, context_text: str) -> set[int]:
     used: set[int] = set()
-    for subdir in ("specs", "bugs"):
+    for entry in branch_item_folders(root):
+        m = FOLDER_NNN_RE.match(entry["folder"].rsplit("/", 1)[-1])
+        if m:
+            used.add(int(m.group(1)))
+    for subdir in ITEM_DIRS:
         base = root / ".sdd" / subdir
         if base.exists() or base.is_symlink():
             resolved_base = ensure_within_root(root, base)
@@ -351,6 +451,19 @@ def render_new_artifact(kind: str, item_id: str, branch: str, title: str) -> str
     return "\n".join(filtered_lines) + "\n"
 
 
+def insert_header_line(text: str, line: str) -> str:
+    """Insert one header line after **Branch:** (or after the **ID:** line when no Branch exists)."""
+    lines = text.splitlines()
+    for prefix in ("**Branch:**", "**ID:**"):
+        for idx, existing in enumerate(lines):
+            if existing.startswith("## "):
+                break
+            if existing.startswith(prefix):
+                lines.insert(idx + 1, line)
+                return "\n".join(lines) + "\n"
+    raise SddError("Could not locate a header line to place 'Relates to'.")
+
+
 def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     specs = scan_artifacts(root, "spec")
@@ -379,6 +492,7 @@ def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
                 "status": item.status,
                 "front": item.front,
                 "link": item.rel_link,
+                "relates_to": list(item.relates_to),
             }
             for item in items
         ],
@@ -389,8 +503,10 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     require_project_files(root)
     kind = args.kind
-    slug = args.slug.strip()
-    if not SLUG_RE.match(slug):
+    slug = args.slug.strip() if args.slug else ""
+    if not slug and kind != "change":
+        raise SddError(f"A slug is required for 'new {kind}'.")
+    if slug and not SLUG_RE.match(slug):
         raise SddError(
             f"Invalid slug '{slug}'. Use lowercase letters, digits, and single hyphens only."
         )
@@ -411,24 +527,33 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
             "Working tree is dirty. Commit or stash changes before running 'sdd new'."
         )
 
+    if args.apply:
+        fetch = run_git(root, ["fetch", "origin"])
+        if fetch.returncode != 0:
+            raise SddError(f"Failed to refresh origin: {fetch.stderr.strip() or fetch.stdout.strip()}")
+
     used_ids = collect_used_ids(root, context_text)
     if args.id is not None:
-        raw_id = args.id.strip()
-        if not NNN_RE.match(raw_id):
-            raise SddError(f"Invalid explicit ID '{raw_id}'. Expected three digits (e.g. 008).")
-        num = int(raw_id)
-        if num in used_ids:
+        raw_id = validate_item_id(args.id.strip())
+        if id_in_use(root, raw_id):
             raise SddError(f"ID '{raw_id}' is already in use.")
-        nnn = raw_id
+        elsewhere = find_item_on_branches(root, raw_id)
+        if not elsewhere and NNN_RE.match(raw_id) and int(raw_id) in used_ids:
+            raise SddError(f"ID '{raw_id}' is already in use.")
+        if elsewhere:
+            raise SddError(
+                f"ID '{raw_id}' already exists on another branch: {describe_branches(elsewhere)}. "
+                "Show this to the user and ask whether to continue on that branch "
+                "(check it out; then it is a round, not a new item)."
+            )
+        base_id = raw_id
     else:
-        next_num = max(used_ids, default=0) + 1
-        nnn = f"{next_num:03d}"
+        base_id = f"{max(used_ids, default=0) + 1:03d}"
 
-    item_id = f"{nnn}-{slug}"
-    subdir = "specs" if kind == "spec" else "bugs"
-    filename = "spec.md" if kind == "spec" else "bug.md"
-    branch_prefix = "feature" if kind == "spec" else "fix"
-    branch = f"{branch_prefix}/{item_id}"
+    item_id = f"{base_id}-{slug}" if slug else base_id
+    subdir = {"spec": "specs", "bug": "bugs", "change": "changes"}[kind]
+    filename = {"spec": "spec.md", "bug": "bug.md", "change": "execution.md"}[kind]
+    branch = f"{BRANCH_PREFIX[kind]}/{item_id}"
 
     folder = ensure_within_root(root, root / ".sdd" / subdir / item_id)
     artifact = ensure_within_root(root, folder / filename)
@@ -440,15 +565,18 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     if branch_exists.returncode == 0:
         raise SddError(f"Branch already exists: {branch}")
 
-    title = args.title.strip() if args.title else slug.replace("-", " ").capitalize()
+    relates: list[str] = []
+    if args.relates_to:
+        relates = [part.strip() for part in args.relates_to.split(",") if part.strip()]
+        for related in relates:
+            validate_item_id(related)
+            if not id_in_use(root, related):
+                raise SddError(f"'Relates to' ID '{related}' matches no item folder.")
+
+    title = args.title.strip() if args.title else (slug or base_id).replace("-", " ").capitalize()
     index_updated = False
 
     if args.apply:
-        fetch = run_git(root, ["fetch", "origin", base_branch])
-        if fetch.returncode != 0:
-            raise SddError(
-                f"Failed to refresh origin/{base_branch}: {fetch.stderr.strip() or fetch.stdout.strip()}"
-            )
         remote_ref = f"refs/remotes/origin/{base_branch}"
         ref_check = run_git(root, ["show-ref", "--verify", "--quiet", remote_ref])
         if ref_check.returncode != 0:
@@ -461,7 +589,13 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
             )
 
         folder.mkdir(parents=True, exist_ok=False)
-        content = render_new_artifact(kind, item_id, branch, title)
+        if kind == "change":
+            head = run_git(root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
+            content = render_new_execution(item_id, change=True, base_commit=head)
+        else:
+            content = render_new_artifact(kind, item_id, branch, title)
+        if relates:
+            content = insert_header_line(content, f"**Relates to:** {', '.join(relates)}")
         artifact.write_text(content, encoding="utf-8")
 
         if kind == "spec":
@@ -524,6 +658,27 @@ def has_section(text: str, heading: str) -> bool:
     return get_section_lines(text, heading) is not None
 
 
+def round_entries(text: str) -> list[tuple[int, list[str]]]:
+    """Round entries (`## Round N — date`) of an execution.md, in file order."""
+    _, sections = extract_sections(text)
+    found: list[tuple[int, list[str]]] = []
+    for name, body in sections:
+        match = ROUND_HEADING_RE.match(name)
+        if match:
+            found.append((int(match.group(1)), body))
+    return found
+
+
+def filled_instruction_items(lines: list[str]) -> int:
+    """Count I-NN items that carry real text (not empty, not a <placeholder>)."""
+    count = 0
+    for line in lines:
+        match = I_ITEM_RE.match(line)
+        if match and match.group(2) and not match.group(2).startswith("<"):
+            count += 1
+    return count
+
+
 def strip_html_comments(text: str) -> str:
     return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
 
@@ -538,7 +693,7 @@ def bug_open_decisions_is_none(text: str) -> bool:
     lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
     if len(lines) != 1:
         return False
-    normalized = lines[0].lstrip("-* ").rstrip(".").strip().lower()
+    normalized = lines[0].lstrip("-* ").rstrip(".").strip().strip("`").strip().lower()
     return normalized == "none"
 
 
@@ -592,9 +747,9 @@ def resolve_target_path(root: Path, raw_target: str) -> Path:
             raise SddError(f"Target does not exist: {raw_target}")
         return resolved
 
-    # Try exact or prefix match under .sdd/specs/ and .sdd/bugs/
+    # Try exact or ID-prefix match under .sdd/specs/, .sdd/bugs/, and .sdd/changes/
     matches: list[Path] = []
-    for subdir in ("specs", "bugs"):
+    for subdir in ITEM_DIRS:
         base = root / ".sdd" / subdir
         if not base.exists() and not base.is_symlink():
             continue
@@ -605,7 +760,7 @@ def resolve_target_path(root: Path, raw_target: str) -> Path:
         if exact.exists() or exact.is_symlink():
             matches.append(ensure_within_root(root, exact))
             continue
-        if NNN_RE.match(raw_target):
+        if ITEM_ID_RE.match(raw_target):
             for entry in sorted(resolved_base.iterdir(), key=lambda p: p.name):
                 if entry.name.startswith(f"{raw_target}-"):
                     matches.append(ensure_within_root(root, entry))
@@ -614,7 +769,9 @@ def resolve_target_path(root: Path, raw_target: str) -> Path:
         return matches[0]
     if len(matches) > 1:
         rels = ", ".join(str(m.relative_to(root)) for m in matches)
-        raise SddError(f"Ambiguous target '{raw_target}': matches {rels}")
+        raise SddError(
+            f"Ambiguous target '{raw_target}': matches {rels}. Ask the user which item it is and pass that folder path."
+        )
 
     # Fall back to relative path inside root
     resolved = ensure_within_root(root, candidate)
@@ -626,6 +783,9 @@ def resolve_target_path(root: Path, raw_target: str) -> Path:
 def resolve_contract_file(root: Path, raw_target: str) -> tuple[Path, str]:
     """Resolve target to a contract file (spec.md, plan.md, or bug.md) inside root."""
     resolved = resolve_target_path(root, raw_target)
+    holder = resolved if resolved.is_dir() else resolved.parent
+    if holder.parent.name == "changes":
+        raise SddError("'sdd state' does not apply to a change record (nothing to approve).")
     if resolved.is_dir():
         for fname in ("spec.md", "bug.md"):
             cand = resolved / fname
@@ -688,6 +848,11 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
         val = fields.get(req_key, "").strip()
         if not val:
             add_err("MISSING_HEADER", f"Missing required header '{req_key}'.")
+
+    relates_to = parse_relates_to(fields)
+    for related in relates_to:
+        if not ITEM_ID_RE.match(related) or ".." in related or not id_in_use(root, related):
+            add_err("UNKNOWN_RELATED_ID", f"'Relates to' lists '{related}', which matches no item folder.")
 
     status = fields.get("Status", "").strip()
     approved_commit = fields.get("Approved commit", "").strip() or None
@@ -795,14 +960,17 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
         "return_to": return_to,
         "ready_for_approval": len(readiness_blockers) == 0,
         "readiness_blockers": readiness_blockers,
+        "relates_to": relates_to,
     }
     return summary, errors
 
 
 def infer_workflow_folder(root: Path, resolved: Path) -> tuple[Path, str]:
-    """Determine (workflow_folder, flow_kind ['feature' | 'bug']) from a file or folder."""
+    """Determine (workflow_folder, flow_kind ['feature' | 'bug' | 'change']) from a file or folder."""
     folder = resolved if resolved.is_dir() else resolved.parent
     folder = ensure_within_root(root, folder)
+    if folder.parent.name == "changes":
+        return folder, "change"
     if (folder / "bug.md").exists() or folder.parent.name == "bugs":
         return folder, "bug"
     return folder, "feature"
@@ -814,9 +982,19 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     resolved = resolve_target_path(root, args.target)
     stage = args.stage
 
+    folder, flow_kind = infer_workflow_folder(root, resolved)
+    execution_file = folder / "execution.md"
+    execution_text = execution_file.read_text(encoding="utf-8") if execution_file.is_file() else ""
+    rounds = round_entries(execution_text) if flow_kind != "change" else []
+    round_mode = flow_kind != "change" and (bool(getattr(args, "round", False)) or bool(rounds))
+
     artifacts_to_check: list[Path] = []
     if resolved.is_file():
         artifacts_to_check.append(resolved)
+    elif flow_kind == "change":
+        if not execution_file.is_file():
+            raise SddError(f"No execution.md found in change record: {resolved.relative_to(root)}")
+        artifacts_to_check.append(ensure_within_root(root, execution_file))
     else:
         for fname in ("spec.md", "plan.md", "bug.md"):
             cand = resolved / fname
@@ -825,12 +1003,12 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
         if not artifacts_to_check:
             raise SddError(f"No SDD contract artifacts found in: {resolved.relative_to(root)}")
 
-    folder, flow_kind = infer_workflow_folder(root, resolved)
-
     # When --stage is given, ensure all relevant folder artifacts are also checked.
     if stage is not None:
         stage_files: list[str] = []
-        if flow_kind == "feature":
+        if flow_kind == "change":
+            stage_files.append("execution.md")
+        elif flow_kind == "feature":
             stage_files.append("spec.md")
             if stage in ("plan", "code", "review") and (folder / "plan.md").exists():
                 stage_files.append("plan.md")
@@ -860,8 +1038,29 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
         by_kind[summary["kind"]] = summary
         errors.extend(art_errors)
 
+    # Round mode: blocked and cancelled items still block the round.
+    if round_mode:
+        for key in ("spec", "plan", "bug"):
+            if key in by_kind and by_kind[key]["status"] in ("blocked", "cancelled"):
+                errors.append(
+                    {
+                        "code": "STAGE_PRECONDITION_FAILED",
+                        "artifact": by_kind[key]["path"],
+                        "message": f"Cannot start a round while {key}.md is '{by_kind[key]['status']}'.",
+                    }
+                )
+
     # Stage precondition checks
-    if stage is not None:
+    if stage is not None and flow_kind == "change":
+        if stage not in ("code", "review"):
+            errors.append(
+                {
+                    "code": "STAGE_PRECONDITION_FAILED",
+                    "artifact": resolved.relative_to(root).as_posix(),
+                    "message": f"Stage '{stage}' does not apply to a change record (use 'code' or 'review').",
+                }
+            )
+    elif stage is not None:
         if stage == "spec":
             if flow_kind != "feature" or "spec" not in by_kind:
                 errors.append(
@@ -971,14 +1170,43 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
                         }
                     )
 
+    # Instruction gate: a change record or the latest round needs a filled I-NN item.
+    if stage in ("code", "review") and execution_text:
+        exec_rel = execution_file.relative_to(root).as_posix()
+        instruction_lines: list[str] | None = None
+        if flow_kind == "change":
+            instruction_lines = get_section_lines(execution_text, "Instruction") or []
+        elif rounds:
+            instruction_lines = rounds[-1][1]
+        if instruction_lines is not None and filled_instruction_items(instruction_lines) == 0:
+            errors.append(
+                {
+                    "code": "INSTRUCTION_MISSING",
+                    "artifact": exec_rel,
+                    "message": "The instruction is missing or empty: record at least one filled '- **I-NN:**' item.",
+                }
+            )
+
+    warnings: list[dict[str, str]] = []
+    if round_mode:
+        def is_round_warning(err: dict[str, str]) -> bool:
+            if err["code"] in ROUND_WARNING_CODES:
+                return True
+            return err["code"] == "MISSING_HEADER" and "'Branch'" in err["message"]
+
+        warnings = [e for e in errors if is_round_warning(e)]
+        errors = [e for e in errors if not is_round_warning(e)]
+
     return {
         "schema_version": SCHEMA_VERSION,
         "ok": len(errors) == 0,
         "command": "check",
         "target": resolved.relative_to(root).as_posix(),
         "stage": stage,
+        "round": round_mode,
         "artifacts": summaries,
         "errors": errors,
+        "warnings": warnings,
     }
 
 
@@ -1309,8 +1537,9 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
             "index_updated": index_updated,
         }
 
-    if requested in ("proposed", "decision pending"):
-        if kind != "spec" or current not in ("proposed", "decision pending"):
+    revert_bug = requested == "open" and kind == "bug" and current == "approved"
+    if requested in ("proposed", "decision pending") or revert_bug:
+        if not revert_bug and (kind != "spec" or current not in ("proposed", "decision pending", "approved")):
             raise SddError(f"Invalid transition for {kind}: '{current}' -> '{requested}'.")
         updated_text = update_artifact_header(
             text,
@@ -1321,7 +1550,8 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
         index_updated = False
         if args.apply:
             artifact_path.write_text(updated_text, encoding="utf-8")
-            _, index_updated = sync_index(root, apply=True)
+            if kind == "spec":
+                _, index_updated = sync_index(root, apply=True)
         return {
             "schema_version": SCHEMA_VERSION,
             "ok": True,
@@ -1442,7 +1672,24 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
     raise SddError(f"Unsupported transition: '{current}' -> '{requested}'.")
 
 
-def render_new_execution(item_id: str) -> str:
+def drop_section(text: str, heading: str) -> str:
+    """Remove one ## section (code-fence aware), keeping everything else."""
+    lines = text.splitlines()
+    out: list[str] = []
+    in_fence = False
+    skipping = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            skipping = line[3:].strip() == heading
+        if not skipping:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def render_new_execution(item_id: str, *, change: bool = False, base_commit: str | None = None) -> str:
+    """Render execution.md from the template; the ## Instruction section is change-only."""
     template_path = TEMPLATES_DIR / "execution.md"
     if not template_path.is_file():
         raise SddError(f"Template not found: {template_path}")
@@ -1452,6 +1699,17 @@ def render_new_execution(item_id: str) -> str:
         "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS",
         "**Mode:** direct · **Status:** PENDING",
     )
+    if not change:
+        return drop_section(text, "Instruction")
+    text = text.replace(
+        "- **Approved commit:** <C1-short-sha from spec.md, plan.md, or bug.md>",
+        "- **Approved commit:** none",
+    )
+    if base_commit:
+        text = text.replace(
+            "- **Base commit:** <short-sha before the first Code run>",
+            f"- **Base commit:** {base_commit}",
+        )
     return text
 
 
@@ -1552,75 +1810,116 @@ def sha_already_recorded(sha: str, recorded_shas: list[str]) -> bool:
     return False
 
 
+def parse_existing_changed_files(text: str) -> list[str]:
+    ref_lines = get_section_lines(text, "References") or []
+    files: list[str] = []
+    in_files = False
+    for line in ref_lines:
+        stripped = line.strip()
+        if stripped.startswith("- **Changed files:**"):
+            in_files = True
+            continue
+        if stripped.startswith("- **"):
+            in_files = False
+            continue
+        match = re.match(r"^- `([^`]+)`$", stripped)
+        if in_files and match and match.group(1) != "<relative/path>":
+            files.append(match.group(1))
+    return files
+
+
+def locate_upstream_contract(folder: Path, flow_kind: str, root: Path) -> Path | None:
+    names = ("plan.md", "spec.md") if flow_kind == "feature" else ("bug.md",)
+    for fname in names:
+        cand = folder / fname
+        if cand.exists() or cand.is_symlink():
+            return ensure_within_root(root, cand)
+    return None
+
+
 def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_root(args.root)
     resolved = resolve_target_path(root, args.target)
     folder, flow_kind = infer_workflow_folder(root, resolved)
 
-    # Locate upstream contract inside the workflow folder
-    upstream_path: Path | None = None
-    if flow_kind == "feature":
-        for fname in ("plan.md", "spec.md"):
-            cand = folder / fname
-            if cand.exists() or cand.is_symlink():
-                upstream_path = ensure_within_root(root, cand)
-                break
-    else:
-        cand = folder / "bug.md"
-        if cand.exists() or cand.is_symlink():
-            upstream_path = ensure_within_root(root, cand)
-
-    if upstream_path is None or not upstream_path.is_file():
-        raise SddError(
-            f"No approved upstream contract (spec.md, plan.md, or bug.md) found in: {folder.relative_to(root)}"
-        )
-
-    upstream_text = upstream_path.read_text(encoding="utf-8")
-    _, up_fields = parse_header_fields(upstream_text)
-    up_status = up_fields.get("Status", "").strip()
-    approved_commit = up_fields.get("Approved commit", "").strip()
-    if up_status != "approved" or not approved_commit or not SHA_RE.match(approved_commit):
-        raise SddError(
-            f"Upstream contract '{upstream_path.relative_to(root).as_posix()}' must be 'approved' "
-            f"with a valid Approved commit (found Status='{up_status}', Approved commit='{approved_commit}')."
-        )
-
     execution_path = ensure_within_root(root, folder / "execution.md")
     if execution_path.exists() and not execution_path.is_file():
         raise SddError(f"Invalid execution.md path: {execution_path.relative_to(root)}")
+    execution_exists = execution_path.is_file()
+    existing_text = execution_path.read_text(encoding="utf-8") if execution_exists else None
+    rounds = round_entries(existing_text) if existing_text is not None and flow_kind != "change" else []
+    round_mode = bool(rounds)
+
+    upstream_path = locate_upstream_contract(folder, flow_kind, root) if flow_kind != "change" else None
+    approved_commit = "none"
+    up_fields: dict[str, str] = {}
+    if flow_kind == "change":
+        if not execution_exists:
+            raise SddError(f"No execution.md found in change record: {folder.relative_to(root)}")
+    elif upstream_path is None or not upstream_path.is_file():
+        raise SddError(
+            f"No approved upstream contract (spec.md, plan.md, or bug.md) found in: {folder.relative_to(root)}"
+        )
+    else:
+        upstream_text = upstream_path.read_text(encoding="utf-8")
+        _, up_fields = parse_header_fields(upstream_text)
+        up_status = up_fields.get("Status", "").strip()
+        header_commit = up_fields.get("Approved commit", "").strip()
+        if round_mode:
+            if up_status == "approved" and SHA_RE.match(header_commit):
+                approved_commit = header_commit
+        else:
+            if up_status != "approved" or not header_commit or not SHA_RE.match(header_commit):
+                raise SddError(
+                    f"Upstream contract '{upstream_path.relative_to(root).as_posix()}' must be 'approved' "
+                    f"with a valid Approved commit (found Status='{up_status}', Approved commit='{header_commit}')."
+                )
+            approved_commit = header_commit
 
     git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
     if git_check.returncode != 0 or git_check.stdout.strip() != "true":
         raise SddError(f"Not a Git repository: {root}")
 
-    verify_app = run_git(root, ["rev-parse", "--verify", f"{approved_commit}^{{commit}}"])
-    if verify_app.returncode != 0:
-        raise SddError(f"Approved commit '{approved_commit}' not found in Git.")
+    if approved_commit != "none":
+        verify_app = run_git(root, ["rev-parse", "--verify", f"{approved_commit}^{{commit}}"])
+        if verify_app.returncode != 0:
+            raise SddError(f"Approved commit '{approved_commit}' not found in Git.")
 
-    execution_exists = execution_path.is_file()
-    existing_text = execution_path.read_text(encoding="utf-8") if execution_exists else None
     existing_base, preserved_delivery_lines = (
         parse_existing_references(existing_text) if existing_text is not None else (None, [])
     )
 
-    # Determine Base commit
+    def resolve_sha(raw: str, label: str) -> str:
+        if not SHA_RE.match(raw):
+            raise SddError(f"Invalid {label} commit SHA: '{raw}'.")
+        verified = run_git(root, ["rev-parse", "--short", f"{raw}^{{commit}}"])
+        if verified.returncode != 0:
+            raise SddError(f"{label} commit '{raw}' not found in Git.")
+        return verified.stdout.strip()
+
+    # Base commit of the evidence window (a round starts at its own Base commit).
+    round_base: str | None = None
+    if round_mode:
+        match = next((BASE_COMMIT_LINE_RE.search(ln) for ln in rounds[-1][1] if BASE_COMMIT_LINE_RE.search(ln)), None)
+        if match is None:
+            raise SddError(f"Round {rounds[-1][0]} in execution.md has no '**Base commit:**' line.")
+        round_base = resolve_sha(match.group(1), "Round Base")
+
     if args.base:
-        raw_base = args.base.strip()
-        if not SHA_RE.match(raw_base):
-            raise SddError(f"Invalid --base commit SHA: '{raw_base}'.")
-        v_base = run_git(root, ["rev-parse", "--short", f"{raw_base}^{{commit}}"])
-        if v_base.returncode != 0:
-            raise SddError(f"Base commit '{raw_base}' not found in Git.")
-        base_commit = v_base.stdout.strip()
+        base_commit = resolve_sha(args.base.strip(), "Base")
+    elif round_base:
+        base_commit = round_base
     elif existing_base:
         v_base = run_git(root, ["rev-parse", "--verify", f"{existing_base}^{{commit}}"])
         if v_base.returncode != 0:
             raise SddError(f"Recorded Base commit '{existing_base}' in execution.md not found in Git.")
         base_commit = existing_base
-    else:
+    elif upstream_path is not None:
         up_rel = upstream_path.relative_to(root).as_posix()
         up_log = run_git(root, ["log", "-n", "1", "--format=%h", "--", up_rel])
         base_commit = up_log.stdout.strip() if up_log.returncode == 0 and up_log.stdout.strip() else approved_commit
+    else:
+        raise SddError("No Base commit recorded in execution.md; pass --base <sha>.")
 
     # Collect delivery commits from base_commit..HEAD
     log_proc = run_git(root, ["log", "--reverse", "--format=%h%x1f%s", f"{base_commit}..HEAD"])
@@ -1642,6 +1941,9 @@ def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
     if diff_proc.returncode != 0:
         raise SddError(f"Failed to list Git changed files: {diff_proc.stderr.strip()}")
     changed_files = sorted({ln.strip() for ln in diff_proc.stdout.splitlines() if ln.strip()})
+    if round_mode and existing_text is not None:
+        # A round adds to the item's earlier evidence instead of replacing it.
+        changed_files = sorted(set(changed_files) | set(parse_existing_changed_files(existing_text)))
 
     # Strictly append-preserve existing delivery commit lines and append any new Git commits
     recorded_shas: list[str] = []
@@ -1659,7 +1961,7 @@ def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
     updated_text = update_references_section(
         base_doc,
         approved_commit=approved_commit,
-        base_commit=base_commit,
+        base_commit=existing_base if (round_mode and existing_base) else base_commit,
         delivery_lines=merged_delivery_lines,
         changed_files=changed_files,
     )
@@ -1677,12 +1979,191 @@ def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
         "created": not execution_exists,
         "target": folder.relative_to(root).as_posix(),
         "execution_path": execution_path.relative_to(root).as_posix(),
-        "upstream_contract": upstream_path.relative_to(root).as_posix(),
+        "upstream_contract": upstream_path.relative_to(root).as_posix() if upstream_path else None,
         "approved_commit": approved_commit,
         "base_commit": base_commit,
+        "round": rounds[-1][0] if round_mode else None,
         "delivery_commits": delivery_commits,
         "changed_files": changed_files,
     }
+
+
+def validate_ref_name(raw: str) -> str:
+    """Allowlist for branch and ref names before they reach a Git argument list."""
+    if not REF_NAME_RE.match(raw) or ".." in raw or raw.endswith(("/", ".lock", ".")):
+        raise SddError(f"Unsafe branch or ref name: '{raw}'.")
+    return raw
+
+
+def git_commit_sha(root: Path, ref: str) -> str | None:
+    proc = run_git(root, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])
+    sha = proc.stdout.strip()
+    return sha if proc.returncode == 0 and sha else None
+
+
+def git_file_at(root: Path, ref: str, rel_posix: str) -> str | None:
+    proc = run_git(root, ["show", f"{ref}:{rel_posix}"])
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def highest_round_in(text: str | None) -> int:
+    if text is None:
+        return 0
+    entries = round_entries(text)
+    return max([1] + [number for number, _ in entries])
+
+
+def item_branch_name(folder: Path) -> str:
+    """Branch of the item itself (round 1): the one `sdd new` creates from the kind and the folder name."""
+    prefix = {"specs": "feature", "bugs": "fix", "changes": "change"}.get(folder.parent.name, "feature")
+    return validate_ref_name(f"{prefix}/{folder.name}")
+
+
+def entry_round(root: Path, refs: list[str], exec_rel: str) -> int:
+    """Highest `## Round` number in the item's execution.md on the given refs (1 when there is none)."""
+    return max([1] + [highest_round_in(git_file_at(root, ref, exec_rel)) for ref in refs])
+
+
+def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
+    """Read-only consultation of the item's branches (only `git fetch origin` touches Git state)."""
+    base_branch = parse_integration_branch(read_project_context(root))
+    folder, _ = infer_workflow_folder(root, resolve_target_path(root, raw_target))
+    if folder.parent.name not in ITEM_DIRS:
+        raise SddError(f"'{raw_target}' is not an item folder under .sdd/specs, .sdd/bugs, or .sdd/changes.")
+    ref = raw_target if ITEM_ID_RE.match(raw_target) and folder_matches_id(folder.name, raw_target) else folder.name
+    folder_rel = folder.relative_to(root).as_posix()
+
+    git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
+    if git_check.returncode != 0 or git_check.stdout.strip() != "true":
+        raise SddError(f"Not a Git repository: {root}")
+    require_git_ok(run_git(root, ["fetch", "origin"]), "refresh origin")
+    base_ref = f"origin/{base_branch}"
+    if git_commit_sha(root, f"refs/remotes/{base_ref}") is None:
+        raise SddError(f"Integration branch not found: {base_ref}")
+
+    # The branch holding the latest round: the highest change/<ID>-r<N> (local or origin), else the item's own branch.
+    last_round, last_branch = 1, item_branch_name(folder)
+    round_re = re.compile(rf"^change/{re.escape(ref)}-r(\d+)$")
+    listing = run_git(
+        root, ["for-each-ref", "--format=%(refname)", "refs/heads/change/", "refs/remotes/origin/change/"]
+    )
+    for line in listing.stdout.splitlines():
+        name = re.sub(r"^refs/(?:heads|remotes/origin)/", "", line.strip())
+        match = round_re.match(name)
+        if match and int(match.group(1)) > last_round:
+            last_round, last_branch = int(match.group(1)), name
+
+    exec_rel = f"{folder_rel}/execution.md"
+    last_refs = [r for r in (last_branch, f"origin/{last_branch}") if git_file_at(root, r, exec_rel) is not None]
+    new_round = entry_round(root, [base_ref], exec_rel) + 1
+    return {
+        "item": folder_rel,
+        "id": ref,
+        "base_branch": base_branch,
+        "base_ref": base_ref,
+        "on_base": git_file_at(root, base_ref, folder_rel) is not None,
+        "last_branch": last_branch,
+        "continue": {"branch": last_branch, "next_round": entry_round(root, last_refs, exec_rel) + 1},
+        "new_branch": {"name": f"change/{ref}-r{new_round}", "start_point": base_ref, "next_round": new_round},
+    }
+
+
+def require_git_ok(proc: subprocess.CompletedProcess[str], what: str) -> str:
+    if proc.returncode != 0:
+        raise SddError(f"Failed to {what}: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc.stdout.strip()
+
+
+def merge_or_abort(root: Path, ref: str) -> bool:
+    """Merge `ref` into the current branch; on a conflict abort and report False (never rebases)."""
+    if run_git(root, ["merge", "--no-edit", ref]).returncode == 0:
+        return True
+    run_git(root, ["merge", "--abort"])
+    return False
+
+
+def apply_continue(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
+    """Check out the item's last-round branch (the local one when it exists) and bring it up to date."""
+    name = validate_ref_name(situation["continue"]["branch"])
+    require_git_ok(run_git(root, ["checkout", name]), f"check out '{name}'")
+    sources = [validate_ref_name(situation["base_ref"])]
+    if git_commit_sha(root, f"refs/remotes/origin/{name}"):
+        sources.insert(0, f"origin/{name}")
+    result: dict[str, Any] = {"branch": name, "action": "continue", "updated": True}
+    for source in sources:
+        if not merge_or_abort(root, source):
+            result["updated"] = False
+            result["warnings"] = [
+                {"code": "MERGE_CONFLICT", "message": f"Merging {source} into '{name}' conflicts; aborted."}
+            ]
+            break
+    return result
+
+
+def apply_new(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
+    new = situation["new_branch"]
+    if not situation["on_base"]:
+        raise SddError(f"The item's folder is not on {new['start_point']}: use 'continue'.")
+    name = validate_ref_name(new["name"])
+    start_point = validate_ref_name(new["start_point"])
+    require_git_ok(run_git(root, ["checkout", "--no-track", "-b", name, start_point]), f"create branch '{name}'")
+    return {"branch": name, "action": "new", "start_point": start_point, "updated": True}
+
+
+PENDING_ROUND_RE = re.compile(r"^Pending round: \d+\s*$")
+
+
+def mark_pending_round(review_path: Path, number: int) -> None:
+    """Put the single `Pending round: N` line at the top; a `complete` review becomes `open`."""
+    lines = review_path.read_text(encoding="utf-8").splitlines()
+    while lines and (PENDING_ROUND_RE.match(lines[0]) or not lines[0].strip()):
+        lines.pop(0)
+    in_header = True
+    for idx, line in enumerate(lines):
+        if line.startswith("## "):
+            in_header = False
+        if in_header and "**Status:** complete" in line:
+            lines[idx] = STATUS_SUB_RE.sub(r"\g<1>open\g<3>", line, count=1)
+            break
+    review_path.write_text("\n".join([f"Pending round: {number}", ""] + lines) + "\n", encoding="utf-8")
+
+
+def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
+    root = resolve_root(args.root)
+    require_project_files(root)
+    choice = args.branch
+    if choice is None and args.apply:
+        raise SddError("'--apply' needs '--branch continue|new'.")
+    situation = round_situation(root, args.target)
+    payload: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "command": "round",
+        "applied": False,
+        "choice": choice,
+        **situation,
+    }
+    if choice is None or not args.apply:
+        return payload
+
+    status_proc = run_git(root, ["status", "--porcelain"])
+    if status_proc.returncode != 0:
+        raise SddError(f"Unable to read git status: {status_proc.stderr.strip()}")
+    if status_proc.stdout.strip():
+        raise SddError("Working tree is dirty. Commit or stash changes before running 'sdd round --apply'.")
+
+    result = apply_continue(root, situation) if choice == "continue" else apply_new(root, situation)
+    payload["applied"] = True
+    payload["updated"] = result["updated"]
+    payload["pending_round"] = None
+    review_path = ensure_within_root(root, root / situation["item"] / "review.md")
+    if result["updated"] and review_path.is_file():
+        number = situation["continue" if choice == "continue" else "new_branch"]["next_round"]
+        mark_pending_round(review_path, number)
+        payload["pending_round"] = number
+    payload["result"] = result
+    payload["warnings"] = result.get("warnings", [])
+    return payload
 
 
 def format_text(payload: dict[str, Any]) -> str:
@@ -1733,6 +2214,8 @@ def format_text(payload: dict[str, Any]) -> str:
                 f"  - {art['path']} [{art['kind']}] status={art['status']} "
                 f"ready={str(art['ready_for_approval']).lower()}"
             )
+        for warn in payload.get("warnings", []):
+            parts.append(f"  WARNING [{warn['code']}] ({warn['artifact']}): {warn['message']}")
         return "\n".join(parts)
 
     if cmd == "state":
@@ -1745,6 +2228,26 @@ def format_text(payload: dict[str, Any]) -> str:
         return (
             f"[{mode}] {payload['artifact']}: {payload['from_status']} -> "
             f"{payload['to_status']}{extra}"
+        )
+
+    if cmd == "round" and payload.get("applied"):
+        result = payload["result"]
+        lines = [f"[applied] {result['action']} -> {result['branch']} (updated={str(result['updated']).lower()})"]
+        if payload.get("pending_round"):
+            lines.append(f"  Pending round: {payload['pending_round']} written in review.md")
+        for warn_item in payload.get("warnings", []):
+            lines.append(f"  WARNING [{warn_item['code']}]: {warn_item['message']}")
+        return "\n".join(lines)
+
+    if cmd == "round":
+        new = payload["new_branch"]
+        return "\n".join(
+            [
+                f"{payload['item']}: {'on' if payload['on_base'] else 'not on'} {payload['base_ref']}, "
+                f"last round on {payload['last_branch']}",
+                f"  continue: {payload['continue']['branch']} (round {payload['continue']['next_round']})",
+                f"  new: {new['name']} from {new['start_point']}" + ("" if payload["on_base"] else " (not available)"),
+            ]
         )
 
     if cmd == "evidence":
@@ -1806,11 +2309,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(p_list, mutating=True)
 
-    p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug, and create branch.")
-    p_new.add_argument("kind", choices=["spec", "bug"], help="Artifact type to create.")
-    p_new.add_argument("slug", help="Lowercase kebab-case slug (e.g. my-feature).")
-    p_new.add_argument("--id", default=None, help="Explicit 3-digit ID (e.g. 008).")
+    p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug/change, and create branch.")
+    p_new.add_argument("kind", choices=["spec", "bug", "change"], help="Artifact type to create.")
+    p_new.add_argument(
+        "slug",
+        nargs="?",
+        default=None,
+        help="Lowercase kebab-case slug (e.g. my-feature); optional for a change record.",
+    )
+    p_new.add_argument(
+        "--id",
+        default=None,
+        help="Explicit ID: 1 to 16 characters of letters, digits, '_', '-' and '.' (e.g. 008 or PROJ-123).",
+    )
     p_new.add_argument("--title", default=None, help="Short human-readable title.")
+    p_new.add_argument(
+        "--relates-to",
+        dest="relates_to",
+        default=None,
+        help="Comma-separated IDs of related items, written as the 'Relates to:' header.",
+    )
     add_common_flags(p_new, mutating=True)
 
     p_check = sub.add_parser(
@@ -1823,6 +2341,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=list(VALID_STAGES),
         default=None,
         help="Validate preconditions for a specific SDD stage.",
+    )
+    p_check.add_argument(
+        "--round",
+        action="store_true",
+        help="Treat the target as a round on a delivered item: approval failures become warnings.",
     )
     add_common_flags(p_check, mutating=False)
 
@@ -1859,6 +2382,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(p_evidence, mutating=True)
 
+    p_round = sub.add_parser(
+        "round",
+        help="Report the branch situation of a delivered item for a new round (fetches origin references only).",
+    )
+    p_round.add_argument("target", help="Item ID or folder path (spec, bug, or change record).")
+    p_round.add_argument(
+        "--branch",
+        choices=["continue", "new"],
+        default=None,
+        help="The user's choice: continue on the item's last-round branch, or create change/<ID>-r<N>.",
+    )
+    add_common_flags(p_round, mutating=True)
+
     return parser
 
 
@@ -1879,6 +2415,8 @@ def main(argv: list[str] | None = None) -> int:
             payload = cmd_state(args)
         elif command == "evidence":
             payload = cmd_evidence(args)
+        elif command == "round":
+            payload = cmd_round(args)
         else:
             raise SddError(f"Unsupported command: {command}")
     except SddError as exc:

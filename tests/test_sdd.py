@@ -1296,5 +1296,729 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
             self.assertFalse(json.loads(ls_final.stdout)["changed"])
 
 
+class TestSddNewChangeAndIds(unittest.TestCase):
+    def _seed(self, repo: Path) -> None:
+        write_spec(repo, "001-existing", status="approved", approved_commit="1111111")
+        write_bug(repo, "002-existing-bug")
+        (repo / ".sdd" / "backlog.md").write_text(
+            "# Backlog\n\n- **003-planned-item:** Planned work\n", encoding="utf-8"
+        )
+        change = repo / ".sdd" / "changes" / "004-old-tweak"
+        change.mkdir(parents=True)
+        (change / "execution.md").write_text("# Code execution record — 004-old-tweak\n", encoding="utf-8")
+        run_git(repo, "add", ".")
+        run_git(repo, "commit", "-m", "docs: seed items")
+        run_git(repo, "push", "origin", "main")
+
+    def test_new_change_accepts_external_ids_and_creates_record(self) -> None:
+        for given in ("PROJ-123", "v1.2_a", "BUG-45", "a"):
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                dry = run_sdd(repo, "new", "change", "--id", given, "--json")
+                self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+                dp = json.loads(dry.stdout)
+                self.assertEqual(dp["id"], given)
+                self.assertEqual(dp["branch"], f"change/{given}")
+                self.assertFalse((repo / ".sdd" / "changes").exists())
+                res = run_sdd(repo, "new", "change", "--id", given, "--apply", "--json")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                folder = repo / ".sdd" / "changes" / given
+                text = (folder / "execution.md").read_text(encoding="utf-8")
+                self.assertIn(f"**ID:** {given} ·", text)
+                self.assertIn("## Instruction", text)
+                self.assertIn("**Approved commit:** none", text)
+                self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), f"change/{given}")
+                head = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+                self.assertIn(f"**Base commit:** {head}", text)
+                self.assertFalse((repo / ".sdd" / "index.md").exists())
+
+    def test_new_change_with_slug_and_next_free_nnn_across_four_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            self._seed(repo)
+            res = run_sdd(repo, "new", "change", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["id"], "005")
+            self.assertTrue((repo / ".sdd" / "changes" / "005" / "execution.md").is_file())
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: record 005")
+            run_git(repo, "checkout", "main")
+            res2 = run_sdd(repo, "new", "change", "tweak-copy", "--id", "PROJ-9", "--apply", "--json")
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            p2 = json.loads(res2.stdout)
+            self.assertEqual(p2["id"], "PROJ-9-tweak-copy")
+            self.assertEqual(p2["branch"], "change/PROJ-9-tweak-copy")
+
+    def test_new_spec_and_bug_accept_external_id_and_still_require_slug(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            res = run_sdd(repo, "new", "spec", "widget", "--id", "PROJ-1", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["id"], "PROJ-1-widget")
+            self.assertTrue((repo / ".sdd" / "specs" / "PROJ-1-widget" / "spec.md").is_file())
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: add")
+            run_git(repo, "checkout", "main")
+            noslug = run_sdd(repo, "new", "bug", "--json")
+            self.assertNotEqual(noslug.returncode, 0)
+            self.assertFalse(json.loads(noslug.stdout)["ok"])
+
+    def test_new_refuses_malformed_and_used_ids_without_side_effects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            self._seed(repo)
+            bad = ["-a", "a..b", "a.", "x" * 17, "a b", "a/b", "_a", "001", "004", "002-existing-bug", "PROJ?1"]
+            for given in bad:
+                with self.subTest(given=given):
+                    res = run_sdd(repo, "new", "change", f"--id={given}", "--apply", "--json")
+                    self.assertNotEqual(res.returncode, 0, given)
+                    self.assertFalse(json.loads(res.stdout)["ok"])
+                    self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
+                    self.assertEqual(run_git(repo, "status", "--porcelain").stdout.strip(), "")
+                    self.assertEqual(
+                        sorted(p.name for p in (repo / ".sdd" / "changes").iterdir()), ["004-old-tweak"]
+                    )
+            ok16 = run_sdd(repo, "new", "change", "--id", "a" * 16, "--json")
+            self.assertEqual(ok16.returncode, 0, ok16.stdout + ok16.stderr)
+
+    def test_id_prefix_is_never_read_as_a_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            res = run_sdd(repo, "new", "change", "--id", "BUG-45", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((repo / ".sdd" / "changes" / "BUG-45" / "execution.md").is_file())
+            self.assertFalse((repo / ".sdd" / "bugs").exists())
+
+
+def add_header_line(path: Path, line: str) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    idx = next(i for i, ln in enumerate(lines) if ln.startswith("**ID:**"))
+    lines.insert(idx + 1, line)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+class TestSddRelatesTo(unittest.TestCase):
+    def test_check_and_list_read_relates_to_and_report_unknown_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "007-old", status="proposed")
+            write_bug(repo, "PROJ-9-bug")
+            spec = write_spec(repo, "010-new", status="proposed")
+            add_header_line(spec, "**Relates to:** 007, PROJ-9")
+
+            ok = run_sdd(repo, "check", "010", "--json")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            payload = json.loads(ok.stdout)
+            self.assertEqual(payload["artifacts"][0]["relates_to"], ["007", "PROJ-9"])
+
+            lst = json.loads(run_sdd(repo, "list", "--json", "--include-bugs").stdout)
+            by_id = {i["id"]: i for i in lst["items"]}
+            self.assertEqual(by_id["010-new"]["relates_to"], ["007", "PROJ-9"])
+            self.assertEqual(by_id["007-old"]["relates_to"], [])
+
+            add_header_line(spec, "**Relates to:** 007, NOPE-1")
+            bad = run_sdd(repo, "check", "010", "--json")
+            self.assertNotEqual(bad.returncode, 0)
+            codes = [e["code"] for e in json.loads(bad.stdout)["errors"]]
+            self.assertIn("UNKNOWN_RELATED_ID", codes)
+
+    def test_new_writes_relates_to_header_and_refuses_unknown_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "007-old", status="proposed")
+            write_spec(repo, "006-older", status="proposed")
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: seed")
+            run_git(repo, "push", "origin", "main")
+
+            unknown = run_sdd(repo, "new", "spec", "x", "--relates-to", "NOPE", "--apply", "--json")
+            self.assertNotEqual(unknown.returncode, 0)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
+
+            res = run_sdd(repo, "new", "spec", "follow-up", "--relates-to", "007", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            text = (repo / ".sdd" / "specs" / "008-follow-up" / "spec.md").read_text(encoding="utf-8")
+            self.assertIn("**Relates to:** 007", text)
+            chk = json.loads(run_sdd(repo, "check", "008-follow-up", "--json").stdout)
+            self.assertEqual(chk["artifacts"][0]["relates_to"], ["007"])
+            self.assertTrue(chk["ok"])
+
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: add 008")
+            run_git(repo, "checkout", "main")
+            chg = run_sdd(repo, "new", "change", "--relates-to", "007, 006", "--apply", "--json")
+            self.assertEqual(chg.returncode, 0, chg.stdout + chg.stderr)
+            # 008 exists on the other branch, so the next free NNN is 009.
+            ctext = (repo / ".sdd" / "changes" / "009" / "execution.md").read_text(encoding="utf-8")
+            self.assertIn("**Relates to:** 007, 006", ctext)
+
+    def test_items_without_the_field_read_as_before(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-plain", status="proposed")
+            payload = json.loads(run_sdd(repo, "check", "001", "--json").stdout)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["artifacts"][0]["relates_to"], [])
+
+
+FILLED_INSTRUCTION = "- **I-01:** Rename the label · Expected: label reads Save · Check: manual"
+
+
+def fill_instruction(execution: Path, text: str = FILLED_INSTRUCTION) -> None:
+    body = execution.read_text(encoding="utf-8")
+    start = body.index("- **I-01:**")
+    end = body.index("\n", start)
+    execution.write_text(body[:start] + text + body[end:], encoding="utf-8")
+
+
+def round_entry(number: int = 2, base: str = "abc1234", instruction: str = FILLED_INSTRUCTION) -> str:
+    return (
+        f"\n## Round {number} — 2026-12-23\n\n{instruction}\n\n"
+        f"**Risk triggers:** none\n**Base commit:** {base}\n"
+    )
+
+
+class TestSddChangesAndRounds(unittest.TestCase):
+    def _change(self, repo: Path, item_id: str = "PROJ-1") -> Path:
+        res = run_sdd(repo, "new", "change", "--id", item_id, "--apply", "--json")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return repo / ".sdd" / "changes" / item_id / "execution.md"
+
+    def test_check_change_record_needs_filled_instruction_and_no_approval(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            execution = self._change(repo)
+            for stage in ("code", "review"):
+                empty = run_sdd(repo, "check", "PROJ-1", "--stage", stage, "--json")
+                self.assertNotEqual(empty.returncode, 0)
+                self.assertIn("INSTRUCTION_MISSING", [e["code"] for e in json.loads(empty.stdout)["errors"]])
+            fill_instruction(execution)
+            for stage in ("code", "review"):
+                good = run_sdd(repo, "check", "PROJ-1", "--stage", stage, "--json")
+                self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+                payload = json.loads(good.stdout)
+                self.assertEqual(payload["warnings"], [])
+                self.assertEqual(payload["artifacts"][0]["kind"], "execution")
+            self.assertNotEqual(run_sdd(repo, "check", "PROJ-1", "--stage", "spec", "--json").returncode, 0)
+            text = run_sdd(repo, "check", "PROJ-1", "--stage", "code")
+            self.assertEqual(text.returncode, 0, text.stderr)
+
+    def test_state_refuses_change_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            execution = self._change(repo)
+            before = execution.read_text(encoding="utf-8")
+            for target in ("PROJ-1", ".sdd/changes/PROJ-1", ".sdd/changes/PROJ-1/execution.md"):
+                res = run_sdd(repo, "state", target, "approved", "--apply", "--json")
+                self.assertNotEqual(res.returncode, 0, target)
+                self.assertIn("change record", json.loads(res.stdout)["errors"][0])
+            self.assertEqual(execution.read_text(encoding="utf-8"), before)
+
+    def test_round_mode_turns_approval_failures_into_warnings_but_blocked_and_cancelled_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            spec = write_spec(repo, "007-old", status="approved", approved_commit="deadbeef")
+            normal = run_sdd(repo, "check", "007", "--stage", "code", "--json")
+            self.assertNotEqual(normal.returncode, 0)
+
+            flagged = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
+            self.assertEqual(flagged.returncode, 0, flagged.stdout + flagged.stderr)
+            fp = json.loads(flagged.stdout)
+            self.assertTrue(fp["ok"])
+            self.assertEqual(fp["errors"], [])
+            warn_codes = {w["code"] for w in fp["warnings"]}
+            self.assertEqual(warn_codes, {"UNKNOWN_APPROVED_COMMIT"})
+            self.assertIn("WARNING", run_sdd(repo, "check", "007", "--stage", "code", "--round").stdout)
+
+            # A missing Branch header is the one format problem that only warns in round mode.
+            write_spec(repo, "007-old", status="approved", approved_commit="deadbeef", include_branch=False)
+            nobranch = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
+            self.assertEqual(nobranch.returncode, 0, nobranch.stdout + nobranch.stderr)
+            self.assertIn("MISSING_HEADER", [w["code"] for w in json.loads(nobranch.stdout)["warnings"]])
+            self.assertNotEqual(run_sdd(repo, "check", "007", "--stage", "code", "--json").returncode, 0)
+
+            # Any other missing header, or a really open decision, still blocks.
+            spec_path = write_spec(repo, "007-old", status="approved", approved_commit="deadbeef")
+            spec_path.write_text(
+                spec_path.read_text(encoding="utf-8").replace(" · **Date:** 2026-12-22", ""), encoding="utf-8"
+            )
+            nodate = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
+            self.assertNotEqual(nodate.returncode, 0)
+            self.assertIn("MISSING_HEADER", [e["code"] for e in json.loads(nodate.stdout)["errors"]])
+            write_bug(repo, "008-bug", status="approved", approved_commit="deadbeef", open_decisions="- Decide the limit")
+            open_dec = run_sdd(repo, "check", "008", "--stage", "code", "--round", "--json")
+            self.assertNotEqual(open_dec.returncode, 0)
+            self.assertIn("OPEN_DECISIONS_PRESENT", [e["code"] for e in json.loads(open_dec.stdout)["errors"]])
+            write_bug(repo, "008-bug", status="open", open_decisions="`None`")
+            ticks = json.loads(run_sdd(repo, "check", "008", "--json").stdout)
+            self.assertTrue(ticks["artifacts"][0]["ready_for_approval"])
+            write_spec(repo, "007-old", status="approved", approved_commit="deadbeef")
+            (repo / ".sdd" / "bugs" / "008-bug" / "bug.md").unlink()
+            (repo / ".sdd" / "bugs" / "008-bug").rmdir()
+
+            # A recorded round entry puts the item in round mode without the flag.
+            execution = spec.parent / "execution.md"
+            execution.write_text(
+                "# Code execution record — 007-old\n\n**ID:** 007-old · **Mode:** direct · **Status:** SUCCESS\n\n"
+                "## References\n\n- **Base commit:** abc1234\n\n## Checks\n\n## Acceptance criteria\n\n"
+                "## Spec deviations\n\n- None\n\n## Pending items\n\n- None\n" + round_entry(),
+                encoding="utf-8",
+            )
+            auto = run_sdd(repo, "check", "007", "--stage", "review", "--json")
+            self.assertEqual(auto.returncode, 0, auto.stdout + auto.stderr)
+
+            # A round entry without a filled instruction fails.
+            execution.write_text(
+                execution.read_text(encoding="utf-8").replace(FILLED_INSTRUCTION, "- **I-01:** <verbatim>"),
+                encoding="utf-8",
+            )
+            empty = run_sdd(repo, "check", "007", "--stage", "review", "--json")
+            self.assertNotEqual(empty.returncode, 0)
+            self.assertIn("INSTRUCTION_MISSING", [e["code"] for e in json.loads(empty.stdout)["errors"]])
+            execution.unlink()
+
+            for status, extra in (
+                ("blocked", "**Blocked:** waiting · **Return to:** spec"),
+                ("cancelled", ""),
+            ):
+                write_spec(
+                    repo,
+                    "007-old",
+                    status=status,
+                    blocked_line=extra or None,
+                    status_history=f"- **2026-12-23 — {status}:** reason",
+                )
+                res = run_sdd(repo, "check", "007", "--stage", "code", "--round", "--json")
+                self.assertNotEqual(res.returncode, 0, status)
+
+    def test_state_reverts_approved_spec_and_bug_but_not_plan_or_cancelled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            spec = write_spec(repo, "001-done", status="proposed")
+            self.assertEqual(run_sdd(repo, "state", "001", "approved", "--apply", "--json").returncode, 0)
+            self.assertIn("**Approved commit:**", spec.read_text(encoding="utf-8"))
+            back = run_sdd(repo, "state", "001", "decision pending", "--apply", "--json")
+            self.assertEqual(back.returncode, 0, back.stdout + back.stderr)
+            text = spec.read_text(encoding="utf-8")
+            self.assertIn("**Status:** decision pending", text)
+            self.assertNotIn("Approved commit", text)
+            self.assertNotIn("Status history", text)
+            self.assertEqual(run_sdd(repo, "state", "001", "approved", "--apply", "--json").returncode, 0)
+            self.assertEqual(run_sdd(repo, "state", "001", "proposed", "--apply", "--json").returncode, 0)
+
+            bug = write_bug(repo, "002-bug", status="open")
+            self.assertEqual(run_sdd(repo, "state", "002", "approved", "--apply", "--json").returncode, 0)
+            back_bug = run_sdd(repo, "state", "002", "open", "--apply", "--json")
+            self.assertEqual(back_bug.returncode, 0, back_bug.stdout + back_bug.stderr)
+            btext = bug.read_text(encoding="utf-8")
+            self.assertIn("**Status:** open", btext)
+            self.assertNotIn("Approved commit", btext)
+
+            plan = write_plan(repo, "003-plan", status="approved", approved_commit="1111111")
+            before = plan.read_text(encoding="utf-8")
+            self.assertNotEqual(run_sdd(repo, "state", str(plan.relative_to(repo)), "open", "--apply", "--json").returncode, 0)
+            self.assertEqual(plan.read_text(encoding="utf-8"), before)
+
+            cancelled = write_bug(repo, "004-gone", status="open")
+            self.assertEqual(
+                run_sdd(repo, "state", "004", "cancelled", "--reason", "no", "--apply", "--json").returncode, 0
+            )
+            self.assertNotEqual(run_sdd(repo, "state", "004", "open", "--apply", "--json").returncode, 0)
+            self.assertIn("**Status:** cancelled", cancelled.read_text(encoding="utf-8"))
+
+    def test_ambiguous_id_lists_changes_and_accepts_chosen_folder_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "BUG-7-spec", status="proposed")
+            change = repo / ".sdd" / "changes" / "BUG-7"
+            change.mkdir(parents=True)
+            (change / "execution.md").write_text("# x\n", encoding="utf-8")
+            res = run_sdd(repo, "check", "BUG-7", "--json")
+            self.assertNotEqual(res.returncode, 0)
+            msg = json.loads(res.stdout)["errors"][0]
+            self.assertIn("Ambiguous", msg)
+            self.assertIn(".sdd/specs/BUG-7-spec", msg)
+            self.assertIn(".sdd/changes/BUG-7", msg)
+            chosen = run_sdd(repo, "check", ".sdd/specs/BUG-7-spec", "--json")
+            self.assertEqual(chosen.returncode, 0, chosen.stdout + chosen.stderr)
+
+    def test_evidence_fills_change_record_and_round_without_upstream_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            execution = self._change(repo)
+            fill_instruction(execution)
+            base = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+            (repo / "app.txt").write_text("v1\n", encoding="utf-8")
+            run_git(repo, "add", "app.txt")
+            run_git(repo, "commit", "-m", "feat(PROJ-1): v1")
+            d1 = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+            dry = run_sdd(repo, "evidence", "PROJ-1", "--json")
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertEqual(json.loads(dry.stdout)["delivery_commits"][0]["sha"], d1)
+            res = run_sdd(repo, "evidence", "PROJ-1", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertEqual(payload["approved_commit"], "none")
+            self.assertEqual(payload["base_commit"], base)
+            text = execution.read_text(encoding="utf-8")
+            self.assertIn(f"{d1}: feat(PROJ-1): v1", text)
+            self.assertIn("`app.txt`", text)
+            self.assertIn("- **Approved commit:** none", text)
+
+    def test_evidence_round_uses_round_base_and_preserves_earlier_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            spec = write_spec(repo, "007-old", status="proposed")
+            self.assertEqual(run_sdd(repo, "state", "007", "approved", "--apply", "--json").returncode, 0)
+            (repo / "a.txt").write_text("a\n", encoding="utf-8")
+            run_git(repo, "add", "a.txt")
+            run_git(repo, "commit", "-m", "feat(T007-01): a")
+            first = run_sdd(repo, "evidence", "007", "--apply", "--json")
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            execution = spec.parent / "execution.md"
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs(T007-01): record execution")
+            round_base = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+            execution.write_text(
+                execution.read_text(encoding="utf-8") + round_entry(2, round_base), encoding="utf-8"
+            )
+            (repo / "b.txt").write_text("b\n", encoding="utf-8")
+            run_git(repo, "add", "b.txt")
+            run_git(repo, "commit", "-m", "fix(007): b")
+            d2 = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+
+            res = run_sdd(repo, "evidence", "007", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertEqual(payload["base_commit"], round_base)
+            self.assertEqual([c["sha"] for c in payload["delivery_commits"]], [d2])
+            text = execution.read_text(encoding="utf-8")
+            self.assertIn("feat(T007-01): a", text)
+            self.assertIn(f"{d2}: fix(007): b", text)
+            self.assertIn("`a.txt`", text)
+            self.assertIn("`b.txt`", text)
+            self.assertEqual(text.count("## Round 2"), 1)
+            # Idempotent
+            again = json.loads(run_sdd(repo, "evidence", "007", "--apply", "--json").stdout)
+            self.assertFalse(again["changed"])
+
+
+EXECUTION_BODY = (
+    "# Code execution record — 007-old\n\n**ID:** 007-old · **Mode:** direct · **Status:** SUCCESS\n\n"
+    "## References\n\n- **Approved commit:** 1111111\n- **Base commit:** 2222222\n"
+    "- **Delivery commits:** None\n- **Changed files:** None\n\n## Checks\n\n"
+    "## Acceptance criteria\n\n- **Covered:** AC-01\n\n## Spec deviations\n\n- None\n\n"
+    "## Pending items\n\n- None\n"
+)
+
+
+def start_delivered_item(repo: Path, name: str = "007-old") -> Path:
+    """Create the item's own branch with spec + execution.md, committed and pushed."""
+    run_git(repo, "checkout", "-q", "-b", f"feature/{name}")
+    spec = write_spec(repo, name, status="proposed")
+    (spec.parent / "execution.md").write_text(EXECUTION_BODY, encoding="utf-8")
+    run_git(repo, "add", ".")
+    run_git(repo, "commit", "-m", f"feat({name}): deliver")
+    run_git(repo, "push", "-u", "origin", f"feature/{name}")
+    return spec.parent
+
+
+def integrate(repo: Path, branch: str, *, squash: bool) -> None:
+    run_git(repo, "checkout", "-q", "main")
+    if squash:
+        run_git(repo, "merge", "--squash", branch)
+        run_git(repo, "commit", "-m", f"squash {branch}")
+    else:
+        run_git(repo, "merge", "--no-ff", "-m", f"merge {branch}", branch)
+    run_git(repo, "push", "origin", "main")
+
+
+def round_json(repo: Path, *args: str) -> dict:
+    res = run_sdd(repo, "round", *args, "--json")
+    return json.loads(res.stdout)
+
+
+class TestSddRoundConsultation(unittest.TestCase):
+    def _snapshot(self, repo: Path) -> tuple[str, str, str]:
+        return (
+            run_git(repo, "branch", "--show-current").stdout.strip(),
+            run_git(repo, "branch", "--list").stdout,
+            run_git(repo, "status", "--porcelain").stdout,
+        )
+
+    def test_item_on_the_base_offers_both_choices_and_changes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=False)
+            before = self._snapshot(repo)
+            res = run_sdd(repo, "round", "007", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertFalse(payload["applied"])
+            self.assertTrue(payload["on_base"])
+            self.assertEqual(payload["last_branch"], "feature/007-old")
+            self.assertEqual(payload["continue"], {"branch": "feature/007-old", "next_round": 2})
+            self.assertEqual(
+                payload["new_branch"], {"name": "change/007-r2", "start_point": "origin/main", "next_round": 2}
+            )
+            self.assertEqual(self._snapshot(repo), before)
+            self.assertIn("feature/007-old", run_sdd(repo, "round", "007").stdout)
+
+    def test_item_only_on_its_unmerged_branch_is_not_on_the_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            payload = round_json(repo, "007")
+            self.assertFalse(payload["on_base"])
+            self.assertEqual(payload["last_branch"], "feature/007-old")
+            self.assertEqual(payload["continue"]["branch"], "feature/007-old")
+
+    def test_later_round_branch_is_the_last_one_and_next_round_comes_from_its_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            folder = start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=False)
+            run_git(repo, "checkout", "-q", "-b", "change/007-r2", "origin/main")
+            execution = folder / "execution.md"
+            execution.write_text(execution.read_text(encoding="utf-8") + round_entry(2, "abc1234"), encoding="utf-8")
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "fix(007): round 2")
+            run_git(repo, "push", "-u", "origin", "change/007-r2")
+            run_git(repo, "checkout", "-q", "main")
+            payload = round_json(repo, "007")
+            self.assertEqual(payload["last_branch"], "change/007-r2")
+            self.assertEqual(payload["continue"], {"branch": "change/007-r2", "next_round": 3})
+            # From the base, round 2 is not there yet.
+            self.assertEqual(payload["new_branch"]["name"], "change/007-r2")
+
+    def test_item_found_only_on_another_branch_is_refused_by_new_with_the_branch_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            run_git(repo, "checkout", "-q", "main")
+            before = run_git(repo, "branch", "--list").stdout
+            for extra in ([], ["--apply"]):
+                new = run_sdd(repo, "new", "change", "--id", "007", *extra, "--json")
+                self.assertNotEqual(new.returncode, 0)
+                self.assertIn("feature/007-old", new.stdout + new.stderr)
+            self.assertEqual(run_git(repo, "branch", "--list").stdout, before)
+            # Only on origin (local branch deleted): still found.
+            run_git(repo, "branch", "-D", "feature/007-old")
+            self.assertNotEqual(run_sdd(repo, "new", "change", "--id", "007", "--json").returncode, 0)
+            # An ID that exists nowhere still becomes a new change record.
+            ok = run_sdd(repo, "new", "change", "--id", "099", "--json")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_git_failures_show_gits_error_and_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            run_git(repo, "remote", "set-url", "origin", str(Path(tmp) / "gone.git"))
+            res = run_sdd(repo, "round", "007", "--json")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("refresh origin", res.stdout + res.stderr)
+            run_git(repo, "remote", "remove", "origin")
+            self.assertNotEqual(run_sdd(repo, "round", "007", "--json").returncode, 0)
+
+    def test_round_requires_a_known_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            res = run_sdd(repo, "round", "404", "--json")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertFalse(json.loads(res.stdout)["ok"])
+
+
+class TestSddRoundExecution(unittest.TestCase):
+    def _head(self, repo: Path, ref: str = "HEAD") -> str:
+        return run_git(repo, "rev-parse", ref).stdout.strip()
+
+    def _commit_on_main(self, repo: Path, name: str, body: str) -> None:
+        run_git(repo, "checkout", "-q", "main")
+        (repo / name).write_text(body, encoding="utf-8")
+        run_git(repo, "add", name)
+        run_git(repo, "commit", "-m", f"chore: {name}")
+        run_git(repo, "push", "origin", "main")
+
+    def test_new_branch_starts_from_the_base_and_is_refused_when_the_item_is_not_there(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            refused = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "feature/007-old")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            folder = start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=False)
+            main_tip = self._head(repo)
+            dry = run_sdd(repo, "round", "007", "--branch", "new", "--json")
+            self.assertFalse(json.loads(dry.stdout)["applied"])
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "change/007-r2")
+            self.assertEqual(self._head(repo), main_tip)
+            self.assertTrue((folder / "execution.md").is_file())
+
+    def test_apply_refuses_dirty_tree_and_missing_or_unknown_choice(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=False)
+            (repo / "dirty.txt").write_text("x\n", encoding="utf-8")
+            dirty = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertNotEqual(dirty.returncode, 0)
+            (repo / "dirty.txt").unlink()
+            self.assertNotEqual(run_sdd(repo, "round", "007", "--apply", "--json").returncode, 0)
+            self.assertNotEqual(run_sdd(repo, "round", "007", "--branch", "other", "--json").returncode, 0)
+
+    def test_continue_updates_the_item_branch_with_the_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            self._commit_on_main(repo, "other.txt", "from main\n")
+            main_tip = self._head(repo)
+            run_git(repo, "checkout", "-q", "feature/007-old")
+            res = run_sdd(repo, "round", "007", "--branch", "continue", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue(json.loads(res.stdout)["updated"])
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "feature/007-old")
+            self.assertEqual(run_git(repo, "merge-base", "--is-ancestor", main_tip, "HEAD", check=False).returncode, 0)
+            self.assertTrue((repo / ".sdd" / "specs" / "007-old" / "execution.md").is_file())
+
+    def test_continue_keeps_unpushed_local_commits_and_uses_the_origin_copy_when_no_local_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            (repo / "local.txt").write_text("unpushed\n", encoding="utf-8")
+            run_git(repo, "add", "local.txt")
+            run_git(repo, "commit", "-m", "feat(007): unpushed")
+            local_tip = self._head(repo)
+            res = run_sdd(repo, "round", "007", "--branch", "continue", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(run_git(repo, "merge-base", "--is-ancestor", local_tip, "HEAD", check=False).returncode, 0)
+            self.assertTrue((repo / "local.txt").is_file())
+
+            # Local branch deleted, origin copy kept: it comes from the origin copy.
+            run_git(repo, "push", "origin", "feature/007-old")
+            integrate(repo, "feature/007-old", squash=False)
+            run_git(repo, "branch", "-D", "feature/007-old")
+            res2 = run_sdd(repo, "round", "007", "--branch", "continue", "--apply", "--json")
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "feature/007-old")
+
+    def test_continue_conflict_aborts_and_leaves_the_branch_as_it_was(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            (repo / "shared.txt").write_text("branch version\n", encoding="utf-8")
+            run_git(repo, "add", "shared.txt")
+            run_git(repo, "commit", "-m", "feat(007): shared")
+            run_git(repo, "push", "origin", "feature/007-old")
+            item_tip = self._head(repo)
+            self._commit_on_main(repo, "shared.txt", "main version\n")
+            run_git(repo, "checkout", "-q", "feature/007-old")
+            res = run_sdd(repo, "round", "007", "--branch", "continue", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertFalse(payload["updated"])
+            self.assertIn("MERGE_CONFLICT", [w["code"] for w in payload["warnings"]])
+            self.assertEqual(self._head(repo), item_tip)
+            self.assertEqual(run_git(repo, "status", "--porcelain").stdout, "")
+
+    def test_continue_on_a_missing_branch_shows_gits_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=True)
+            run_git(repo, "branch", "-D", "feature/007-old")
+            run_git(repo, "push", "origin", "--delete", "feature/007-old")
+            res = run_sdd(repo, "round", "007", "--branch", "continue", "--apply", "--json")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("feature/007-old", res.stdout + res.stderr)
+
+
+def write_review(folder: Path, status: str) -> Path:
+    review = folder / "review.md"
+    review.write_text(
+        "# REVIEW — Old\n\n"
+        f"**Source:** [spec.md](spec.md) · **Date:** 2026-12-22 · **Status:** {status} · **Result:** pass · **Self-review:** no\n"
+        "**Verdict:** awaiting user acceptance\n\n## Findings\n\n- None\n",
+        encoding="utf-8",
+    )
+    return review
+
+
+class TestSddPendingRoundMarker(unittest.TestCase):
+    def _start(self, tmp: str, status: str | None) -> tuple[Path, Path | None]:
+        repo, _ = create_temp_repo(Path(tmp))
+        folder = start_delivered_item(repo)
+        review = None
+        if status is not None:
+            review = write_review(folder, status)
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs(007): review")
+            run_git(repo, "push", "origin", "feature/007-old")
+        integrate(repo, "feature/007-old", squash=False)
+        return repo, review
+
+    def test_complete_review_reopens_and_gets_the_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "complete")
+            assert review is not None
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["pending_round"], 2)
+            text = review.read_text(encoding="utf-8")
+            self.assertEqual(text.splitlines()[0], "Pending round: 2")
+            self.assertEqual(text.count("Pending round:"), 1)
+            self.assertIn("**Status:** open", text)
+            self.assertNotIn("**Status:** complete", text)
+            self.assertIn("**Result:** pass", text)
+
+    def test_corrections_pending_keeps_status_and_open_corrections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "corrections pending")
+            assert review is not None
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            text = review.read_text(encoding="utf-8")
+            self.assertEqual(text.splitlines()[0], "Pending round: 2")
+            self.assertIn("**Status:** corrections pending", text)
+            self.assertIn("## Findings\n\n- None", text)
+
+    def test_open_review_keeps_status_and_marker_is_single_and_replaced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "open")
+            assert review is not None
+            review.write_text("Pending round: 9\n\n" + review.read_text(encoding="utf-8"), encoding="utf-8")
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "docs: stale marker")
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            text = review.read_text(encoding="utf-8")
+            self.assertEqual(text.count("Pending round:"), 1)
+            self.assertEqual(text.splitlines()[0], "Pending round: 2")
+            self.assertIn("**Status:** open", text)
+
+    def test_no_review_file_means_no_marker_and_dry_run_or_conflict_write_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = self._start(tmp, None)
+            res = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIsNone(json.loads(res.stdout)["pending_round"])
+            self.assertFalse((repo / ".sdd" / "specs" / "007-old" / "review.md").exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, review = self._start(tmp, "complete")
+            assert review is not None
+            before = review.read_text(encoding="utf-8")
+            dry = run_sdd(repo, "round", "007", "--branch", "new", "--json")
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertEqual(review.read_text(encoding="utf-8"), before)
+
+
 if __name__ == "__main__":
     unittest.main()

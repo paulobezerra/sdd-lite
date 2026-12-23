@@ -28,3 +28,7 @@
 ## Conclusion
 
 <Feature state, consolidated `Result`, verified gates, blockers (open `critical`/`major` `R-NN` and blocking `P-NN`), advisory notes (`minor` `R-NN` / `non-blocking` `P-NN`), and limits. Do not claim an unrun test passed. On `Result: pass`, explicitly state that `pass` completes the review audit only and does not close or accept the delivery — final acceptance belongs to the user.>
+
+## Round history
+
+<Only for a change record or a round (rules in `guidelines/change.md`). When `Pending round: N` is the first line of this file, write the dated entry "Round N — YYYY-MM-DD" at the top of this section (instruction audited, `Risk triggers` check, `Result`) and delete that line; earlier rounds stay below as history. Omit this section otherwise.>
