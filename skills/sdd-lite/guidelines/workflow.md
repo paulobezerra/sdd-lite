@@ -1,6 +1,6 @@
 # SDD Lite workflow
 
-Shared core rules applied by every stage. Paths here are relative to this skill; project artifacts live under `.sdd/` in the user's repository, except an enabled backlog may retain a documented active path elsewhere inside that repository.
+Shared core rules applied by every stage. Paths here are relative to this skill; project artifacts live under `.sdd/` in the user's repository.
 
 ## Flows
 
@@ -31,15 +31,16 @@ Canonical `.sdd/` paths, headers, `Status` values, and transitions are frozen he
 | `.sdd/bugs/NNN-name/bug.md` | `open` \| `approved` \| `blocked` \| `cancelled` | `Approved commit: <sha>` when `approved`; `Blocked: <reason> · Return to: <stage>` when `blocked`; optional `## Status history`. `open` → `approved`; active ↔ `blocked`; any → `cancelled`; contract edit reverts `approved` → `open`. |
 | `.sdd/specs/NNN-name/review.md`, `.sdd/bugs/NNN-name/review.md`, `.sdd/changes/<ID>[-slug]/review.md` | `open` \| `corrections pending` \| `complete` | Header `Result: pass \| changes_requested \| blocked`, `Self-review: yes \| no \| unknown` (never inferred), and one-line `Verdict`; `R-NN` `Severity: critical \| major \| minor` (item 006). `open` → `corrections pending` ↔ `complete` (or `open` → `complete`); `complete` → `open` only when `sdd round` starts a round on a `complete` review. A round puts the single first line `Pending round: N` (written by `sdd`, removed by `review`). `Result: pass` completes the audit only and awaits final user acceptance. |
 | `.sdd/specs/NNN-name/pocs/POC-NN-slug.md` | `proposed` \| `authorized` \| `declined` \| `concluded` | `proposed` → `authorized` → `concluded`, or `proposed` → `declined`. |
-| `.sdd/project-context.md`, `.sdd/implementation.md`, `.sdd/backlog.md` | — | Project-level context, conventions, and default backlog path. |
-| `.sdd/index.md` | — | Tool-generated spec index (`ID \| Title \| Status \| Front \| Link`, one row per spec), written exclusively by `scripts/sdd.py` (`list --apply`, `new --apply`, `state --apply`). Read only in `backlog`, `spec`, and `bug` triage; **never** read in `code` or `review`. |
+| `.sdd/project-context.md`, `.sdd/implementation.md` | — | Project-level context and conventions. |
+| `.sdd/backlog/<front>.md` | — | One optional file per front: the front objective, then items in the order they should be done. An item is a `### <item-title>` heading (lowercase kebab-case, unique in the front), an optional `- **Key:** <external ID>` line, a tool-written `- **ID:** <id>` line once it becomes a spec or bug, and free text. No status or progress is stored. |
+| `.sdd/index.md` | — | Tool-generated spec index (`ID \| Title \| Status \| Front \| Link`, one row per spec), written exclusively by `scripts/sdd.py` (`list --apply`, `new --apply`, `state --apply`). Read only in `spec` and `bug` triage; **never** read in `code` or `review`. |
 | `.sdd/specs/NNN-name/execution.md`, `.sdd/bugs/NNN-name/execution.md`, `.sdd/changes/<ID>[-slug]/execution.md` | `PENDING` \| `SUCCESS` | Header `Mode: direct \| subagent (<name>)` and 5 frozen body sections (item 005), plus, in a change record, `## Instruction` (`- **I-NN:**` items and `**Risk triggers:**`) and, on a delivered item, one `## Round N — YYYY-MM-DD` entry per round at the end of the file (instruction, `Risk triggers`, `Base commit`): `## References` (including `- **Changed files:**`, updated by `sdd evidence --apply`), `## Checks` (`pass \| fail \| not run`), `## Acceptance criteria`, `## Spec deviations`, `## Pending items`. Append-preserving on `## References` commits and `## Checks` rows; edits here never invalidate approval. |
 | `.sdd/specs/NNN-name/pr.md` | — | Optional feature PR draft created by feature Review when enabled. |
+| Header `Origin:` (in `bug.md`, when created from a backlog item) | — | Link `../../backlog/<front>.md#<item>`; a spec records the same link in its `## Origin` section. |
 | Header `Relates to:` (optional, in `spec.md`, `bug.md`, or a change record's `execution.md`) | — | One line of comma-separated item IDs of any kind; `sdd check` errors on an ID matching no item folder and `--json` exposes the list. |
 
 - **Return stages:** `<stage>` in `Blocked: <reason> · Return to: <stage>` must be one of `spec | plan | bug | code | review`.
-- **Fixed English structural markers:** All artifact section headings, header keys, `Status` values, and structural markers (`Status`, `Approved commit`, `Blocked`, `Return to`, `Mode`, `Result`, `Self-review`, `Verdict`, `Severity`, `References`, `Changed files`, `Checks`, `Acceptance criteria`, `Spec deviations`, `Pending items`, `PENDING`, `SUCCESS`, `pass`, `fail`, `not run`, `changes_requested`, `blocked`, `yes`, `no`, `unknown`, `critical`, `major`, `minor`, `AC-XX`, `Risk triggers`, `Open items`, `Status history`, `Relates to`, `Pending round`, `Instruction`, `Round`, `T<ID>-XX`, `B<ID>-XX`, `I-NN`, `R-NN`, `P-NN`, `D-NN`, etc.) stay fixed in English across every project for machine readability. Only prose content uses the project's configured artifact language.
-- **Planned non-breaking extensions:** item 009 replaces `.sdd/backlog.md` with `.sdd/backlog/<front>.md`. (Item 005's 5-section `execution.md` body contract, item 006's `review.md` `Result`/`Self-review`/`Severity` contract, and item 007's tool-generated `.sdd/index.md` are now frozen above.)
+- **Fixed English structural markers:** All artifact section headings, header keys, `Status` values, and structural markers (`Status`, `Approved commit`, `Blocked`, `Return to`, `Mode`, `Result`, `Self-review`, `Verdict`, `Severity`, `References`, `Changed files`, `Checks`, `Acceptance criteria`, `Spec deviations`, `Pending items`, `PENDING`, `SUCCESS`, `pass`, `fail`, `not run`, `changes_requested`, `blocked`, `yes`, `no`, `unknown`, `critical`, `major`, `minor`, `AC-XX`, `Risk triggers`, `Open items`, `Status history`, `Relates to`, `Origin`, `Key`, `Pending round`, `Instruction`, `Round`, `T<ID>-XX`, `B<ID>-XX`, `I-NN`, `R-NN`, `P-NN`, `D-NN`, etc.) stay fixed in English across every project for machine readability. Only prose content uses the project's configured artifact language.
 
 ## Immutable inputs and approval contract
 
@@ -69,11 +70,11 @@ By default, perform only the command or Code task the user requested. An explici
 
 ## Stage write boundaries
 
-- **Init** may write `.sdd/project-context.md` and `.sdd/implementation.md`, and initialize an enabled project backlog at its effective in-project path (default `.sdd/backlog.md`) if needed, preserving existing backlog content and creating no feature PR draft.
+- **Init** may write `.sdd/project-context.md` and `.sdd/implementation.md`, creating no feature PR draft.
 - **Spec, Plan, Bug, and Review** may write only their stage-owned artifact(s) within `.sdd/specs/` or `.sdd/bugs/`. Spec also owns `pocs/` records and local `poc/…` branches under its conditional POC policy; only feature Review may write the optional `pr.md` alongside its audit when enabled.
 - **Code** may edit implementation files in its approved task scope and may update only its workflow folder's `execution.md` among SDD artifacts; in change mode it also commits the `review.md` marker and, for a confirmed criterion change, edits that one criterion in `spec.md` or `bug.md` (see [change.md](change.md)).
 - **`review.md` marker:** `sdd round --apply` writes the `Pending round: N` first line (and reopens a `complete` review); `review` removes it. Like the index, it is written by the tool, not by hand.
-- **Tool-owned index (`.sdd/index.md`):** written exclusively by `scripts/sdd.py` (`list --apply`, `new --apply`, `state --apply`) and never edited by hand; read only in `backlog`, `spec`, and `bug` triage (**never** in `code` or `review`).
+- **Tool-owned index (`.sdd/index.md`):** written exclusively by `scripts/sdd.py` (`list --apply`, `new --apply`, `state --apply`) and never edited by hand; read only in `spec` and `bug` triage (**never** in `code` or `review`).
 
 Preserve each stage's approval and dependency rules.
 
