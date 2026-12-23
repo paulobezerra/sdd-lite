@@ -38,6 +38,8 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - 90ebb62: docs(009-direct-instruction-risk-gates): approve plan.md
   - 0ae1f65: refactor(T009-04..T009-05): round reports the branch situation and executes the choice, nothing else
   - d4c2d32: docs(T009-07,T009-09): change rules, README, docs page and CLI limits follow the simplified round
+  - 5361344: docs(T009-04,T009-05,T009-07,T009-09): record execution
+  - ec3aef8: fix(T009-01): next free NNN counts other local and origin branches after fetching origin
 - **Changed files:**
   - `.sdd/index.md`
   - `.sdd/specs/009-direct-instruction-risk-gates/execution.md`
@@ -90,6 +92,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | T009-10 | Live run F4 (fresh session, after the user role replaced the recorded line by `Risk triggers: none`; `review 001`; `runs/F4.jsonl`): `Result: changes_requested`, `R-01` `Severity: major` saying the record says `none` while the diff changes the layout of `greetings.csv` (data schema change and public contract change), the recorded earlier line named in the evidence; also `R-02` minor for the gate gap and `P-01` advisory | pass | 0 | |
 | T009-10 | `python3 -m unittest tests/test_sdd.py` (final, 59 tests) and `python3 tools/skill-security-gate.py` after corrections 1, 2 and 4 | pass | 0 | |
 | T009-04, T009-05 | Realignment to the simplified plan (T009-01 needed no change; T009-07 and T009-09 text only): `round` reports `on_base`, the last-round branch and the next round, `continue` merges `origin/<branch>` and the base, `new` is refused when the item is not on the base, any Git failure shows Git's error; removed integration deduction, recreate/`--confirm-recreate`, warnings, spellings and the branch search of `round`. `python3 -m unittest tests/test_sdd.py` (55 tests, was 59) and `python3 tools/skill-security-gate.py` | pass | 0 | |
+| T009-01 | Allocation realigned to the plan: `new` (with `--apply`) runs `git fetch origin` first and the next free `NNN` also counts item folders on every local and `origin` branch; an explicit `--id` found on another branch still names the branch. Test `test_new_writes_relates_to_header_and_refuses_unknown_id` now expects 009 (008 is on another branch). `python3 -m unittest tests/test_sdd.py` (55 tests) and `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
