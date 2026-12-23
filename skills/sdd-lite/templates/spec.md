@@ -9,7 +9,7 @@
 
 ## Origin
 
-<Relative link to the backlog item and its ID (e.g. `[012-slug](../../backlog.md)`), or a short statement of intent.>
+<Relative link to the backlog item (e.g. `[checkout/add-cart](../../backlog/checkout.md#add-cart)`), or a short statement of intent.>
 
 ## Need
 
