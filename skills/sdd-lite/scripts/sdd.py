@@ -1940,6 +1940,213 @@ def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def git_commit_sha(root: Path, ref: str) -> str | None:
+    proc = run_git(root, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])
+    sha = proc.stdout.strip()
+    return sha if proc.returncode == 0 and sha else None
+
+
+def git_file_at(root: Path, ref: str, rel_posix: str) -> str | None:
+    proc = run_git(root, ["show", f"{ref}:{rel_posix}"])
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def highest_round_in(text: str | None) -> int:
+    if text is None:
+        return 0
+    entries = round_entries(text)
+    return max([1] + [number for number, _ in entries])
+
+
+def item_branch_name(folder: Path) -> str:
+    """Branch of the item itself (round 1): the recorded Branch header, else the kind's prefix."""
+    for fname in ("spec.md", "bug.md"):
+        candidate = folder / fname
+        if candidate.is_file():
+            _, fields = parse_header_fields(candidate.read_text(encoding="utf-8"))
+            recorded = fields.get("Branch", "").strip().strip("`").strip()
+            if recorded and not recorded.startswith("<"):
+                return recorded.split()[0].strip("`")
+    prefix = {"specs": "feature", "bugs": "fix", "changes": "change"}.get(folder.parent.name, "feature")
+    return f"{prefix}/{folder.name}"
+
+
+def round_situation(root: Path, raw_target: str) -> dict[str, Any]:
+    """Read-only consultation of the item's rounds and branches (only `git fetch origin` touches Git state)."""
+    context_text = read_project_context(root)
+    base_branch = parse_integration_branch(context_text)
+    try:
+        resolved = resolve_target_path(root, raw_target)
+    except SddError as exc:
+        if "Ambiguous" in str(exc):
+            raise
+        raise SddError(
+            f"{exc} (an item whose folder exists only on an unmerged branch must have that branch checked out first)"
+        ) from exc
+    folder, _ = infer_workflow_folder(root, resolved)
+    if folder.parent.name not in ITEM_DIRS:
+        raise SddError(f"'{raw_target}' is not an item folder under .sdd/specs, .sdd/bugs, or .sdd/changes.")
+    item_name = folder.name
+    ref = raw_target if ITEM_ID_RE.match(raw_target) and folder_matches_id(item_name, raw_target) else item_name
+    own_branch = item_branch_name(folder)
+    exec_rel = (folder / "execution.md").relative_to(root).as_posix()
+
+    git_check = run_git(root, ["rev-parse", "--is-inside-work-tree"])
+    if git_check.returncode != 0 or git_check.stdout.strip() != "true":
+        raise SddError(f"Not a Git repository: {root}")
+
+    warnings: list[dict[str, str]] = []
+
+    def warn(code: str, message: str) -> None:
+        warnings.append({"code": code, "message": message})
+
+    has_origin = run_git(root, ["remote", "get-url", "origin"]).returncode == 0
+    fetched = False
+    if not has_origin:
+        warn("NO_ORIGIN", "No 'origin' remote: only local branches are known; ask the user before using them.")
+    else:
+        fetch = run_git(root, ["fetch", "origin"])
+        fetched = fetch.returncode == 0
+        if not fetched:
+            warn(
+                "ORIGIN_UNREACHABLE",
+                "Could not refresh origin (references may be stale); ask the user before using local copies.",
+            )
+
+    base_ref = f"origin/{base_branch}"
+    if git_commit_sha(root, f"refs/remotes/{base_ref}") is None:
+        if git_commit_sha(root, f"refs/heads/{base_branch}") is None:
+            raise SddError(f"Integration branch not found: {base_ref}")
+        base_ref = base_branch
+        warn("BASE_LOCAL_ONLY", f"'origin/{base_branch}' is unknown: the local '{base_branch}' is used as the base.")
+
+    # Every branch of the item: its own (round 1) and every change/<ref>-r<N>.
+    round_re = re.compile(rf"^change/{re.escape(ref)}-r(\d+)$")
+    names: dict[str, int] = {own_branch: 1}
+    listing = run_git(
+        root,
+        ["for-each-ref", "--format=%(refname)", "refs/heads/change/", "refs/remotes/origin/change/"],
+    )
+    for line in listing.stdout.splitlines():
+        name = re.sub(r"^refs/(?:heads|remotes/origin)/", "", line.strip())
+        match = round_re.match(name)
+        if match:
+            names[name] = int(match.group(1))
+
+    branches: list[dict[str, Any]] = []
+    for name, name_round in sorted(names.items(), key=lambda kv: (kv[1], kv[0])):
+        local = git_commit_sha(root, f"refs/heads/{name}")
+        remote = git_commit_sha(root, f"refs/remotes/origin/{name}")
+        tip_ref = f"origin/{name}" if remote else (name if local else None)
+        entry_round = highest_round_in(git_file_at(root, tip_ref, exec_rel)) if tip_ref else 0
+        branches.append(
+            {
+                "branch": name,
+                "name_round": name_round,
+                "local": local is not None,
+                "origin": remote is not None,
+                "tip_ref": tip_ref,
+                "round": max(name_round, entry_round) if tip_ref else name_round,
+            }
+        )
+
+    base_round = highest_round_in(git_file_at(root, base_ref, exec_rel))
+    existing = [b for b in branches if b["tip_ref"]]
+    last_round = max([1, base_round] + [b["round"] for b in existing])
+    holders = [b for b in existing if b["round"] == last_round]
+    last: dict[str, Any] | None = max(holders, key=lambda b: b["name_round"]) if holders else None
+    if last is not None:
+        last_branch = last["branch"]
+    elif last_round == 1 or len(names) == 1:
+        last_branch = own_branch
+    else:
+        last_branch = f"change/{ref}-r{last_round}"
+    tip_ref = last["tip_ref"] if last else None
+
+    integration = "none"
+    if tip_ref and run_git(root, ["merge-base", "--is-ancestor", tip_ref, base_ref]).returncode == 0:
+        integration = "ancestor"
+    elif base_round >= last_round:
+        integration = "content"
+    integrated = integration != "none"
+
+    ahead = 0
+    if tip_ref:
+        count = run_git(root, ["rev-list", "--count", f"{base_ref}..{tip_ref}"])
+        ahead = int(count.stdout.strip() or 0) if count.returncode == 0 else 0
+
+    if tip_ref is None and not integrated:
+        warn("BRANCH_NOT_FOUND", f"Branch '{last_branch}' is neither integrated nor available anywhere.")
+    if last is not None and last["local"] and not last["origin"] and not integrated:
+        warn("BRANCH_LOCAL_ONLY", f"Branch '{last_branch}' exists only locally; ask the user before using it.")
+    if integration == "content" and ahead > 0:
+        warn(
+            "COMMITS_OUTSIDE_BASE",
+            f"'{last_branch}' holds {ahead} commit(s) outside {base_ref} (squash-merged); "
+            "continuing on it recreates the branch from the base and replaces them.",
+        )
+
+    next_round = last_round + 1
+    if integrated:
+        start_point: str | None = base_ref
+    else:
+        start_point = tip_ref
+    new_name = f"change/{ref}-r{next_round}"
+    new_exists = git_commit_sha(root, f"refs/heads/{new_name}") or git_commit_sha(
+        root, f"refs/remotes/origin/{new_name}"
+    )
+
+    if integration == "content" or tip_ref is None:
+        cont = {
+            "branch": last_branch,
+            "action": "recreate",
+            "needs_confirmation": tip_ref is not None and ahead > 0,
+            "start_point": base_ref,
+        }
+    else:
+        cont = {
+            "branch": last_branch,
+            "action": "update",
+            "needs_confirmation": False,
+            "start_point": tip_ref,
+        }
+
+    return {
+        "item": folder.relative_to(root).as_posix(),
+        "id": ref,
+        "base_branch": base_branch,
+        "base_ref": base_ref,
+        "fetched": fetched,
+        "own_branch": own_branch,
+        "rounds": [
+            {k: b[k] for k in ("branch", "round", "local", "origin")} for b in branches
+        ],
+        "last_round": last_round,
+        "last_branch": last_branch,
+        "integrated": integrated,
+        "integration": integration,
+        "ahead": ahead,
+        "next_round": next_round,
+        "continue": cont,
+        "new_branch": {"name": new_name, "start_point": start_point},
+        "new_branch_exists": bool(new_exists),
+        "warnings": warnings,
+    }
+
+
+def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
+    root = resolve_root(args.root)
+    require_project_files(root)
+    situation = round_situation(root, args.target)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "command": "round",
+        "applied": False,
+        **situation,
+    }
+
+
 def format_text(payload: dict[str, Any]) -> str:
     cmd = payload.get("command")
     if not payload.get("ok"):
@@ -2003,6 +2210,19 @@ def format_text(payload: dict[str, Any]) -> str:
             f"[{mode}] {payload['artifact']}: {payload['from_status']} -> "
             f"{payload['to_status']}{extra}"
         )
+
+    if cmd == "round":
+        new = payload["new_branch"]
+        lines = [
+            f"{payload['item']}: last round {payload['last_round']} on {payload['last_branch']} "
+            f"({'integrated by ' + payload['integration'] if payload['integrated'] else 'not integrated'}, "
+            f"base {payload['base_ref']}, {payload['ahead']} commit(s) ahead)",
+            f"  continue: {payload['continue']['action']} {payload['continue']['branch']}",
+            f"  new: {new['name']} from {new['start_point']}",
+        ]
+        for warn_item in payload.get("warnings", []):
+            lines.append(f"  WARNING [{warn_item['code']}]: {warn_item['message']}")
+        return "\n".join(lines)
 
     if cmd == "evidence":
         mode = "applied" if payload["applied"] else "dry-run"
@@ -2136,6 +2356,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(p_evidence, mutating=True)
 
+    p_round = sub.add_parser(
+        "round",
+        help="Report the branch situation of a delivered item for a new round (fetches origin references only).",
+    )
+    p_round.add_argument("target", help="Item ID or folder path (spec, bug, or change record).")
+    add_common_flags(p_round, mutating=False)
+
     return parser
 
 
@@ -2156,6 +2383,8 @@ def main(argv: list[str] | None = None) -> int:
             payload = cmd_state(args)
         elif command == "evidence":
             payload = cmd_evidence(args)
+        elif command == "round":
+            payload = cmd_round(args)
         else:
             raise SddError(f"Unsupported command: {command}")
     except SddError as exc:

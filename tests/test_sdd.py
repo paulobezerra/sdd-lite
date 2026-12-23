@@ -1677,5 +1677,182 @@ class TestSddChangesAndRounds(unittest.TestCase):
             self.assertFalse(again["changed"])
 
 
+EXECUTION_BODY = (
+    "# Code execution record — 007-old\n\n**ID:** 007-old · **Mode:** direct · **Status:** SUCCESS\n\n"
+    "## References\n\n- **Approved commit:** 1111111\n- **Base commit:** 2222222\n"
+    "- **Delivery commits:** None\n- **Changed files:** None\n\n## Checks\n\n"
+    "## Acceptance criteria\n\n- **Covered:** AC-01\n\n## Spec deviations\n\n- None\n\n"
+    "## Pending items\n\n- None\n"
+)
+
+
+def start_delivered_item(repo: Path, name: str = "007-old") -> Path:
+    """Create the item's own branch with spec + execution.md, committed and pushed."""
+    run_git(repo, "checkout", "-q", "-b", f"feature/{name}")
+    spec = write_spec(repo, name, status="proposed")
+    (spec.parent / "execution.md").write_text(EXECUTION_BODY, encoding="utf-8")
+    run_git(repo, "add", ".")
+    run_git(repo, "commit", "-m", f"feat({name}): deliver")
+    run_git(repo, "push", "-u", "origin", f"feature/{name}")
+    return spec.parent
+
+
+def integrate(repo: Path, branch: str, *, squash: bool) -> None:
+    run_git(repo, "checkout", "-q", "main")
+    if squash:
+        run_git(repo, "merge", "--squash", branch)
+        run_git(repo, "commit", "-m", f"squash {branch}")
+    else:
+        run_git(repo, "merge", "--no-ff", "-m", f"merge {branch}", branch)
+    run_git(repo, "push", "origin", "main")
+
+
+def round_json(repo: Path, *args: str) -> dict:
+    res = run_sdd(repo, "round", *args, "--json")
+    return json.loads(res.stdout)
+
+
+class TestSddRoundConsultation(unittest.TestCase):
+    def _snapshot(self, repo: Path) -> tuple[str, str, str]:
+        return (
+            run_git(repo, "branch", "--show-current").stdout.strip(),
+            run_git(repo, "branch", "--list").stdout,
+            run_git(repo, "status", "--porcelain").stdout,
+        )
+
+    def test_merged_item_is_integrated_by_ancestry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=False)
+            before = self._snapshot(repo)
+            res = run_sdd(repo, "round", "007", "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertTrue(payload["ok"])
+            self.assertFalse(payload["applied"])
+            self.assertTrue(payload["fetched"])
+            self.assertEqual(payload["last_round"], 1)
+            self.assertEqual(payload["last_branch"], "feature/007-old")
+            self.assertTrue(payload["integrated"])
+            self.assertEqual(payload["integration"], "ancestor")
+            self.assertEqual(payload["next_round"], 2)
+            self.assertEqual(payload["new_branch"], {"name": "change/007-r2", "start_point": "origin/main"})
+            self.assertEqual(self._snapshot(repo), before)
+            self.assertIn("feature/007-old", run_sdd(repo, "round", "007").stdout)
+
+    def test_squash_merged_item_is_integrated_by_content_and_flags_outside_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=True)
+            before = self._snapshot(repo)
+            payload = round_json(repo, "007")
+            self.assertTrue(payload["integrated"])
+            self.assertEqual(payload["integration"], "content")
+            self.assertGreater(payload["ahead"], 0)
+            self.assertIn("COMMITS_OUTSIDE_BASE", [w["code"] for w in payload["warnings"]])
+            self.assertEqual(payload["continue"]["action"], "recreate")
+            self.assertTrue(payload["continue"]["needs_confirmation"])
+            self.assertEqual(self._snapshot(repo), before)
+
+    def test_unmerged_branch_is_not_integrated_and_new_round_starts_from_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            payload = round_json(repo, "007")
+            self.assertFalse(payload["integrated"])
+            self.assertEqual(payload["integration"], "none")
+            self.assertEqual(payload["continue"]["action"], "update")
+            self.assertEqual(
+                payload["new_branch"],
+                {"name": "change/007-r2", "start_point": "origin/feature/007-old"},
+            )
+            self.assertEqual(payload["warnings"], [])
+
+    def test_deleted_branch_after_squash_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=True)
+            run_git(repo, "branch", "-D", "feature/007-old")
+            run_git(repo, "push", "origin", "--delete", "feature/007-old")
+            payload = round_json(repo, "007")
+            self.assertTrue(payload["integrated"])
+            self.assertEqual(payload["integration"], "content")
+            self.assertEqual(payload["ahead"], 0)
+            self.assertEqual(payload["continue"], {
+                "branch": "feature/007-old", "action": "recreate", "needs_confirmation": False,
+                "start_point": "origin/main",
+            })
+            self.assertEqual(payload["warnings"], [])
+
+    def test_origin_unreachable_and_missing_origin_warn_without_failing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=False)
+            run_git(repo, "remote", "set-url", "origin", str(Path(tmp) / "gone.git"))
+            payload = round_json(repo, "007")
+            self.assertTrue(payload["ok"])
+            self.assertFalse(payload["fetched"])
+            self.assertIn("ORIGIN_UNREACHABLE", [w["code"] for w in payload["warnings"]])
+            self.assertTrue(payload["integrated"])
+            run_git(repo, "remote", "remove", "origin")
+            payload = round_json(repo, "007")
+            self.assertTrue(payload["ok"])
+            codes = [w["code"] for w in payload["warnings"]]
+            self.assertIn("NO_ORIGIN", codes)
+            self.assertIn("BASE_LOCAL_ONLY", codes)
+            self.assertEqual(payload["base_ref"], "main")
+
+    def test_branch_only_local_warns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            start_delivered_item(repo)
+            run_git(repo, "push", "origin", "--delete", "feature/007-old")
+            payload = round_json(repo, "007")
+            self.assertFalse(payload["integrated"])
+            self.assertIn("BRANCH_LOCAL_ONLY", [w["code"] for w in payload["warnings"]])
+            self.assertEqual(payload["new_branch"]["start_point"], "feature/007-old")
+
+    def test_round_two_outside_base_is_not_integrated_even_though_execution_exists_on_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            folder = start_delivered_item(repo)
+            integrate(repo, "feature/007-old", squash=True)
+            run_git(repo, "checkout", "-q", "-b", "change/007-r2", "origin/main")
+            execution = folder / "execution.md"
+            execution.write_text(execution.read_text(encoding="utf-8") + round_entry(2, "abc1234"), encoding="utf-8")
+            run_git(repo, "add", ".")
+            run_git(repo, "commit", "-m", "fix(007): round 2")
+            run_git(repo, "push", "-u", "origin", "change/007-r2")
+            run_git(repo, "checkout", "-q", "main")
+            payload = round_json(repo, "007")
+            self.assertEqual(payload["last_round"], 2)
+            self.assertEqual(payload["last_branch"], "change/007-r2")
+            self.assertFalse(payload["integrated"])
+            self.assertEqual(payload["next_round"], 3)
+            self.assertEqual(
+                payload["new_branch"],
+                {"name": "change/007-r3", "start_point": "origin/change/007-r2"},
+            )
+            # Once round 2 is squash-merged and its branch deleted, the entry on the base proves it.
+            integrate(repo, "change/007-r2", squash=True)
+            run_git(repo, "branch", "-D", "change/007-r2")
+            run_git(repo, "push", "origin", "--delete", "change/007-r2")
+            done = round_json(repo, "007")
+            self.assertEqual(done["last_round"], 2)
+            self.assertTrue(done["integrated"])
+            self.assertEqual(done["next_round"], 3)
+
+    def test_round_requires_a_known_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            res = run_sdd(repo, "round", "404", "--json")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertFalse(json.loads(res.stdout)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()
