@@ -1,0 +1,60 @@
+# Change mode (instruction as the contract)
+
+Conditional guideline, read by `code` and `review` **only** when the target is a change record or a round. Never read it for spec or bug runs. It holds every rule of the mode; `code.md`, `review.md`, and `SKILL.md` only point here.
+
+The contract is the user's instruction, recorded in `execution.md`. No spec, plan, bug, or approval is created for it. Only the five risk triggers stop the agent, never size: for an explicit `code` instruction the agent may say a change is large, and proceeds.
+
+## 1. Which path
+
+- `code "<instruction>"`, or `code <ID> "<instruction>"` where `<ID>` matches no item: a **change record** under `.sdd/changes/<ID>[-<slug>]/` (`<ID>` and the slug are optional; the next free `NNN` is used when none is given).
+- `code <ID> "<instruction>"` where `<ID>` is a delivered item (spec, bug, or change record): a **round** in that item's folder. The new round appends an entry to its `execution.md` and `review.md`.
+- The kind of item is never deduced from the ID (`BUG-45` is just an ID). `sdd` looks the ID up in specs, bugs, and changes. When it reports more than one folder, ask which item it is (see section 3) and pass `sdd` the chosen folder path.
+- Task IDs use the ID in place of `NNN`: `T<ID>-XX`, `B<ID>-XX`. A change record or round has no tasks; the `## Checks` column `Task` holds the `I-NN` item.
+
+## 2. Risk gate (before any file, branch, or record is created)
+
+Read the instruction and the affected code first. The five triggers are: external library swap, data schema change, public contract change, security, and irreversible operation.
+
+- **No trigger:** proceed directly. Record `**Risk triggers:** none`.
+- **A trigger:** give **one** emphatic warning, before any change (no file, branch, or record creation), naming each trigger hit, what can break, and who is affected. Offer three choices, the recommended one first with one line of justification (for example *open the spec* for an irreversible operation or a security change; *follow without a spec* for a low-impact contract change):
+  1. **Follow without a spec:** implement it and record `<trigger> — user chose to proceed` in the `Risk triggers` line.
+  2. **Open the spec now:** this choice is the explicit request to run `spec`. Read `commands/spec.md` (the only case where `code` reads another stage's command file), generate the spec from the instruction reusing the analysis already done, create it with `sdd new spec`, add `--relates-to <ID>` when the instruction pointed to an item, and stop at the finished spec waiting for approval. Do not continue into `code`.
+  3. **Skip that part:** leave it out, list it as not done in `## Pending items`, and record `<trigger> — skipped` in the `Risk triggers` line.
+- **Mixed instruction:** one warning naming only the risky parts. The user decides on those; the other parts proceed with no question. When the choice is to open the spec, finish the parts without risk first and only then open the spec, on its own branch via `sdd new spec`.
+- **Trigger found during implementation:** the same warning before that part. Work already done without risk stands.
+
+## 3. Questions
+
+All questions needed before starting come in **one batch** on the agent's own question screen: options to choose, room for another answer, and the recommended option first and marked. An agent without that screen shows the same options numbered in text and waits. Never ask what the instruction already states. No agent-specific feature is required.
+
+The batch holds, when they apply: the risk choice (section 2), the branch choice (section 5), and the criterion question (section 6). The question that picks the item folder when `sdd` reports an ID matching more than one folder comes first, since it decides which item the rest refers to.
+
+## 4. Change record (no reference item)
+
+1. After the risk answers, run `python3 <skill-dir>/scripts/sdd.py new change [<slug>] [--id <ID>] --apply`. It creates `change/<ID>[-<slug>]` and `.sdd/changes/<ID>[-<slug>]/execution.md`.
+2. Fill `## Instruction` in that `execution.md`: the verbatim instruction as `- **I-NN:** <text> · Expected: <observable result> · Check: <what proves it>` items, and the `**Risk triggers:**` line. `python3 <skill-dir>/scripts/sdd.py check <target> --stage code` fails while no item is filled.
+3. Implement directly (`Mode: direct`), following `commands/code.md` sections 4 to 6: red test first for new behavior, the project's applicable gate recorded in `## Checks` with its real result, `D-NN` decisions in `## Spec deviations`. The declared write paths are the files the instruction names or implies; record how they were derived as a `D-NN`.
+4. Run `sdd.py evidence <target> --apply`, then commit the implementation as `<type>(<ID>): <summary>` and `execution.md` (with the record it was created in) as `docs(<ID>): record execution`. Never push. A change record has no artifact to approve (`sdd.py state` refuses it); the user's instruction and the risk answers are its confirmation.
+
+## 5. Round on a delivered item
+
+1. Run `sdd.py check <target> --stage code --round --json`. Approval-validation failures (older format, `Approved commit` lost to a squash merge) come as `warnings` with exit code 0: tell the user, record it in the round entry, and proceed with no new approval. `blocked` and `cancelled` still stop.
+2. Run `sdd.py round <target>` (it fetches `origin` references only). Show the situation with a recommendation: the last round, whether it is integrated, and the branch each choice would use. Ask the branch question in the batch: **continue** on the last round's branch, or **new** `change/<ID>-r<N>` (from `origin/<base>` when the last round is integrated, otherwise from the branch holding it). The text of the question must warn that **continue on a deleted or squash-merged branch recreates it from the base and may replace commits**, and say which. When the tool warns that a branch is only local or `origin` is unreachable, ask before using the local copy.
+3. Run `sdd.py round <target> --branch <continue|new> --apply`. Add `--confirm-recreate` only after the user answered the branch question knowing that commits would be replaced. On a merge conflict the tool aborts and leaves the branch as it was: report it and stop. The same call writes `Pending round: N` at the top of the item's `review.md` (a `complete` review becomes `open`; `corrections pending` keeps its status and corrections); commit it together with `execution.md`.
+4. Append one dated entry at the end of the item's `execution.md`, headed `## Round N — YYYY-MM-DD`, with the `I-NN` items, the `**Risk triggers:**` line, `**Base commit:**` (the short `HEAD` when the round starts), the branch used, any approval warning from step 1, and the error-fix classification or criterion change of section 6. Earlier rounds stay below as history.
+5. Implement as in section 4, then run `sdd.py evidence <target> --apply` (it derives the round's commits as `Base commit..HEAD` and keeps earlier evidence) and `sdd.py check <target> --stage code`. Commit `execution.md` and `review.md` as `docs(<ID>): record round N`.
+
+## 6. Instruction against an acceptance criterion
+
+- **Error fix** (the instruction fixes behavior against an existing criterion without changing it): proceed with no question. The round entry names the criterion (`AC-XX`) and says it is an error fix, so `review` can audit the classification.
+- **Criterion change** (the instruction changes an acceptance criterion): before changing any file, ask once which criterion changes and how (not asked again when the instruction states it). The user's confirmation is the approval. Then:
+  1. Revert the item with `sdd.py state <target> proposed --apply` (spec) or `sdd.py state <target> open --apply` (bug). Never edit `Status` or `Approved commit` by hand.
+  2. Update only that criterion in `spec.md` or `bug.md`.
+  3. Fix refusals from `sdd.py check <target> --stage code` that are format only (for example a missing `Branch` field, or `None` between backticks in `Open decisions`) without changing content. A refusal of content, such as a decision really open, stops the agent to ask.
+  4. Run `sdd.py state <target> approved --apply` (a new `C1 → C2` pair).
+  5. Record in the round entry what changed, why, what format fixes were made, and the previous `Approved commit`.
+- An instruction that hits a risk trigger still gets the warning first (section 2).
+
+## 7. Boundaries
+
+Code may edit `spec.md` or `bug.md` only in the criterion path above, and `review.md` is written only by `sdd` (the `Pending round:` marker) and by `review`. Everything else follows `commands/code.md`: local commits only, never push, no `.sdd/index.md` read, no per-task review.

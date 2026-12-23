@@ -12,6 +12,8 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 
 <!-- Change records and rounds only. One "- **I-NN:**" item per line; an unfilled item fails `sdd check`. -->
 
+<!-- Round entry on a delivered item, appended at the end of this file: "## Round N — YYYY-MM-DD", then the I-NN items, "**Risk triggers:**", "**Base commit:**", the branch, and notes (rules in guidelines/change.md). -->
+
 - **I-01:** <verbatim instruction> · Expected: <observable result> · Check: <command or manual check>
 
 **Risk triggers:** none | <trigger> — user chose to proceed | <trigger> — skipped, see Pending items
