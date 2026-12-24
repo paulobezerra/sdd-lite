@@ -26,6 +26,8 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - 4136be2: docs(010-backlog-by-front): approve spec.md
   - 09f4577: fix(R-01): keep later items and prose out of the front parser's way (R-01, R-02)
   - d64a673: fix(R-03): name backlog in the skill description
+  - 516a9f8: docs(R-01,R-02,R-03): record execution
+  - 496b1f8: docs(R-05): say where the Key line goes and discourage hand edits
 - **Changed files:**
   - `.sdd/specs/010-backlog-by-front/execution.md`
   - `.sdd/specs/010-backlog-by-front/review.md`
@@ -73,6 +75,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | R-01, R-02 | `python3 -m unittest tests/test_sdd.py` (82 tests) | pass | 0 | |
 | R-01, R-02 | throwaway-repo `sdd backlog p` with inline `<!--`, unclosed fence, and prose field lines | pass | 0 | |
 | R-01, R-02, R-03 | `python3 tools/skill-security-gate.py` | pass | 0 | |
+| R-05 | search of `README.md` and `docs/index.html` for the `Key` position and the hand-edit warning; diff review | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -89,6 +92,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-06 — A code fence or HTML comment hides headings only when it is closed; inline code never opens a comment, and a later opener (a fence with an info string, or another `<!--`) means the first one was never closed. Basis: R-01. Reason: an unterminated block must not hide items. Known limit: two bare fences, one left open in an item and one in a later item, still pair, as they also render. Alternatives: never skip blocks.
 - D-07 — R-01 and R-02 share one commit, scoped `fix(R-01)`. Basis: R-01, R-02. Reason: both are the same function and test class. Alternatives: split the hunks by hand.
 - D-08 — R-04 needed no change: the backlog file was committed in c50de7f. Basis: R-04.
+- D-09 — `docs/index.html` got the same text as the README, and both strongly discourage editing a front by hand (user's request on 2026-12-24). Basis: R-05. Reason: the docs stay aligned, and no static validator of the backlog exists. Alternatives: README only.
 
 ## Pending items
 
