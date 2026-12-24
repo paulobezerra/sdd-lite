@@ -30,11 +30,9 @@
 
 ## Optional SDD artifacts
 
-- **Project backlog:** <enabled | disabled | unresolved>
-- **Backlog path:** <project-relative path when enabled; preserve a previously recorded path when disabled>
 - **Feature PR drafts:** <enabled | disabled | unresolved>
 
-<Init resolves each preference independently and saves each answer immediately. Keep section headings, preference keys, and status values (`enabled | disabled | unresolved`) fixed in English; write any explanatory prose in the project's configured artifact language. Omit an unknown backlog path rather than inventing one. A missing preference or unresolved value is not a decline. Feature Review owns enabled PR drafts; Init never creates one.>
+<Init resolves the preference and saves the answer immediately. Keep section headings, preference keys, and status values (`enabled | disabled | unresolved`) fixed in English; write any explanatory prose in the project's configured artifact language. A missing preference or unresolved value is not a decline. Feature Review owns enabled PR drafts; Init never creates one.>
 
 ## Conventions
 

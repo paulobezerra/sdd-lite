@@ -2,6 +2,7 @@
 
 **ID:** NNN-name · **Status:** open | approved | blocked | cancelled · **Date:** YYYY-MM-DD
 **Branch:** `fix/NNN-name` <record the effective local branch>.
+**Origin:** <backlog item link> <!-- include only when created from a backlog item -->
 **Approved commit:** <C1-short-sha> <!-- include only when Status is approved -->
 **Blocked:** <reason> · **Return to:** <spec | plan | bug | code | review> <!-- include only when Status is blocked; remove on resume -->
 

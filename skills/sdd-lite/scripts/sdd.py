@@ -26,13 +26,15 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 NNN_RE = re.compile(r"^\d{3}$")
 FOLDER_NNN_RE = re.compile(r"^(\d{3})(?:-|$)")
 ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
-BACKLOG_ID_RE = re.compile(r"(?:^|[\s\[*|(`])(\d{3})-[a-z0-9]")
+FRONT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+CODE_SPAN_RE = re.compile(r"(`+).*?\1")
+FRONT_HEADING_RE = re.compile(r"^\s*#{2,3}(?!#)")
+ITEM_KEY_RE = re.compile(r"^\s*[-*]\s+\*\*Key:\*\*(.*)$")
+ITEM_ID_LINE_RE = re.compile(r"^\s*[-*]\s+\*\*ID:\*\*(.*)$")
+ORIGIN_ITEM_RE = re.compile(r"\.\./\.\./backlog/([a-z0-9][a-z0-9_-]*)\.md#([a-z0-9-]+)")
 REF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 INTEGRATION_BRANCH_RE = re.compile(r"`origin/([A-Za-z0-9._/-]+)`")
-BACKLOG_PATH_RE = re.compile(
-    r"(?:backlog(?:\s+path)?|active\s+backlog)[^`\n]*`([^`\n]+\.md)`",
-    re.IGNORECASE,
-)
 TITLE_RE = re.compile(r"^#\s+(?:(?:SPEC|BUG|PLAN)\s+[—-]\s+)?(.+?)\s*$")
 FIELD_RE = re.compile(r"\*\*([A-Za-z][A-Za-z0-9 -]*):\*\*\s*([^·\n]+)")
 FRONT_LINK_RE = re.compile(r"backlog/([a-z0-9][a-z0-9_-]*)\.md", re.IGNORECASE)
@@ -126,11 +128,21 @@ TEMPLATE_DATE = "YYYY-MM-DD"
 TEMPLATE_MODE_STATUS = "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS"
 TEMPLATE_APPROVED_COMMIT = "<C1-short-sha from spec.md, plan.md, or bug.md>"
 TEMPLATE_BASE_COMMIT = "<short-sha before the first Code run>"
-TEMPLATE_DROPPED_PREFIXES = ("**Approved commit:** <C1-short-sha>", "**Blocked:** <reason>")
+TEMPLATE_SPEC_ORIGIN = "<Relative link to the backlog item"
+TEMPLATE_BUG_ORIGIN = "**Origin:** <backlog item link>"
+TEMPLATE_DROPPED_PREFIXES = ("**Approved commit:** <C1-short-sha>", "**Blocked:** <reason>", TEMPLATE_BUG_ORIGIN)
 
 
 class SddError(Exception):
     """Deterministic validation, safety, or precondition failure."""
+
+
+class FrontError(SddError):
+    """An invalid backlog front: carries one error per line, the same ones `check` reports."""
+
+    def __init__(self, errors: list[dict[str, Any]]) -> None:
+        super().__init__("Invalid backlog front.")
+        self.errors = errors
 
 
 @dataclass(frozen=True)
@@ -409,20 +421,26 @@ def id_in_use(root: Path, item_id: str) -> bool:
     return any(folder_matches_id(f.name, item_id) for f in list_item_folders(root))
 
 
-def branch_item_folders(root: Path) -> list[dict[str, str]]:
-    """Item folders (`.sdd/specs|bugs|changes/<name>`) on every local and origin branch (known references only)."""
+def known_refs(root: Path) -> list[tuple[str, str]]:
+    """(branch name, ref) of every local and origin branch (known references only, no fetch)."""
     listing = run_git(root, ["for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/origin/"])
-    found: dict[tuple[str, str], dict[str, str]] = {}
-    seen: set[str] = set()
+    refs: list[tuple[str, str]] = []
     for line in listing.stdout.splitlines():
         name = re.sub(r"^refs/(?:heads|remotes/origin)/", "", line.strip())
-        if not name or name == "HEAD" or name in seen:
+        if not name or name == "HEAD":
             continue
-        seen.add(name)
         try:
             ref = validate_ref_name(f"origin/{name}" if line.strip().startswith("refs/remotes/") else name)
         except SddError:
             continue
+        refs.append((name, ref))
+    return refs
+
+
+def branch_item_folders(root: Path) -> list[dict[str, str]]:
+    """Item folders (`.sdd/specs|bugs|changes/<name>`) on every local and origin branch (known references only)."""
+    found: dict[tuple[str, str], dict[str, str]] = {}
+    for name, ref in known_refs(root):
         tree = run_git(root, ["ls-tree", "--name-only", ref, ".sdd/specs/", ".sdd/bugs/", ".sdd/changes/"])
         for path in tree.stdout.splitlines() if tree.returncode == 0 else []:
             found[(name, path.strip())] = {"branch": name, "folder": path.strip()}
@@ -442,7 +460,7 @@ def describe_branches(found: list[dict[str, str]]) -> str:
     return "; ".join(f"{entry['folder']} on branch '{entry['branch']}'" for entry in found)
 
 
-def collect_used_ids(root: Path, context_text: str) -> set[int]:
+def collect_used_ids(root: Path) -> set[int]:
     used: set[int] = set()
     for entry in branch_item_folders(root):
         m = FOLDER_NNN_RE.match(entry["folder"].rsplit("/", 1)[-1])
@@ -452,34 +470,6 @@ def collect_used_ids(root: Path, context_text: str) -> set[int]:
         m = FOLDER_NNN_RE.match(folder.name)
         if m:
             used.add(int(m.group(1)))
-
-    # Inspect enabled backlog file(s): documented path, default .sdd/backlog.md, and .sdd/backlog/*.md.
-    backlog_candidates: list[Path] = []
-    for match in BACKLOG_PATH_RE.finditer(context_text):
-        raw_rel = match.group(1).strip()
-        if raw_rel:
-            backlog_candidates.append(root / raw_rel)
-    backlog_candidates.append(root / ".sdd" / "backlog.md")
-
-    backlog_dir = root / ".sdd" / "backlog"
-    if present(backlog_dir):
-        resolved_bdir = ensure_within_root(root, backlog_dir)
-        if resolved_bdir.is_dir():
-            for md in sorted(resolved_bdir.glob("*.md")):
-                backlog_candidates.append(md)
-
-    seen_files: set[Path] = set()
-    for candidate in backlog_candidates:
-        if not present(candidate):
-            continue
-        resolved = ensure_within_root(root, candidate)
-        if resolved in seen_files or not resolved.is_file():
-            continue
-        seen_files.add(resolved)
-        text = resolved.read_text(encoding="utf-8")
-        for line in text.splitlines():
-            for match in BACKLOG_ID_RE.finditer(line):
-                used.add(int(match.group(1)))
 
     return used
 
@@ -496,8 +486,16 @@ def status_placeholder(artifact_kind: str) -> str:
     return "**Status:** " + " | ".join(CONTRACT_STATUS_ORDER[artifact_kind])
 
 
-def render_new_artifact(kind: str, item_id: str, branch: str, title: str) -> str:
+def render_new_artifact(kind: str, item_id: str, branch: str, title: str, origin: str | None = None) -> str:
     text = read_template(KINDS[kind].artifact)
+    if origin:
+        marker = TEMPLATE_SPEC_ORIGIN if kind == "spec" else TEMPLATE_BUG_ORIGIN
+        lines = text.splitlines()
+        at = next((idx for idx, line in enumerate(lines) if line.startswith(marker)), None)
+        if at is None:
+            raise SddError(f"Template {KINDS[kind].artifact} is missing its origin marker '{marker}'.")
+        lines[at] = origin if kind == "spec" else f"**Origin:** {origin}"
+        text = "\n".join(lines) + "\n"
     today = datetime.date.today().isoformat()
 
     for short_title in TEMPLATE_SHORT_TITLES:
@@ -522,6 +520,283 @@ def insert_header_line(text: str, line: str) -> str:
                 lines.insert(idx + 1, line)
                 return "\n".join(lines) + "\n"
     raise SddError("Could not locate a header line to place 'Relates to'.")
+
+
+def front_rel(front: str) -> str:
+    return f".sdd/backlog/{front}.md"
+
+
+def front_path(root: Path, front: str) -> Path:
+    return ensure_within_root(root, root / front_rel(front))
+
+
+def read_front(path: Path) -> str | None:
+    """A front file's text with its line endings untouched, or None when absent."""
+    return path.read_bytes().decode("utf-8") if path.is_file() else None
+
+
+def scan_blocks(lines: list[str]) -> tuple[set[int], list[tuple[int, str]]]:
+    """Lines that start inside a code fence or HTML comment, and the (line index, kind) of one never closed."""
+    inside: set[int] = set()
+    fence: str | None = None
+    comment = False
+    opened = 0
+    for idx, line in enumerate(lines):
+        if fence:
+            inside.add(idx)
+            other = FENCE_RE.match(line)
+            if other and other.group(1).startswith(fence) and not other.group(2).strip():
+                fence = None
+            continue
+        if comment:
+            inside.add(idx)
+            if "-->" not in line:
+                continue
+            comment, line = False, line.split("-->", 1)[1]
+        else:
+            mark = FENCE_RE.match(line)
+            # Backticks after a backtick fence make it inline code, not a fence.
+            if mark and not (mark.group(1).startswith("`") and "`" in mark.group(2)):
+                fence, opened = mark.group(1), idx
+                continue
+        bare = CODE_SPAN_RE.sub("", line)
+        if bare.rfind("<!--") >= 0 and bare.find("-->", bare.rfind("<!--") + 4) < 0:
+            comment, opened = True, idx
+    unclosed = [(opened, "code block" if fence else "HTML comment")] if fence or comment else []
+    return inside, unclosed
+
+
+def front_errors(text: str) -> list[tuple[int, str]]:
+    """(line, reason) of every structural problem of a front file. The prose is never judged."""
+    lines = text.removeprefix("\ufeff").splitlines()
+    inside, unclosed = scan_blocks(lines)
+    errors = [(idx + 1, f"{kind} is never closed.") for idx, kind in unclosed]
+    first = next((line for line in lines if line.strip()), "")
+    if not re.match(r"#\s+\S", first):
+        errors.append((1, "missing the '# <title>' heading on the first line."))
+    sections: dict[str, int] = {}
+    objective: list[str] = []
+    names: set[str] = set()
+    owners: dict[str, str] = {}
+    section = name = None
+    fields: set[str] = set()
+    under_title = False
+    for idx, line in enumerate(lines):
+        number, heading = idx + 1, line.rstrip()
+        if FRONT_HEADING_RE.match(line):
+            under_title = False
+            if idx in inside:
+                errors.append((number, "'##' or '###' line inside a code block or HTML comment."))
+            elif heading in ("## Objective", "## Items") and heading[3:] not in sections and "Items" not in sections:
+                section = heading[3:]
+                sections[section] = number
+            elif heading.startswith("### ") and section == "Items":
+                name, fields, under_title = heading[4:].strip(), set(), True
+                if not SLUG_RE.match(name):
+                    errors.append((number, f"item name '{name}' is not lowercase kebab-case."))
+                if name in names:
+                    errors.append((number, f"item name '{name}' is repeated."))
+                names.add(name)
+            else:
+                errors.append(
+                    (number, f"'{heading.strip()}' is neither a template section ('## Objective', '## Items') nor an item title.")
+                )
+            continue
+        if section == "Objective":
+            objective.append(line)
+        key, item_id = ITEM_KEY_RE.match(line), ITEM_ID_LINE_RE.match(line)
+        match = key or item_id
+        if not match:
+            if line.strip() or fields:
+                under_title = False
+            continue
+        field, value = "Key" if key else "ID", match.group(1).strip()
+        if not under_title:
+            errors.append((number, f"'{field}' line is not directly under an item title."))
+        elif not value:
+            errors.append((number, f"'{field}' is empty."))
+        elif not ITEM_ID_RE.match(value) or ".." in value:
+            errors.append((number, f"'{field}' value '{value}' is invalid: use 1 to 16 letters, digits, '_', '-' or '.'."))
+        elif field in fields:
+            errors.append((number, f"item '{name}' has more than one '{field}' line."))
+        elif owners.setdefault(value, name) != name:
+            errors.append((number, f"'{field}' value '{value}' is already used by item '{owners[value]}'."))
+        fields.add(field)
+    if "Objective" not in sections:
+        errors.append((1, "missing the '## Objective' section."))
+    elif not strip_html_comments("\n".join(objective)).strip():
+        errors.append((sections["Objective"], "'## Objective' is empty."))
+    if "Items" not in sections:
+        errors.append((1, "missing the '## Items' section."))
+    return sorted(errors)
+
+
+def front_file_errors(path: Path, rel: str) -> list[dict[str, Any]]:
+    """The structural errors of one front file in the working tree, ready for a payload."""
+    try:
+        found = front_errors(read_front(path) or "")
+    except UnicodeDecodeError as exc:
+        found = [(exc.object[: exc.start].count(b"\n") + 1, "the file is not valid UTF-8.")]
+    return [{"code": "FRONT_INVALID", "artifact": rel, "line": line, "message": f"line {line}: {why}"} for line, why in found]
+
+
+def require_valid_fronts(root: Path, fronts: list[str]) -> None:
+    """Refuse, before any side effect, when one of these fronts exists here and is invalid."""
+    errors: list[dict[str, Any]] = []
+    for front in fronts:
+        path = front_path(root, front)
+        if path.is_file():
+            errors += front_file_errors(path, front_rel(front))
+    if errors:
+        raise FrontError(errors)
+
+
+def front_items(text: str) -> list[dict[str, Any]]:
+    """Items of a front: each `### <name>` block after `## Items` (all of them without that heading).
+
+    `Key` and `ID` are read only from the field lines directly under the heading; the rest is free text.
+    """
+    lines = text.splitlines()
+    headings = [(idx, line.rstrip()) for idx, line in enumerate(lines) if re.match(r"#{1,3}\s", line)]
+    start = next((idx for idx, line in headings if line == "## Items"), -1)
+    items: list[dict[str, Any]] = []
+    for position, (idx, heading) in enumerate(headings):
+        if idx <= start or not heading.startswith("### "):
+            continue
+        end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
+        item: dict[str, Any] = {"name": heading[4:].strip(), "line": idx, "key": None, "key_line": None, "id": None, "id_line": None}
+        for at in range(idx + 1, end):
+            if not lines[at].strip():
+                if item["key"] or item["id"]:
+                    break
+                continue
+            key, item_id = ITEM_KEY_RE.match(lines[at]), ITEM_ID_LINE_RE.match(lines[at])
+            match = key or item_id
+            if not match:
+                break
+            field, value = "key" if key else "id", match.group(1).strip()
+            if value and not item[field]:
+                item[field], item[f"{field}_line"] = value, at
+        items.append(item)
+    return items
+
+
+def find_front_item(text: str, name: str) -> dict[str, Any] | None:
+    return next((item for item in front_items(text) if item["name"] == name), None)
+
+
+def add_item_id(text: str, item: dict[str, Any], item_id: str) -> str:
+    """Insert the one `ID` line (after `Key`, else after the heading); every other byte stays."""
+    lines = text.splitlines(keepends=True)
+    at = item["line"] if item["key_line"] is None else item["key_line"]
+    eol = "\r\n" if "\r\n" in text else "\n"
+    if not lines[at].endswith(("\n", "\r")):
+        lines[at] += eol
+    lines.insert(at + 1, f"- **ID:** {item_id}{eol}")
+    return "".join(lines)
+
+
+def resolve_backlog_item(root: Path, raw: str, base_branch: str) -> dict[str, Any]:
+    """The item `<front>/<item>` as the new branch will carry it; refuses before any side effect."""
+    front, _, name = raw.strip().partition("/")
+    if not FRONT_NAME_RE.match(front) or not SLUG_RE.match(name):
+        raise SddError(f"--from-backlog takes <front>/<item> in lowercase kebab-case, not '{raw}'.")
+    rel = front_rel(front)
+    worktree = read_front(front_path(root, front))
+    base = git_file_at(root, f"origin/{base_branch}", rel)
+    # Uncommitted edits travel to the new branch; a clean file is replaced by the base version.
+    dirty = git_output(run_git(root, ["status", "--porcelain", "--", rel]), f"check git status for {rel}")
+    effective = worktree if dirty else base
+    if effective is None and worktree is None:
+        raise SddError(f"Unknown front '{front}': no {rel}.")
+    item = find_front_item(effective, name) if effective is not None else None
+    base_item = find_front_item(base, name) if base is not None else None
+    local_item = find_front_item(worktree, name) if worktree is not None else None
+    if not (item or base_item or local_item):
+        raise SddError(f"Unknown item '{name}' in {rel}.")
+    for found in (local_item, base_item):
+        if found and found["id"]:
+            raise SddError(f"Item '{front}/{name}' already has an ID: {found['id']}.")
+    for _, ref in known_refs(root):
+        text = git_file_at(root, ref, rel)
+        recorded = [entry["id"] for entry in front_items(text or "") if entry["name"] == name and entry["id"]]
+        if recorded:
+            raise SddError(f"Item '{front}/{name}' already has an ID on branch '{ref}': {recorded[0]}.")
+    if not (item and base_item):
+        raise SddError(f"Item '{name}' is not in the front file on origin/{base_branch}; put the front there first.")
+    taken = {value for entry in front_items(effective) for value in (entry["key"], entry["id"]) if value}
+    return {"front": front, "name": name, "key": item["key"], "taken": taken}
+
+
+def write_item_id(root: Path, front: str, name: str, item_id: str) -> None:
+    path = front_path(root, front)
+    text = read_front(path)
+    item = find_front_item(text, name) if text is not None else None
+    if text is None or item is None:
+        raise SddError(f"Item '{name}' could not be located in {front_rel(front)}; its ID line was not written.")
+    path.write_bytes(add_item_id(text, item, item_id).encode("utf-8"))
+
+
+def item_state(root: Path, base_branch: str, name: str, ids: list[str], folders: set[str]) -> tuple[str | None, str]:
+    """(ID, state) of an item: `folders` are every item folder known in the working tree or on a branch."""
+    if not ids:
+        return None, "no spec or bug"
+    in_progress = None
+    for item_id in ids:
+        for subdir in (KINDS["spec"].subdir, KINDS["bug"].subdir):
+            folder = f".sdd/{subdir}/{item_id}-{name}"
+            if folder not in folders:
+                continue
+            review = git_file_at(root, f"origin/{base_branch}", f"{folder}/review.md")
+            if review is not None and parse_header_fields(review)[1].get("Result") == "pass":
+                return item_id, "delivered"
+            in_progress = in_progress or item_id
+    return (in_progress, "in progress") if in_progress else (ids[0], "missing")
+
+
+def cmd_backlog(args: argparse.Namespace) -> dict[str, Any]:
+    """Read-only front view: no write and no fetch, known references only."""
+    root = resolve_root(args.root)
+    context_text = read_project_context(root)
+    base_branch = resolve_base_branch(context_text, args.base)
+    ensure_git_repo(root)
+
+    if args.front is not None:
+        if not FRONT_NAME_RE.match(args.front) or not front_path(root, args.front).is_file():
+            raise SddError(f"Unknown front '{args.front}': no {front_rel(args.front)}.")
+        names = [args.front]
+    else:
+        backlog_dir = root / ".sdd" / "backlog"
+        names = sorted(p.stem for p in backlog_dir.glob("*.md") if FRONT_NAME_RE.match(p.stem)) if present(backlog_dir) else []
+    require_valid_fronts(root, names)
+
+    folders = {entry["folder"] for entry in branch_item_folders(root)}
+    folders.update(folder.relative_to(root.resolve()).as_posix() for folder in list_item_folders(root))
+    refs = known_refs(root)
+
+    fronts: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for front in names:
+        rel = front_rel(front)
+        recorded: dict[str, list[str]] = {}
+        for _, ref in refs:
+            for entry in front_items(git_file_at(root, ref, rel) or ""):
+                if entry["id"]:
+                    recorded.setdefault(entry["name"], []).append(entry["id"])
+        items: list[dict[str, Any]] = []
+        for entry in front_items(read_front(front_path(root, front)) or ""):
+            own = [entry["id"]] if entry["id"] else []
+            ids = list(dict.fromkeys(own + recorded.get(entry["name"], [])))
+            item_id, state = item_state(root, base_branch, entry["name"], ids, folders)
+            if state == "missing":
+                warnings.append(f"{front}/{entry['name']}: ID {item_id} has no spec or bug folder anywhere.")
+            items.append({"name": entry["name"], "key": entry["key"], "id": item_id, "state": state})
+        finished = bool(items) and all(item["state"] == "delivered" for item in items)
+        fronts.append({"front": front, "state": "finished" if finished else "active", "items": items})
+
+    if args.front is not None:
+        return make_payload("backlog", warnings=warnings, **fronts[0])
+    return make_payload("backlog", warnings=warnings, fronts=[{**entry, "items": len(entry["items"])} for entry in fronts])
 
 
 def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
@@ -559,10 +834,11 @@ def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def allocate_item_id(root: Path, context_text: str, explicit_id: str | None) -> str:
-    """The explicit ID (validated, never reformatted) or the next free `NNN`."""
-    used_ids = collect_used_ids(root, context_text)
+def allocate_item_id(root: Path, explicit_id: str | None, taken: set[str] = frozenset()) -> str:
+    """The explicit ID (validated, never reformatted) or the next free `NNN` not in `taken`."""
+    used_ids = collect_used_ids(root)
     if explicit_id is None:
+        used_ids |= {int(value) for value in taken if NNN_RE.match(value)}
         return f"{max(used_ids, default=0) + 1:03d}"
     raw_id = validate_item_id(explicit_id.strip())
     if id_in_use(root, raw_id):
@@ -588,7 +864,7 @@ def parse_related_ids(root: Path, raw: str | None) -> list[str]:
     return related_ids
 
 
-def scaffold_item(kind: str, folder: Path, artifact: Path, item_id: str, branch: str, title: str, relates: list[str], custom_branch: bool, root: Path) -> None:
+def scaffold_item(kind: str, folder: Path, artifact: Path, item_id: str, branch: str, title: str, relates: list[str], custom_branch: bool, root: Path, origin: str | None = None) -> None:
     """Write the item's first file; a branch name off the default pattern is recorded in its header."""
     folder.mkdir(parents=True, exist_ok=False)
     if kind == "change":
@@ -596,7 +872,7 @@ def scaffold_item(kind: str, folder: Path, artifact: Path, item_id: str, branch:
         if custom_branch:
             content = insert_header_line(content, f"**Branch:** `{branch}`")
     else:
-        content = render_new_artifact(kind, item_id, branch, title)
+        content = render_new_artifact(kind, item_id, branch, title, origin)
     if relates:
         content = insert_header_line(content, f"**Relates to:** {', '.join(relates)}")
     artifact.write_text(content, encoding="utf-8")
@@ -608,7 +884,10 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     kind = args.kind
     item_kind = KINDS[kind]
     slug = args.slug.strip() if args.slug else ""
-    if not slug and kind != "change":
+    from_backlog = args.from_backlog
+    if from_backlog is not None and (kind == "change" or slug or args.id is not None):
+        raise SddError("--from-backlog is only for 'new spec|bug' and takes neither a slug nor --id.")
+    if not slug and kind != "change" and from_backlog is None:
         raise SddError(f"A slug is required for 'new {kind}'.")
     if slug and not SLUG_RE.match(slug):
         raise SddError(
@@ -618,11 +897,22 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     context_text = read_project_context(root)
     base_branch = resolve_base_branch(context_text, args.base)
     ensure_git_repo(root)
+    if from_backlog is not None:
+        front_name = from_backlog.strip().partition("/")[0]
+        if FRONT_NAME_RE.match(front_name):
+            require_valid_fronts(root, [front_name])
 
     if args.apply:
         git_output(run_git(root, ["fetch", "origin"]), "refresh origin")
 
-    base_id = allocate_item_id(root, context_text, args.id)
+    backlog_item = resolve_backlog_item(root, from_backlog, base_branch) if from_backlog is not None else None
+    explicit_id, origin = args.id, None
+    if backlog_item:
+        slug, explicit_id = backlog_item["name"], backlog_item["key"]
+        front = backlog_item["front"]
+        origin = f"[{front}/{slug}](../../backlog/{front}.md#{slug})"
+
+    base_id = allocate_item_id(root, explicit_id, backlog_item["taken"] if backlog_item else set())
     item_id = f"{base_id}-{slug}" if slug else base_id
     default_branch = f"{item_kind.branch_prefix}/{item_id}"
     branch = validate_ref_name(args.branch_name.strip()) if args.branch_name else default_branch
@@ -637,6 +927,8 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
     relates = parse_related_ids(root, args.relates_to)
     title = args.title.strip() if args.title else (slug or base_id).replace("-", " ").capitalize()
     index_updated = False
+    if origin:
+        render_new_artifact(kind, item_id, branch, title, origin)  # a broken template stops here, before any change
 
     if args.apply:
         if run_git(root, ["show-ref", "--verify", "--quiet", f"refs/remotes/origin/{base_branch}"]).returncode != 0:
@@ -647,7 +939,9 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
             raise SddError(
                 f"Git refused to create branch '{branch}': {checkout.stderr.strip() or checkout.stdout.strip()}"
             )
-        scaffold_item(kind, folder, artifact, item_id, branch, title, relates, branch != default_branch, root)
+        scaffold_item(kind, folder, artifact, item_id, branch, title, relates, branch != default_branch, root, origin)
+        if backlog_item:
+            write_item_id(root, backlog_item["front"], backlog_item["name"], base_id)
         if kind == "spec":
             _, index_updated = sync_index(root, apply=True)
 
@@ -661,6 +955,7 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
         folder=str(folder.relative_to(root)),
         artifact=str(artifact.relative_to(root)),
         index_updated=index_updated,
+        **({"front_file": front_rel(backlog_item["front"])} if backlog_item else {}),
     )
 
 
@@ -1135,6 +1430,14 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     require_project_files(root)
     resolved = resolve_target_path(root, args.target)
     stage = args.stage
+    if resolved.parent == root / ".sdd" / "backlog" and resolved.suffix == ".md":
+        if stage is not None or args.round:
+            raise SddError("--stage and --round do not apply to a backlog front.")
+        rel = resolved.relative_to(root).as_posix()
+        errors = front_file_errors(resolved, rel)
+        return make_payload(
+            "check", ok=not errors, target=rel, stage=None, round=False, artifacts=[], errors=errors, warnings=[]
+        )
 
     folder, flow_kind = infer_workflow_folder(root, resolved)
     execution_file = folder / "execution.md"
@@ -1414,6 +1717,44 @@ def commit_paths(root: Path, paths: list[str], message: str, what: str) -> str:
     return short_head(root)
 
 
+def origin_item(ctx: StateContext) -> tuple[str, str] | None:
+    """(front, item) of the backlog item this spec or bug came from, read from its Origin link."""
+    if ctx.kind == "spec":
+        text = "\n".join(get_section_lines(ctx.text, "Origin") or [])
+    elif ctx.kind == "bug":
+        text = parse_header_fields(ctx.text)[1].get("Origin", "")
+    else:
+        return None
+    match = ORIGIN_ITEM_RE.search(text)
+    return (match.group(1), match.group(2)) if match else None
+
+
+def pending_item_front(ctx: StateContext) -> str | None:
+    """The front file to commit with C1: its only change against HEAD is this item's `ID` line."""
+    origin = origin_item(ctx)
+    if not origin:
+        return None
+    front, name = origin
+    rel = front_rel(front)
+    if not git_output(run_git(ctx.root, ["status", "--porcelain", "--", rel]), f"check git status for {rel}"):
+        return None
+    refusal = SddError(
+        f"Cannot approve {ctx.rel}: {rel} has uncommitted changes other than the ID line of item '{name}'. "
+        "Commit or undo them first."
+    )
+    text = read_front(front_path(ctx.root, front))
+    committed = git_file_at(ctx.root, "HEAD", rel)
+    item = find_front_item(text, name) if text is not None else None
+    if text is None or committed is None or not item or not item["id"] or not folder_matches_id(ctx.item_id, item["id"]):
+        raise refusal
+    lines = text.splitlines(keepends=True)
+    del lines[item["id_line"]]
+    # Git output comes with universal newlines, so the comparison ignores line endings.
+    if "".join(lines).splitlines() != committed.splitlines():
+        raise refusal
+    return rel
+
+
 def transition_approved(ctx: StateContext) -> dict[str, Any]:
     allowed_from = {"proposed", "decision pending"} if ctx.kind == "spec" else {"open"}
     if ctx.current not in allowed_from:
@@ -1431,11 +1772,13 @@ def transition_approved(ctx: StateContext) -> dict[str, Any]:
     dirty = git_output(run_git(ctx.root, ["status", "--porcelain", "--", ctx.rel]), f"check git status for {ctx.rel}")
     tracked = run_git(ctx.root, ["log", "-n", "1", "--format=%h", "--", ctx.rel])
     existing_c1 = tracked.stdout.strip() if tracked.returncode == 0 else ""
-    needs_c1 = bool(dirty) or not existing_c1
+    front = pending_item_front(ctx)
+    needs_c1 = bool(dirty) or not existing_c1 or bool(front)
     if not ctx.apply:
         return ctx.result("approved", approved_commit=None if needs_c1 else existing_c1, c1_created=needs_c1)
 
-    c1_sha = commit_paths(ctx.root, [ctx.rel], f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
+    c1_paths = [ctx.rel, front] if front else [ctx.rel]
+    c1_sha = commit_paths(ctx.root, c1_paths, f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
 
     # C2: the approved header and, for a spec, the regenerated index travel in the same commit.
     ctx.path.write_text(update_artifact_header(ctx.text, new_status="approved", approved_commit=c1_sha, blocked_line=None), encoding="utf-8")
@@ -1973,6 +2316,16 @@ def format_list(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def format_backlog(payload: dict[str, Any]) -> str:
+    if "fronts" in payload:
+        lines = [f"{f['front']} · {f['state']} · {f['items']} item(s)" for f in payload["fronts"]] or ["No fronts."]
+    else:
+        lines = [f"{payload['front']} · {payload['state']}"]
+        lines += [f"- {i['name']} · {i['id'] or '-'} · {i['state']}" for i in payload["items"]]
+    lines += [f"warning: {warning}" for warning in payload["warnings"]]
+    return "\n".join(lines)
+
+
 def format_new(payload: dict[str, Any]) -> str:
     return (
         f"[{mode_label(payload, 'created')}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
@@ -2039,6 +2392,7 @@ def format_evidence(payload: dict[str, Any]) -> str:
 
 FORMATTERS = {
     "list": format_list,
+    "backlog": format_backlog,
     "new": format_new,
     "check": format_check,
     "state": format_state,
@@ -2103,6 +2457,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(p_list, mutating=True)
 
+    p_backlog = sub.add_parser("backlog", help="Read-only view of the backlog fronts, or of one front's items.")
+    p_backlog.add_argument("front", nargs="?", default=None, help="Front name (.sdd/backlog/<front>.md).")
+    p_backlog.add_argument("--base", default=None, help="Base branch, when project-context.md does not declare one.")
+    add_common_flags(p_backlog, mutating=False)
+
     p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug/change, and create branch.")
     p_new.add_argument("kind", choices=["spec", "bug", "change"], help="Artifact type to create.")
     p_new.add_argument(
@@ -2117,6 +2476,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Explicit ID: 1 to 16 characters of letters, digits, '_', '-' and '.' (e.g. 008 or PROJ-123).",
     )
     p_new.add_argument("--title", default=None, help="Short human-readable title.")
+    p_new.add_argument(
+        "--from-backlog",
+        dest="from_backlog",
+        default=None,
+        help="Create a spec or bug from a backlog item, given as <front>/<item>.",
+    )
     p_new.add_argument(
         "--relates-to",
         dest="relates_to",
@@ -2196,6 +2561,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS = {
     "list": cmd_list,
+    "backlog": cmd_backlog,
     "new": cmd_new,
     "check": cmd_check,
     "state": cmd_state,
@@ -2217,7 +2583,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": SCHEMA_VERSION,
             "ok": False,
             "command": command,
-            "errors": [str(exc)],
+            "errors": exc.errors if isinstance(exc, FrontError) else [str(exc)],
         }
         if as_json:
             print(json.dumps(err_payload, indent=2))

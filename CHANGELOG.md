@@ -6,10 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+> **Breaking / Incompatible Change:** the single `.sdd/backlog.md` and the backlog preference that `init` saved are no longer used, and there is no migration. Existing content stays in your file; write it again as fronts with `$sdd-lite backlog` if you want it.
+
 > **Breaking / Incompatible Change:** SDD Lite now stores all project artifacts under `.sdd/` and `.sdd/specs/` and no longer carries legacy compatibility rules or automatic fallbacks for V1 `.specs/` repositories. Existing V1 projects **must migrate** before using this version rather than running mixed `.specs/` and `.sdd/` directories.
 
 ### Added
 
+- **Backlog by front (item 010):** the optional `backlog` command writes `.sdd/backlog/<front>.md` (objective plus ordered items, no execution state); `sdd new spec|bug --from-backlog <front>/<item>` turns an item into a spec or bug (ID from its `Key` or the next free `NNN`) and links both ways; the approval commit carries the item's `ID` line; `sdd backlog` shows each item's state and whether a front is finished. `bug.md` gained the `Origin:` header. A front can be written from any source the agent can read (request, file, link, or connected tool); a task identifier from the source becomes the item's `Key`, and without one `backlog` offers once to number the items (`CHECKOUT-01`, `CHECKOUT-02`).
+- **Front validation (item 010):** `sdd check .sdd/backlog/<front>.md` validates a front's structure, not its prose, naming line and reason; `sdd backlog` and `sdd new --from-backlog` refuse an invalid front with the same messages, and `backlog` checks every write before offering a commit. Editing a front by hand is strongly discouraged.
 - **Change mode (instruction as the contract, item 009):** `code "<instruction>"` records the instruction as `I-NN` items in `.sdd/changes/<ID>[-slug]/execution.md` and implements it directly, with no spec, plan, or approval; `review` audits the delivery against the instruction and the recorded `Risk triggers`. Only the 5 risk triggers stop the agent, with one warning (follow without a spec, open the spec now, or skip that part) before any change. `code <ID> "<instruction>"` on a delivered item is a round: a dated entry in its `execution.md` and `review.md`, on a branch the user chooses, with `Pending round: N` on top of `review.md` until `review` writes the round. Rules live in the new conditional `guidelines/change.md`.
 - **External IDs and links:** `sdd new --id` accepts 1 to 16 characters of letters, digits, `_`, `-`, and `.` (never reformatted); task IDs are `T<ID>-XX` and `B<ID>-XX`; the optional `Relates to:` header is read, validated, and exposed in `--json`; `sdd new change` and `--relates-to` were added.
 - **`sdd round`:** reports the branch situation of a delivered item (fetching `origin` references only) and executes the user's `continue`/`new` choice without rebasing or force-pushing; on any Git failure it shows Git's error and stops. `sdd check --round` and change records report approval problems as `warnings`; `sdd evidence` works without an upstream contract; `sdd state` can return an approved spec or bug to its pre-approval status and refuses a change record.
@@ -26,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- **Old backlog (breaking):** `init` no longer asks the backlog preference or creates `.sdd/backlog.md`; `sdd.py` no longer reads it to reserve IDs; `spec` drops the backlog-ID lookup and collision rules; the item statuses are gone.
 - **All legacy compatibility rules (breaking):** Removed every legacy-format compatibility rule and fallback branch from `skills/sdd-lite/`, `README.md`, and `docs/index.html` (missing `init` preferences preserving legacy behavior, old validation/approval field normalization, older specs/bugs missing readiness or credentials sections, older plans without `Execution waves` or using task checkboxes, older features/bugs without a recorded branch, legacy `code` tasks without declared `Write paths`, and legacy `execution.md` entries without decision fields).
 
 ### Added

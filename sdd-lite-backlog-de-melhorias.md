@@ -40,6 +40,7 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | 012 | Regra contra testes de sobra | 005 | Econômico, ágil |
 | 013 | Contrato para extensões | 007 | Eficaz |
 | 014 | Medição ponta a ponta por funcionalidade | 007 | Referência dos quatro |
+| 015 | Comando `archive` | 010 | Eficiente, eficaz |
 
 ---
 
@@ -133,8 +134,10 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 
 | Campo | Conteúdo |
 |---|---|
-| **Decisões** | 1. Comando `backlog` cria `.sdd/backlog/<frente>.md`. 2. Cada item: intenção de negócio e, quando existir, ID da spec. 3. Sem estado de execução no backlog: o estado vem do índice. 4. Item vira spec com `sdd new`, que grava a origem. 5. Frente concluída pode ser apagada; o histórico fica no Git. 6. Demanda pode entrar direto na `spec` sem backlog |
-| **Critério de aceite** | Frente de teste com 3 itens, 2 viram spec; índice e backlog sem informação duplicada |
+| **Objetivo** | Dar o norte de cada frente em desenvolvimento |
+| **Decisões** | 1. Comando `backlog` cria `.sdd/backlog/<frente>.md`. Podem existir várias frentes ativas ao mesmo tempo, com devs diferentes. 2. Modelo mínimo: objetivo da frente e itens, na ordem em que devem ser feitos. Cada item tem só três partes fixas: título, identificador externo opcional (ex.: Jira) e a linha de ID escrita pela ferramenta. Se tiver identificador, a spec ou o bug usa como ID. 3. O resto do item é texto livre, sem campo obrigatório nem validação; nada classifica frente ou item por tipo de trabalho. 4. Um item pode virar spec ou bug com `sdd new`, que grava a origem e o ID no item quando isso acontece. 5. Sem estado de execução no backlog. O índice continua só com specs: item sem spec não aparece nele. 6. Frente finalizada é a que tem todos os itens entregues. Isso é calculado, não gravado, e a frente volta a ser ativa se receber item novo. 7. A ferramenta mostra a visão de uma frente: cada item, seu ID e se está sem spec ou bug, em andamento ou entregue. Entregue = review com `pass` e já no branch base. Considera também os branches conhecidos. 8. O ID anotado no item entra no commit de aprovação, sem sobrar alteração solta. 9. O `new` recusa, antes de criar qualquer coisa, item que já virou spec ou bug em um branch conhecido ou que não vai existir no branch novo. 10. Ao criar ou alterar uma frente, o comando `backlog` avisa que ela precisa estar no branch base para gerar spec ou bug e oferece commit e push, só com o ok do usuário. 11. Demanda pode entrar direto na `spec` ou no `bug` sem backlog |
+| **Fora do escopo** | Arquivamento (015). Frente apagada à mão continua permitida |
+| **Critério de aceite** | Duas frentes ativas ao mesmo tempo. Frente de teste com 3 itens de conteúdo livre diferente (um com identificador externo), 2 viram spec ou bug: o ID anotado entra no commit de aprovação sem alteração solta, o índice só mostra specs, a visão da frente mostra os três estados e `new` recusa item já usado em outro branch ou ausente do branch base. Frente com todos os itens entregues aparece como finalizada e volta a ativa com um item novo |
 
 ## 011 — Comando `doc`
 
@@ -164,6 +167,25 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | **Objetivo** | Verificar se o SDD Lite é mais econômico e mais ágil que os outros players, no mesmo patamar de eficiência e eficácia. Orienta os próximos ciclos, não decide o que entra |
 | **Decisões** | 1. Mesma funcionalidade real, mesmo commit de partida, mesmo agente e modelo, rodada no SDD Lite e no OpenSpec (Spec Kit se houver tempo). 2. Econômico: tokens totais da sessão, do pedido ao aceite. 3. Ágil: passos, aprovações e interações suas; tempo total. 4. Eficiente: retrabalho e passos mecânicos feitos à mão pelo agente. 5. Eficaz: critérios de aceite atendidos, review feito, documentação entregue, mesma exigência nos dois. 6. Referência que você definiu: mesma quantidade de passos ou menos, em 50% do tempo e 50% dos tokens, com eficiência e eficácia iguais |
 | **Critério de aceite** | Uma funcionalidade medida nos dois fluxos, com os números dos quatro valores registrados. Onde o concorrente for mais econômico ou mais ágil, anotar o motivo como candidato a item novo. Onde for mais eficiente ou eficaz, idem |
+
+## 015 — Comando `archive`
+
+| Campo | Conteúdo |
+|---|---|
+| **Decisões** | 1. `archive <tipo> <id\|slug>`, para backlog, spec, bug e change, sempre a pedido do usuário. 2. Cria uma tag `archive/<tipo>/<id\|slug>` e remove o item com um commit no branch atual. 3. A tag mantém o ID reservado, valida referências ao item e permite recuperá-lo. 4. Recusa se houver alteração não commitada no item; se ele não foi entregue, pede confirmação. 5. É a única exceção à regra "nunca apaga" do 007. Não faz push: avisa que a tag precisa ser enviada. 6. Apagar sem arquivar continua permitido: referência a item apagado gera aviso, não erro |
+| **Fora do escopo** | Tudo que não seja o comando `archive`. Só registrado; não iniciado |
+| **Critério de aceite** | A definir ao abrir o item |
+
+---
+
+## 016 — Arquivos de `.sdd/` mecânicos e validados
+
+| Campo | Conteúdo |
+|---|---|
+| **Objetivo** | Comportamento previsível: nenhum arquivo do `.sdd/` depende de o agente ou uma pessoa acertar o formato |
+| **Decisões** | 1. Todo arquivo gerado e lido em `.sdd/` é criado mecanicamente pela ferramenta a partir de um template. 2. Todo arquivo tem validação estática no `sdd check`: estrutura, não a prosa. 3. Editar à mão qualquer arquivo do `.sdd/` é altamente desaconselhado, e a documentação diz isso. 4. A validação da frente do backlog entra ainda no 010 |
+| **Fora do escopo** | A definir ao abrir o item |
+| **Critério de aceite** | A definir ao abrir o item. Falta hoje: geração mecânica de `plan.md`, `review.md`, POC, `pr.md`, `project-context.md`, `implementation.md` e da frente; validação de POC, `pr.md`, `project-context.md` e `implementation.md` |
 
 ---
 

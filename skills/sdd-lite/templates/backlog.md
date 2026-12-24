@@ -1,23 +1,19 @@
-# BACKLOG — <project name>
+# BACKLOG — <front>
 
 **Updated:** YYYY-MM-DD · **Artifact language:** <e.g. pt-BR, en>
 
-<!-- Keep all section headings, header keys, item status values (`pending`, `spec created`, `delivered`), and structural labels fixed in English; write prose in the project's configured artifact language. -->
+<!-- Keep the section headings and the `- **Key:**` and `- **ID:**` markers fixed in English; write prose in the project's configured artifact language. No status, progress, approval, or type is recorded here. The `ID` line is written only by `sdd.py`. `sdd check` validates this structure, not the prose. Editing this file by hand is strongly discouraged: use `$sdd-lite backlog`. -->
 
-Feature intake for SDD Lite. Start a spec with `$sdd-lite spec <ID>` (or `/sdd-lite spec <ID>`); its need and intended outcome supply the initial context. Free-text intake remains available.
+## Objective
 
-Backlog status does not grant approval. Approval belongs to `Status: approved` (with `Approved commit`) in the resulting `spec.md`; starting a spec follows the usual branch and approval workflow.
-
-**Item statuses:** `pending` → `spec created` → `delivered`. Record the project's delivery criterion before marking an item delivered. Preserve stable, unique IDs and contributor-authored content.
+<The direction of this front: what it should achieve and for whom.>
 
 ## Items
 
-### <unique ID and short name> · `<status>`
+<Items in the order they should be done. Each is a `### <item-title>` heading (lowercase kebab-case, unique in the front, also the slug of its spec or bug), an optional `- **Key:** <ID>` line directly under it, and free text, with no `##` or `###` lines of its own. Nothing else is required.>
 
-- **Need:** <who needs what and why>
-- **Intended outcome:** <observable result>
-- **Includes:** <optional scope>
-- **Excludes:** <optional exclusions>
-- **Success signal:** <optional evidence of the outcome>
+### <item-title>
 
-<Replace this placeholder with real items; do not invent project needs. Add links to project context or related features where useful, relative to this backlog's actual location.>
+- **Key:** <task ID from the source or the command's numbering, only when there is one>
+
+<free text; if known, it helps whoever writes the spec to say why to do it and for whom, what changes when it is done, and what is left out. A suggestion, not fields: the title alone is valid>
