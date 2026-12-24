@@ -1,22 +1,20 @@
-Pending round: 5
-
 # REVIEW — Optional backlog by front
 
-**Source:** feature: [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-24 · **Status:** open · **Result:** pass · **Self-review:** unknown
-**Verdict:** rounds 3 and 4 pass after correction, awaiting user acceptance: 0 open `critical`, 0 open `major`, 0 open `minor`, 0 open blocking `P-NN`.
+**Source:** feature: [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-24 · **Status:** complete · **Result:** pass · **Self-review:** unknown
+**Verdict:** round 5 passes, awaiting user acceptance: 0 open `critical`, 0 open `major`, 0 open `minor`, 0 open blocking `P-NN`.
 
 ## Baseline and limits
 
-- **Contract:** `I-01` of `execution.md` `## Round 3` and `I-01` to `I-07` of `## Round 4`, the corrections `R-07` to `R-09`, plus `spec.md` (`Approved commit: a0d838c`) and `plan.md` (`Approved commit: 0520866`), both unchanged in these rounds. `sdd check --stage review --round` passes.
-- **Delivery:** `a7e354b..448f027` on `feature/010-backlog-by-front`; the re-audit looked at the corrections `5f581ce..448f027` (`62169a6`, `51cf660`, `2e26752`, and the record `448f027`). Only `review.md` was modified in the tree (the uncommitted audit). `execution.md`: `Mode: direct`, `Status: SUCCESS`.
-- **Publication:** partial. The local tracking ref of `origin/feature/010-backlog-by-front` is at `a7e354b`, 8 commits behind `HEAD` (not fetched in this audit).
-- **Scope:** the corrections touch only `tests/test_sdd.py`, `commands/backlog.md`, `CHANGELOG.md`, and `execution.md`. No new risk trigger. No `poc/` branch exists.
-- **Checks run now** (2026-12-24 re-audit, Python 3.13.3):
+- **Contract:** `I-01` of `execution.md` `## Round 5`, plus `spec.md` (`Approved commit: a0d838c`) and `plan.md` (`Approved commit: 0520866`), both unchanged in this round. `sdd check --stage review --round` passes.
+- **Delivery:** `332c5ec..b4b5917` on `feature/010-backlog-by-front`: `11e6c23` (the change) and `b4b5917` (the record). The working tree was clean at the start of the audit. `execution.md`: `Mode: direct`, `Status: SUCCESS`.
+- **Publication:** partial. The local tracking ref of `origin/feature/010-backlog-by-front` is 11 commits behind `HEAD` (not fetched in this audit).
+- **Scope:** `commands/backlog.md` and `templates/backlog.md`, the two places the instruction names, plus `execution.md` and the round marker in `review.md`. No `poc/` branch exists.
+- **Checks run now** (2026-12-24, Python 3.13.3):
   - `python3 -m unittest tests/test_sdd.py`: pass, 84 tests.
   - `python3 tools/skill-security-gate.py`: pass, 1 approved finding (`AST4`), 0 unapproved.
-  - Search of `README.md` and `docs/index.html`: no statement conflicts with the numbering rule.
-- **Inherited from the first audit of rounds 3 and 4, not repeated:** the sample `Key` lengths against `sdd check`.
-- **Not run:** the `backlog` command by an agent in a fresh session, with a link or a connected tool. All of round 4 and R-08 rest on the command text.
+  - `sdd check` and `sdd backlog p` on a throwaway front whose only item has just a title: pass (exit 0, `no spec or bug`).
+  - Search of `README.md`, `docs/index.html`, and the skill: no statement conflicts with the suggestion.
+- **Not run:** the `backlog` command by an agent in a fresh session. The behavior of the suggestion rests on the command and template text.
 - **Procedure note:** the review followed the installed skill, which is older than the branch's `skills/sdd-lite/`.
 
 ## Verified requirements
@@ -59,13 +57,27 @@ D-16 to D-20 (rounds 3 and 4): consistent with the instructions. D-17 departs fr
 
 D-21 (R-08): consistent with `I-02` and `I-05` of round 4.
 
+D-22 (round 5): consistent with `I-01`. The suggestion sits inside the free-text placeholder and stays optional. `README.md`, the docs page, and `CHANGELOG.md` were not named and do not mention it; nothing in them contradicts it.
+
 D-01 to D-08: consistent with the acceptance criteria and conventions. Known limit of D-06, reproduced: a bare fence left open in one item pairs with a bare fence of a later item and hides the headings between them, as Markdown also renders it.
 
 ## Conclusion
 
-`Result: pass`. R-07, R-08, and R-09 are resolved, the instructions of rounds 3 and 4 are delivered, all acceptance criteria are met, and the tests and security gate pass. Limits: the `backlog` command was not run by an independent agent, and the last 8 commits are not pushed. `pass` completes the review audit only; it does not close, merge, or accept the delivery, which remains the user's decision. Review changed only `review.md` and committed nothing. No `pr.md` for a round.
+`Result: pass`. The instruction of round 5 is delivered: the template and the `backlog` command suggest what helps whoever writes the spec, nothing new is required or validated, and a title-only item stays valid. The acceptance criteria remain met, and the tests and security gate pass. Limits: the `backlog` command was not run by an independent agent, and the last 11 commits are not pushed. `pass` completes the review audit only; it does not close, merge, or accept the delivery, which remains the user's decision. Review changed only `review.md` and committed nothing. No `pr.md` for a round.
 
 ## Round history
+
+### Round 5 — 2026-12-24
+
+**Instruction audited:**
+
+| Item | State | Evidence |
+| --- | --- | --- |
+| I-01 suggest what helps the spec in an item's free text | met | `commands/backlog.md` section 2, item 2; `templates/backlog.md` free-text placeholder; title-only item passes `sdd check`. |
+
+**Risk triggers:** `none` matches the diff.
+
+**Result:** `pass`, awaiting user acceptance.
 
 ### Round 4 — 2026-12-24
 
