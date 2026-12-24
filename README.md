@@ -27,6 +27,7 @@ npx skills add paulobezerra/sdd-lite -g
 3. New capability: `$sdd-lite spec` → `plan` (optional) → `code` → `review`.
 4. Pinpoint defect: `$sdd-lite bug` → `code` → `review`.
 5. Small fix or adjustment with no spec: `$sdd-lite code "<instruction>"` → `review` (see Change mode below).
+6. Optional, at any time: `$sdd-lite doc` to document what the system does today (see Living documentation below).
 
 Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> ...` in Claude Code and similar agents. A new chat or cleared context (`/clear`) is recommended for each command, but not required. You may explicitly request multiple commands in one chat. `code` executes directly by default (`$sdd-lite code all 005`) and accepts optional parameters like `agent=<name>` or `commit=no` (see Code below).
 
@@ -41,6 +42,7 @@ Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> .
 | `bug` | Triage (reads `.sdd/index.md` when needed; redirects product decisions, non-local causes, POCs, or any of the 5 risk triggers to `$sdd-lite spec`), root cause and a regression-test task (`B<ID>-XX`); delegates ID/folder/branch (`fix/NNN-name`) setup to `sdd new` and status/approval to `sdd state`; does not fix. `bug.md` cannot be approved with open decisions or unnamed credentials | `.sdd/bugs/NNN-name/bug.md` |
 | `code` | Implements tasks directly in the session agent by default, or delegates to optional worker subagents when `agent=<name>` is explicitly passed: `code <scope> [agent=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, one `R-NN`/`P-NN`, or a free-text instruction (change record or round). Verifies `Status: approved`, a valid `Approved commit`, and no post-approval contract diff via `sdd check` (refusing `blocked`, `cancelled`, or invalidated contracts; never reads `.sdd/index.md`). Runs tasks from `plan.md` (in dependency/wave order) or directly from `spec.md`'s `Tasks` section (sequentially when no `plan.md` exists). Commits each task locally and uses `sdd evidence` to record Git references and changed files in the minimal 5-section `execution.md` | updates the 5-section `execution.md` in the feature/bug folder |
 | `review` | Independently audits the delivery against the approved contract at `Approved commit` (`spec.md`, plus `plan.md` when present, or `bug.md`) verified via `sdd check`, the actual Git diff (including out-of-scope change detection against approved `Scope` and declared `Write paths`), `execution.md`, `Risk triggers`, and checks (never reads `.sdd/index.md`). Records severity-rated `R-NN` findings (`critical \| major \| minor`), decision audit (`P-NN`), and `Self-review: yes \| no \| unknown` (never inferred). Produces a consolidated top-level `Result: pass \| changes_requested \| blocked` (`blocked` for upstream contract defects/invalidated approval or blocked mandatory gates; `changes_requested` for open `critical`/`major` `R-NN` or code-routed blocking `P-NN`; `pass` with `Status: complete` when no blocking issues remain, awaiting final user acceptance) | `review.md` in the feature/bug folder, plus `pr.md` for enabled feature drafts |
+| `doc` | Optional, on request: documents the current behavior from the code, by capability, and hard-to-reverse decisions; `doc`, `doc <id>`, or `doc <area>`. Commits nothing | `docs/specs/<capability>.md`, `docs/decisions/NNNN-<title>.md`, optional `.sdd/keywords.properties` |
 
 ## Code: direct execution and optional subagents
 
@@ -80,6 +82,21 @@ Small fixes and post-delivery adjustments (QA or PO findings, pointed improvemen
 - **Rounds:** `code 007 "<instruction>"` on a delivered item adds a dated entry to that item's `execution.md` and `review.md`. `sdd round` reports whether the item is already on `origin/<base>` and which branch holds its latest round, and you choose to continue on that branch (updated from `origin` and the base) or create `change/<ID>-r<N>` from the base (offered only when the item is there). Anything done outside SDD Lite in Git is yours: `sdd` shows Git's error and stops. `review.md` carries `Pending round: N` (a `complete` review becomes `open`) until `review` writes the round. An invalid earlier approval never blocks a round; a changed acceptance criterion is asked once, confirmed by you, and re-approved through `sdd state`.
 - **Where it lives:** all change-mode rules are in `skills/sdd-lite/guidelines/change.md`, read only when the target is a change record or a round. Items can point to each other with a `Relates to:` header line.
 
+## Living documentation: `doc`
+
+Delivered specs are history. `$sdd-lite doc` writes what the system does **today**, read from the code:
+
+```text
+$sdd-lite doc              # the whole project, capability by capability
+$sdd-lite doc 005          # what item 005 (spec, bug, or change record) touched, as it behaves now
+$sdd-lite doc approval     # a part of the system, with or without a spec
+```
+
+- **Capabilities** go to `docs/specs/<capability>.md` in the OpenSpec format (`## Purpose`, `### Requirement:` with SHALL or MUST, `#### Scenario:` with WHEN and THEN). A new run updates the file in place: stale requirements are corrected and your other text stays.
+- **Decisions** go to `docs/decisions/NNNN-<title>.md` (MADR), only for a hard-to-reverse decision (the 5 risk triggers) whose reason is recorded. No rationale is invented.
+- **Checked format:** `sdd check <file>` validates structure, not prose. For documentation in another language, `doc` creates `.sdd/keywords.properties` with the translated `shall`, `must`, `when`, and `then` words; headings stay in English.
+- It is not a gate or a step of any flow, and it commits nothing. If you publish `docs/` (GitHub Pages), these files are published with it.
+
 ## Flows
 
 ```
@@ -101,7 +118,7 @@ SDD Lite bundles a Python 3 standard-library-only CLI at `skills/sdd-lite/script
 | `new` | Allocates the next free `NNN` (or validates `--id`: 1 to 16 characters of letters, digits, `_`, `-`, `.`, never reformatted) across `.sdd/specs/`, `.sdd/bugs/`, and `.sdd/changes/`; refreshes the base branch from `origin` (the declared integration branch, or the `--base` the agent passes); creates `feature/<ID>-name`, `fix/<ID>-name`, or `change/<ID>[-slug]` (or the `--branch-name` the agent passes); needs no clean working tree, leaves the user's changes untouched and out of its files, and shows Git's own error when Git refuses the switch; scaffolds `spec.md`, `bug.md`, or a change record's `execution.md` from template; writes `Relates to:`; updates `.sdd/index.md` for specs; with `--from-backlog <Key>` (or `<front>/<item>`) creates a spec or bug from a backlog item | `spec\|bug\|change [<slug>] [--from-backlog <Key>\|<front>/<item>] [--id <ID>] [--title "..."] [--relates-to <IDs>] [--base <branch>] [--branch-name <name>] [--apply] [--json] [--root <dir>]` |
 | `backlog` | Always read-only, no fetch. Lists the fronts, or a front's items with ID and state; refuses an invalid front | `[<front>] [--base <branch>] [--json] [--root <dir>]` |
 | `list` | Lists specs (and optionally bugs with `--include-bugs`) filtered by `--status`; regenerates `.sdd/index.md` when `--apply` is passed | `[--status <status>] [--include-bugs] [--apply] [--json] [--root <dir>]` |
-| `check` | Always read-only. Validates frozen artifact headers, `Status`, `Open items`/`Open decisions` readiness gates, `Blocked`/`Return to`/`## Status history` consistency, `Approved commit` + post-approval contract-body diff against `C1`, and stage preconditions. With a front file (`.sdd/backlog/<front>.md`, no `--stage`), validates its structure, not its prose | `<target> [--stage spec\|plan\|bug\|code\|review] [--json] [--root <dir>]` |
+| `check` | Always read-only. Validates frozen artifact headers, `Status`, `Open items`/`Open decisions` readiness gates, `Blocked`/`Return to`/`## Status history` consistency, `Approved commit` + post-approval contract-body diff against `C1`, and stage preconditions. With a front file (`.sdd/backlog/<front>.md`) or a documentation file (`docs/specs/`, `docs/decisions/`), no `--stage`, validates its structure, not its prose | `<target> [--stage spec\|plan\|bug\|code\|review] [--json] [--root <dir>]` |
 | `state` | Validates and previews/applies frozen `Status` transitions (`proposed` ↔ `decision pending` → `approved`, `open` → `approved`, `blocked`, `resume`, `cancelled`) and updates `.sdd/index.md` for specs. On `approved --apply`, verifies readiness gates and executes the `C1 → C2` local commit protocol automatically | `<target> <status> [--reason "..."] [--return-to <stage>] [--apply] [--json] [--root <dir>]` |
 | `round` | Reports the branch situation of a delivered item for a new round (whether the item is on `origin/<base>`, the branch holding its latest round, the next round number, the new branch), fetching `origin` references only; with `--branch` executes your choice (never rebases or force-pushes) and writes the `Pending round: N` marker in `review.md` (`continue` merges and needs a clean tree; `new` does not) | `<target> [--branch continue\|new] [--base <branch>] [--branch-name <name>] [--apply] [--json] [--root <dir>]` |
 | `evidence` | Collects `Approved commit`, `Base commit`, delivery commits, and changed file paths from Git and previews/updates `## References` (including `- **Changed files:**`) in `execution.md`, preserving prior commits, `## Checks` rows, and all 5 frozen sections | `<target> [--base <sha>] [--apply] [--json] [--root <dir>]` |
@@ -132,7 +149,11 @@ SDD Lite bundles a Python 3 standard-library-only CLI at `skills/sdd-lite/script
 ├─ index.md                tool-generated spec index (ID, Title, Status, Front, Link); read only in backlog/spec/bug triage, never in code/review
 ├─ backlog/<front>.md      optional; one file per front of work, written by `backlog`
 ├─ specs/NNN-name/         spec.md, optional plan.md, execution.md, review.md, optional pr.md and pocs/
+├─ keywords.properties     optional; requirement words for documentation not in English, created by `doc`
 └─ bugs/NNN-name/          bug.md, execution.md, review.md
+docs/
+├─ specs/<capability>.md   optional; current behavior, written by `doc`
+└─ decisions/NNNN-*.md     optional; hard-to-reverse decisions (MADR), written by `doc`
 ```
 
 ## Repository layout
@@ -144,10 +165,11 @@ skills/sdd-lite/
   guidelines/     shared rules: workflow (including the frozen artifact contract; no standalone CONTRACT.md), quality, branching, poc (conditional for spec at POC level only)
   scripts/        bundled stdlib-only Python CLI (sdd.py: new, list, backlog, check, state, evidence, round)
   templates/      one per artifact
+  keywords.properties  English requirement words used by `sdd check` on documentation
 docs/index.html   project home (GitHub Pages)
 ```
 
-`SKILL.md` declares a fixed, static stage → files map so each stage loads only its own command file (procedure and stage-exclusive rules), its applicable shared `guidelines/` file(s) (`workflow`, `quality`, `branching`, and conditional `poc` for `spec` at POC level only — never during routine specs or quick verifications), and its project-knowledge files (`.sdd/project-context.md` for every command; `.sdd/implementation.md` for `spec`, `plan`, `bug`, `code`, and `review`).
+`SKILL.md` declares a fixed, static stage → files map so each stage loads only its own command file (procedure and stage-exclusive rules), its applicable shared `guidelines/` file(s) (`workflow`, `quality`, `branching`, and conditional `poc` for `spec` at POC level only — never during routine specs or quick verifications), and its project-knowledge files (`.sdd/project-context.md` for every command; `.sdd/implementation.md` for `spec`, `plan`, `bug`, `code`, `review`, and `doc`).
 
 Project-specific artifacts live in the consuming repository.
 

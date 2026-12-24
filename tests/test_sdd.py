@@ -2570,6 +2570,153 @@ if __name__ == "__main__":
     unittest.main()
 
 
+CAPABILITY = """# Approval
+
+## Purpose
+
+How an artifact gets approved.
+
+## Requirements
+
+### Requirement: Explicit approval
+
+The tool SHALL approve only on request.
+
+#### Scenario: Approved on request
+
+- WHEN the user approves
+- THEN the status is `approved`
+"""
+
+DECISION = """# Keep one file
+
+## Context and Problem Statement
+
+The tool must be auditable.
+
+## Considered Options
+
+- One standard-library file
+
+## Decision Outcome
+
+One standard-library file, because it can be read in one pass.
+"""
+
+KEYWORDS_PT = "shall=DEVE\nmust=PRECISA\nwhen=QUANDO\nthen=ENTÃO\n"
+
+
+class TestDocCheck(unittest.TestCase):
+    """`sdd check` on the living documentation: structure, not prose."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for name in ("project-context.md", "implementation.md"):
+            self.write(f".sdd/{name}", "# X\n")
+
+    def write(self, rel: str, text: str) -> Path:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check(self, rel: str, text: str | None = None) -> tuple[int, list[dict]]:
+        if text is not None:
+            self.write(rel, text)
+        proc = run_sdd(self.root, "check", rel, "--json")
+        return proc.returncode, json.loads(proc.stdout or proc.stderr)["errors"]
+
+    def assert_refused(self, rel: str, text: str, reason: str, line: int | None = None) -> None:
+        code, errors = self.check(rel, text)
+        self.assertEqual(code, 1, errors)
+        found = [e for e in errors if reason in e["message"]]
+        self.assertTrue(found, errors)
+        if line is not None:
+            self.assertEqual(found[0]["line"], line)
+            self.assertIn(f"line {line}:", found[0]["message"])
+
+    def test_valid_capability_and_decision_pass_without_changing_anything(self) -> None:
+        extra = CAPABILITY + "\n## Notes\n\nFree text.\n\n```md\n### Requirement: Explicit approval\n```\n"
+        self.assertEqual(self.check("docs/specs/approval.md", extra), (0, []))
+        self.assertEqual(self.check("docs/decisions/0001-keep-one-file.md", DECISION), (0, []))
+        self.assertEqual((self.root / "docs/specs/approval.md").read_text(encoding="utf-8"), extra)
+
+    def test_templates_have_the_checked_structure(self) -> None:
+        templates = REPO_ROOT / "skills" / "sdd-lite" / "templates"
+        for rel, name in (("docs/specs/x.md", "capability.md"), ("docs/decisions/0001-x.md", "decision.md")):
+            self.assertEqual(self.check(rel, (templates / name).read_text(encoding="utf-8")), (0, []))
+
+    def test_capability_refusals(self) -> None:
+        rel = "docs/specs/approval.md"
+        requirement = CAPABILITY[CAPABILITY.index("### Requirement:") :]
+        cases = [
+            (CAPABILITY.replace("# Approval\n", "Approval\n"), "'# <title>'", 1),
+            (CAPABILITY.replace("## Purpose\n\nHow an artifact gets approved.\n", ""), "'## Purpose' section", 1),
+            (CAPABILITY.replace("How an artifact gets approved.", "<!-- later -->"), "'## Purpose' is empty", 3),
+            (CAPABILITY.replace("How an artifact gets approved.", "```\ncode\n```"), "'## Purpose' is empty", 3),
+            (CAPABILITY.replace("## Requirements", "## Behavior"), "'## Requirements' section", 1),
+            (CAPABILITY[: CAPABILITY.index("### Requirement:")], "no '### Requirement:'", 7),
+            (CAPABILITY.replace("Requirement: Explicit approval", "Requirement:"), "has no name", 9),
+            (CAPABILITY + "\n" + requirement, "is repeated", 18),
+            (CAPABILITY.replace("SHALL approve", "approves"), "SHALL or MUST", 9),
+            (CAPABILITY.replace("SHALL approve", "shall approve"), "SHALL or MUST", 9),
+            (CAPABILITY.replace("The tool SHALL approve only on request.", "```\nSHALL\n```"), "SHALL or MUST", 9),
+            (CAPABILITY.replace("#### Scenario:", "#### Example:"), "no '#### Scenario:'", 9),
+            (CAPABILITY.replace("- WHEN the user", "- When the user"), "WHEN and THEN", 9),
+            (CAPABILITY.replace("- THEN the status", "- and the status"), "WHEN and THEN", 9),
+            (CAPABILITY + "\n```\n", "code block is never closed", 18),
+        ]
+        for text, reason, line in cases:
+            with self.subTest(reason=reason, text=text):
+                self.assert_refused(rel, text, reason, line)
+
+    def test_decision_refusals(self) -> None:
+        rel = "docs/decisions/0001-keep-one-file.md"
+        for bad in ("docs/decisions/keep-one-file.md", "docs/decisions/001-x.md", "docs/decisions/0001-Keep_File.md"):
+            with self.subTest(name=bad):
+                self.assert_refused(bad, DECISION, "NNNN-<kebab-title>.md")
+        self.assert_refused(rel, DECISION.replace("# Keep one file\n", "Keep one file\n"), "'# <title>'", 1)
+        for heading in ("Context and Problem Statement", "Considered Options", "Decision Outcome"):
+            with self.subTest(heading=heading):
+                self.assert_refused(rel, DECISION.replace(f"## {heading}", "## Other"), f"'## {heading}' section", 1)
+                start = DECISION.index(f"## {heading}")
+                end = DECISION.find("\n## ", start + 3)
+                empty = DECISION[:start] + f"## {heading}\n\n### Sub\n" + (DECISION[end:] if end > 0 else "")
+                self.assert_refused(rel, empty, f"'## {heading}' is empty")
+
+    def test_project_keywords_replace_the_english_ones(self) -> None:
+        portuguese = (
+            CAPABILITY.replace("SHALL approve", "DEVE aprovar")
+            .replace("- WHEN", "- QUANDO")
+            .replace("- THEN", "- ENTÃO")
+        )
+        rel = "docs/specs/approval.md"
+        self.assert_refused(rel, portuguese, "SHALL or MUST")
+        keywords = self.write(".sdd/keywords.properties", "# pt-BR\n" + KEYWORDS_PT)
+        self.assertEqual(self.check(rel, portuguese), (0, []))
+        self.assert_refused(rel, CAPABILITY, "DEVE or PRECISA")
+        self.assertEqual(keywords.read_text(encoding="utf-8"), "# pt-BR\n" + KEYWORDS_PT)
+
+    def test_incomplete_keyword_file_is_an_error_naming_the_key(self) -> None:
+        rel = "docs/specs/approval.md"
+        for key in ("shall", "must", "when", "then"):
+            lines = KEYWORDS_PT.splitlines()
+            missing = "\n".join(line for line in lines if not line.startswith(f"{key}="))
+            empty = "\n".join(f"{key}=" if line.startswith(f"{key}=") else line for line in lines)
+            for text in (missing, empty):
+                with self.subTest(key=key, text=text):
+                    self.write(".sdd/keywords.properties", text)
+                    self.assert_refused(rel, CAPABILITY, f"'{key}'")
+
+    def test_stage_does_not_apply(self) -> None:
+        self.write("docs/specs/approval.md", CAPABILITY)
+        proc = run_sdd(self.root, "check", "docs/specs/approval.md", "--stage", "code")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("do not apply", proc.stderr)
+
+
 class TestSddCommandLine(unittest.TestCase):
     """The few tests that go through the real command line: exit codes, streams, and the plain text output."""
 
