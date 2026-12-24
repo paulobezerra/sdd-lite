@@ -16,4 +16,4 @@
 
 - **Key:** <task ID from the source or the command's numbering, only when there is one>
 
-<free text>
+<free text; if known, it helps whoever writes the spec to say why to do it and for whom, what changes when it is done, and what is left out. A suggestion, not fields: the title alone is valid>
