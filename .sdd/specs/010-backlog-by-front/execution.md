@@ -33,6 +33,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - 19aa94a: feat(010): validate a backlog front statically
   - 60297cd: docs(010): record round 2
   - adb9fd0: fix(R-06): report a front heading written without the space
+  - fa30ae8: docs(010): advise a Key per backlog item when a team shares fronts
 - **Changed files:**
   - `.sdd/specs/010-backlog-by-front/execution.md`
   - `.sdd/specs/010-backlog-by-front/review.md`
@@ -92,6 +93,8 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | R-06 | new `###two` and `##Items` cases in `TestFrontCheck` against the previous `sdd.py` (red) | fail | 1 | expected: both fronts passed `check` |
 | R-06 | `python3 -m unittest tests/test_sdd.py` (84 tests) | pass | 0 | |
 | R-06 | `python3 tools/skill-security-gate.py` | pass | 0 | |
+| I-01 | search of `README.md`, `docs/index.html`, and `commands/backlog.md` for the advice; diff review against the front validator's repeated-`ID` rule | pass | 0 | |
+| I-01 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -115,6 +118,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-13 — The item parser no longer hides headings in code blocks or comments: those lines are now errors. Replaces D-06 and removes its known limit. Basis: I-01.
 - D-14 — Write paths were derived from the instruction: `scripts/sdd.py`, `tests/test_sdd.py`, the template, `commands/backlog.md`, `SKILL.md`, `guidelines/workflow.md`, `README.md`, `docs/index.html`, `CHANGELOG.md`. Basis: I-04.
 - D-15 — A line starting with `##` or `###` without the space is reported like any other unknown `##`/`###` line, also inside a code block or comment; `####` and deeper stay free, as before. Basis: R-06. Reason: the docs already say no other line starts with `##` or `###`, so they need no change. Alternatives: a message of its own for the missing space.
+- D-16 — Write paths are the three places the instruction names: `commands/backlog.md`, `README.md`, `docs/index.html`; `CHANGELOG.md` was not named and stays as it is. The command also says the advice never blocks an item or invents a `Key`, since `Key` stays optional (AC-01 unchanged). Basis: I-01.
 
 ## Pending items
 
@@ -135,3 +139,12 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 **Criterion change:** AC-01 now says `sdd` validates the file's structure and not its prose (it said `sdd` validates nothing in the free text). Why: the user's instruction and explicit confirmation on 2026-12-24. Previous `Approved commit`: 196d7da. Format fixes: none.
 
 **Note:** the user also asked, during this round, to fix the review's minor finding. The only open one is R-05, already fixed in 496b1f8 (`README.md` and `docs/index.html` say the `Key` line goes directly under the heading); `review.md` is left for Review to update.
+
+## Round 3 — 2026-12-24
+
+**Branch:** `feature/010-backlog-by-front` (continue, the only available option)
+**Base commit:** a7e354b
+**Risk triggers:** none
+
+- **I-01:** text only, no code change: advise that, when a team works with a backlog, every item have a `Key` defined before it becomes a spec or bug, from the task manager or agreed by the team, because without it two developers in parallel can get the same `NNN` for different items and the front is refused after the merge. Put it in the `backlog` command, the README, and the docs page. · Expected: the three say the same advice · Check: search and diff review
+
