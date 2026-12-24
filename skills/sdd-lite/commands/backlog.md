@@ -22,7 +22,7 @@ Ask only when the front or what to add cannot be told from the request. A reques
 - **It has none:** say so and ask **once** whether to number those items in the order found, recommending yes, mainly in a team: without a `Key`, two developers working in parallel can get the same `NNN` for different items, and a front with a repeated `ID` is refused after the merge.
   - **Yes:** write `Key` as the front's prefix and a sequence (`CHECKOUT-01`, `CHECKOUT-02`), never a bare number, which can match the ID of another spec or front. Within 16 characters: shorten the prefix when needed. A number or prefix already used by another front or by a folder in `.sdd/specs/`, `.sdd/bugs/`, or `.sdd/changes/` is not reused.
   - **No:** the items get no `Key`, and the ID is set when the spec or bug is generated.
-- **Items added later:** in a front already numbered, the next number of its sequence applies; the earlier answer stands. A front that already has an item without a `Key` is not asked again: new items get none unless the user asks.
+- **Items added later:** a front is already numbered only when its `Key`s follow the front's own numbering (the front's prefix and a sequence, as written above); then the next number applies and the earlier answer stands. Never continue the sequence of identifiers that came from a source: the next one may belong to another task. A front that already has an item without a `Key` is not asked again: new items get none unless the user asks.
 - An item that already has an `ID` line gets no new `Key`.
 
 ## 3. View and hand-off
