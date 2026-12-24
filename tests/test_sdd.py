@@ -1710,7 +1710,9 @@ def check_front(repo: Path, text: str) -> subprocess.CompletedProcess[str]:
 class TestFrontCheck(unittest.TestCase):
     def test_valid_fronts_pass(self) -> None:
         template = (Path(sdd_module.TEMPLATES_DIR) / "backlog.md").read_text(encoding="utf-8")
-        filled = template.replace("<item-title>", "add-cart").replace("<external ID, only when one exists>", "PROJ-7")
+        key_placeholder = "<task ID from the source or the command's numbering, only when there is one>"
+        self.assertIn(key_placeholder, template)
+        filled = template.replace("<item-title>", "add-cart").replace(key_placeholder, "PROJ-7")
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
             for text in (
