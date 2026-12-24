@@ -696,17 +696,56 @@ def add_item_id(text: str, item: dict[str, Any], item_id: str) -> str:
     return "".join(lines)
 
 
-def resolve_backlog_item(root: Path, raw: str, base_branch: str) -> dict[str, Any]:
-    """The item `<front>/<item>` as the new branch will carry it; refuses before any side effect."""
-    front, _, name = raw.strip().partition("/")
-    if not FRONT_NAME_RE.match(front) or not SLUG_RE.match(name):
-        raise SddError(f"--from-backlog takes <front>/<item> in lowercase kebab-case, not '{raw}'.")
+def front_versions(root: Path, front: str, base_branch: str) -> tuple[str | None, str | None, str | None]:
+    """A front as (working tree, origin/<base>, the one the new branch will carry)."""
     rel = front_rel(front)
     worktree = read_front(front_path(root, front))
     base = git_file_at(root, f"origin/{base_branch}", rel)
     # Uncommitted edits travel to the new branch; a clean file is replaced by the base version.
     dirty = git_output(run_git(root, ["status", "--porcelain", "--", rel]), f"check git status for {rel}")
-    effective = worktree if dirty else base
+    return worktree, base, worktree if dirty else base
+
+
+def known_fronts(root: Path, base_branch: str) -> list[str]:
+    """Names of the fronts in the working tree or on origin/<base>."""
+    tree = run_git(root, ["ls-tree", "--name-only", f"origin/{base_branch}", ".sdd/backlog/"])
+    paths = [Path(line.strip()) for line in tree.stdout.splitlines()] if tree.returncode == 0 else []
+    backlog_dir = root / ".sdd" / "backlog"
+    if present(backlog_dir):
+        paths += backlog_dir.glob("*.md")
+    return sorted({p.stem for p in paths if p.suffix == ".md" and FRONT_NAME_RE.match(p.stem)})
+
+
+def find_item_by_key(root: Path, key: str, base_branch: str) -> tuple[str, str]:
+    """(front, item name) of the one item with this `Key`."""
+    carried: list[tuple[str, str]] = []
+    local: list[tuple[str, str]] = []
+    fronts = known_fronts(root, base_branch)
+    for front in fronts:
+        worktree, _, effective = front_versions(root, front, base_branch)
+        for text, found in ((effective, carried), (worktree, local)):
+            found += [(front, item["name"]) for item in front_items(text or "") if item["key"] == key]
+    # A Key that only this copy has still names its item, so the refusal says it is not on the base branch.
+    matches = list(dict.fromkeys(carried or local))
+    if not matches:
+        require_valid_fronts(root, fronts)  # a misplaced Key line must not read as an unknown Key
+        raise SddError(f"No backlog item has Key '{key}'. An item can also be given as <front>/<item>.")
+    require_valid_fronts(root, [front for front, _ in matches])
+    if len(matches) > 1:
+        where = ", ".join(f"{front}/{name}" for front, name in matches)
+        raise SddError(f"Key '{key}' is in more than one item: {where}. Make the Keys unique first.")
+    return matches[0]
+
+
+def resolve_backlog_item(root: Path, raw: str, base_branch: str) -> dict[str, Any]:
+    """The item named by its `Key` or by `<front>/<item>`; refuses before any side effect."""
+    ref = raw.strip()
+    by_key = "/" not in ref and bool(ITEM_ID_RE.match(ref))
+    front, name = find_item_by_key(root, ref, base_branch) if by_key else ref.partition("/")[::2]
+    if not FRONT_NAME_RE.match(front) or not SLUG_RE.match(name):
+        raise SddError(f"--from-backlog takes an item's Key, or <front>/<item> in lowercase kebab-case, not '{raw}'.")
+    rel = front_rel(front)
+    worktree, base, effective = front_versions(root, front, base_branch)
     if effective is None and worktree is None:
         raise SddError(f"Unknown front '{front}': no {rel}.")
     item = find_front_item(effective, name) if effective is not None else None
@@ -955,7 +994,11 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
         folder=str(folder.relative_to(root)),
         artifact=str(artifact.relative_to(root)),
         index_updated=index_updated,
-        **({"front_file": front_rel(backlog_item["front"])} if backlog_item else {}),
+        **(
+            {"front_file": front_rel(backlog_item["front"]), "front_item": f"{backlog_item['front']}/{slug}"}
+            if backlog_item
+            else {}
+        ),
     )
 
 
@@ -2330,6 +2373,7 @@ def format_new(payload: dict[str, Any]) -> str:
     return (
         f"[{mode_label(payload, 'created')}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
         f"(branch: {payload['branch']} from {payload['base_branch']})"
+        + (f" (item: {payload['front_item']})" if "front_item" in payload else "")
     )
 
 
@@ -2480,7 +2524,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--from-backlog",
         dest="from_backlog",
         default=None,
-        help="Create a spec or bug from a backlog item, given as <front>/<item>.",
+        help="Create a spec or bug from a backlog item: its Key or <front>/<item>.",
     )
     p_new.add_argument(
         "--relates-to",
