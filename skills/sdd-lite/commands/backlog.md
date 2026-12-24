@@ -29,4 +29,4 @@ Ask only when the front or what to add cannot be told from the request. A reques
 ## 3. View and hand-off
 
 - `python3 <skill-dir>/scripts/sdd.py backlog [<front>] [--json]` (read-only, no fetch; it refuses an invalid front in the working tree, with the same messages as `check`) lists the fronts as `active` or `finished`, or a front's items with their ID and state: `no spec or bug`, `in progress`, `delivered`, or `missing` (an ID with no spec or bug folder). Report its warnings; never write a state into the file.
-- An item becomes work with `$sdd-lite spec <front>/<item>` or `$sdd-lite bug <front>/<item>`. Do not start them unless the user asked. End by giving the file's path and the next item with no spec or bug.
+- An item with a `Key` becomes work with `$sdd-lite spec <Key>` or `$sdd-lite bug <Key>`; `<front>/<item>` also works, and is the form for an item without one. Do not start them unless the user asked. End by giving the file's path and the next item with no spec or bug.
