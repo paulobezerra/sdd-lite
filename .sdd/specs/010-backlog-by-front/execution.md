@@ -31,6 +31,8 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - a0d838c: docs(010-backlog-by-front): finalize spec.md
   - 3839b4f: docs(010-backlog-by-front): approve spec.md
   - 19aa94a: feat(010): validate a backlog front statically
+  - 60297cd: docs(010): record round 2
+  - adb9fd0: fix(R-06): report a front heading written without the space
 - **Changed files:**
   - `.sdd/specs/010-backlog-by-front/execution.md`
   - `.sdd/specs/010-backlog-by-front/review.md`
@@ -87,6 +89,9 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | I-03, I-04 | search of the skill, README, docs page, and CHANGELOG for the old statements; diff review | pass | 0 | |
 | I-03 | `backlog` command run by an independent agent in a fresh session | not run | n/a | |
 | I-05 | `git status` after the item 016 commit | pass | 0 | |
+| R-06 | new `###two` and `##Items` cases in `TestFrontCheck` against the previous `sdd.py` (red) | fail | 1 | expected: both fronts passed `check` |
+| R-06 | `python3 -m unittest tests/test_sdd.py` (84 tests) | pass | 0 | |
+| R-06 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -109,6 +114,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-12 — The next free `NNN` for an item without `Key` skips the numbers used as `Key` or `ID` in the same front. Basis: I-01. Reason: otherwise the tool could write an `ID` that makes its own file invalid. Alternatives: refuse.
 - D-13 — The item parser no longer hides headings in code blocks or comments: those lines are now errors. Replaces D-06 and removes its known limit. Basis: I-01.
 - D-14 — Write paths were derived from the instruction: `scripts/sdd.py`, `tests/test_sdd.py`, the template, `commands/backlog.md`, `SKILL.md`, `guidelines/workflow.md`, `README.md`, `docs/index.html`, `CHANGELOG.md`. Basis: I-04.
+- D-15 — A line starting with `##` or `###` without the space is reported like any other unknown `##`/`###` line, also inside a code block or comment; `####` and deeper stay free, as before. Basis: R-06. Reason: the docs already say no other line starts with `##` or `###`, so they need no change. Alternatives: a message of its own for the missing space.
 
 ## Pending items
 
