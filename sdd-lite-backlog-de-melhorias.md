@@ -41,6 +41,8 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | 013 | Contrato para extensões | 007 | Eficaz |
 | 014 | Medição ponta a ponta por funcionalidade | 007 | Referência dos quatro |
 | 015 | Comando `archive` | 010 | Eficiente, eficaz |
+| 016 | Arquivos de `.sdd/` mecânicos e validados | 007 | Eficiente, eficaz |
+| 017 | Critério para usar o `plan` | 003 | Ágil, econômico |
 
 ---
 
@@ -186,6 +188,17 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 | **Decisões** | 1. Todo arquivo gerado e lido em `.sdd/` é criado mecanicamente pela ferramenta a partir de um template. 2. Todo arquivo tem validação estática no `sdd check`: estrutura, não a prosa. 3. Editar à mão qualquer arquivo do `.sdd/` é altamente desaconselhado, e a documentação diz isso. 4. A validação da frente do backlog entra ainda no 010 |
 | **Fora do escopo** | A definir ao abrir o item |
 | **Critério de aceite** | A definir ao abrir o item. Falta hoje: geração mecânica de `plan.md`, `review.md`, POC, `pr.md`, `project-context.md`, `implementation.md` e da frente; validação de POC, `pr.md`, `project-context.md` e `implementation.md` |
+
+---
+
+## 017 — Critério para usar o `plan`
+
+| Campo | Conteúdo |
+|---|---|
+| **Problema** | Qualquer dependência entre tarefas obriga o `plan`, mesmo quando basta executá-las em ordem. Isso custa um documento e uma aprovação a mais |
+| **Decisões** | 1. Revê a decisão 5 do item 003. 2. Tarefas que só dependem de ordem ficam na spec, na ordem de execução. 3. O `plan` entra para subagentes em paralelo, para entrega grande ou quando o usuário pedir. No caso de entrega grande, o agente sugere em uma linha e o usuário decide |
+| **Fora do escopo** | A definir ao abrir o item |
+| **Critério de aceite** | A definir ao abrir o item |
 
 ---
 
