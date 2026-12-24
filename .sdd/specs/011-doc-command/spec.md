@@ -1,7 +1,8 @@
 # SPEC — Doc command
 
-**ID:** 011-doc-command · **Status:** decision pending · **Date:** 2026-12-24
+**ID:** 011-doc-command · **Status:** approved · **Date:** 2026-12-24
 **Branch:** `feature/011-doc-command`
+**Approved commit:** a14f243
 
 <!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, Risk triggers, Open items, Status history, TNNN-XX, etc.) fixed in English; write prose in the project's configured artifact language. Fixed sections (5) are always included. Optional sections (7) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 
