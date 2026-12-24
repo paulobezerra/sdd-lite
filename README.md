@@ -54,9 +54,16 @@ Init resolves the feature PR draft preference from a saved enabled/disabled valu
 
 ## Backlog: fronts of work
 
-The backlog is optional and needs no preference. `$sdd-lite backlog` creates `.sdd/backlog/<front>.md`: the front's objective, then its items in the order they should be done. An item is a `### <item-title>` heading (kebab-case), an optional `- **Key:**` (Jira, Businessmap, ...) directly under the heading, and any free text. No status is stored. Several fronts can be active at once, and you may delete a front by hand.
+The backlog is optional and needs no preference. `$sdd-lite backlog` creates `.sdd/backlog/<front>.md`: the front's objective, then its items in the order they should be done. An item is a `### <item-title>` heading (kebab-case), an optional `- **Key:**` directly under the heading, and any free text. No status is stored. Several fronts can be active at once, and you may delete a front by hand.
 
-**In a team, give every item a `Key` before it becomes a spec or bug**, taken from your task manager or agreed by the team, and unique. Without it, two developers working in parallel can get the same `NNN` for different items, and a front with a repeated `ID` is refused after the merge.
+A front can come from your request, a file, a link, or a connected tool (MCP):
+
+```text
+$sdd-lite backlog checkout from https://example.com/checkout-notes
+$sdd-lite backlog payments from the open tasks of the PAY epic in Jira
+```
+
+A task identifier found in the source becomes the item's `Key`. When there is none, the command offers to number the items (`CHECKOUT-01`, `CHECKOUT-02`). **Accept it, mainly in a team:** without a `Key`, two developers working in parallel can get the same `NNN` for different items, and a front with a repeated `ID` is refused after the merge.
 
 **Editing a front by hand is strongly discouraged; create and change it with `$sdd-lite backlog`.** `sdd check .sdd/backlog/<front>.md` validates the file's structure, not the prose, and names line and reason: missing title, `## Objective` (or empty), or `## Items`; any other `##`/`###` line, even inside a code block or comment; an item name that is not kebab-case or is repeated; a `Key`/`ID` line that is not directly under its item title, is empty, invalid, or repeated; an unclosed code block or HTML comment. `sdd backlog` and `new --from-backlog` refuse an invalid front.
 

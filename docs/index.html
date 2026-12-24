@@ -157,7 +157,10 @@ footer{padding:38px 0 60px;border-top:1px solid var(--line);color:var(--mut);tex
   <h2>What lands in your repository</h2>
   <p class="sub">The skill stays global and generic. Your project owns its knowledge in versioned, human-readable files.</p>
   <p>The backlog is optional and needs no preference: <code>backlog</code> writes one file per front under <code>.sdd/backlog/</code>, and several fronts can be active at once. Free-text intake works with or without it. With feature PR drafts enabled, Review writes a title and description with actual check results and open findings. Every audit, including the first, refreshes an existing draft and preserves compatible contributor edits. Only Init asks that preference.</p>
-  <p><strong>In a team, give every backlog item a <code>Key</code> before it becomes a spec or bug</strong>, taken from your task manager or agreed by the team, and unique. Without it, two developers working in parallel can get the same <code>NNN</code> for different items, and a front with a repeated <code>ID</code> is refused after the merge.</p>
+  <p>A front can come from your request, a file, a link, or a connected tool (MCP):</p>
+<pre class="tree"><code>$sdd-lite backlog checkout from https://example.com/checkout-notes
+$sdd-lite backlog payments from the open tasks of the PAY epic in Jira</code></pre>
+  <p>A task identifier found in the source becomes the item's <code>Key</code>. When there is none, the command offers to number the items (<code>CHECKOUT-01</code>, <code>CHECKOUT-02</code>). <strong>Accept it, mainly in a team:</strong> without a <code>Key</code>, two developers working in parallel can get the same <code>NNN</code> for different items, and a front with a repeated <code>ID</code> is refused after the merge.</p>
   <div class="grid g2">
 <pre class="tree"><code>.sdd/
 ├─ project-context.md   <span class="c"># what the project is</span>

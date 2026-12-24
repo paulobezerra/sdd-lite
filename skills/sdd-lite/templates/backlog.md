@@ -10,10 +10,10 @@
 
 ## Items
 
-<Items in the order they should be done. Each is a `### <item-title>` heading (lowercase kebab-case, unique in the front, also the slug of its spec or bug), an optional `- **Key:** <external ID>` line directly under it, and free text, with no `##` or `###` lines of its own. Nothing else is required.>
+<Items in the order they should be done. Each is a `### <item-title>` heading (lowercase kebab-case, unique in the front, also the slug of its spec or bug), an optional `- **Key:** <ID>` line directly under it, and free text, with no `##` or `###` lines of its own. Nothing else is required.>
 
 ### <item-title>
 
-- **Key:** <external ID, only when one exists>
+- **Key:** <task ID from the source or the command's numbering, only when there is one>
 
 <free text>
