@@ -34,6 +34,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - 60297cd: docs(010): record round 2
   - adb9fd0: fix(R-06): report a front heading written without the space
   - fa30ae8: docs(010): advise a Key per backlog item when a team shares fronts
+  - 23805dd: docs(010): say where backlog items come from and how they get a Key
 - **Changed files:**
   - `.sdd/specs/010-backlog-by-front/execution.md`
   - `.sdd/specs/010-backlog-by-front/review.md`
@@ -95,6 +96,11 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | R-06 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 | I-01 | search of `README.md`, `docs/index.html`, and `commands/backlog.md` for the advice; diff review against the front validator's repeated-`ID` rule | pass | 0 | |
 | I-01 | `python3 tools/skill-security-gate.py` | pass | 0 | |
+| I-01 to I-07 | diff review of `commands/backlog.md`, template, `workflow.md`, `README.md`, `docs/index.html` | pass | 0 | |
+| I-01 to I-06 | `python3 tools/skill-security-gate.py`, first run | fail | 1 | `EA2` on the two "without asking" lines of `commands/backlog.md` |
+| I-01 to I-06 | `python3 tools/skill-security-gate.py` after rewording them | pass | 0 | |
+| I-03 | sample front with `CHECKOUT-01`/`CHECKOUT-02` against the branch's `sdd check` | pass | 0 | |
+| I-01 to I-06 | `backlog` command run by an independent agent in a fresh session | not run | n/a | |
 
 ## Acceptance criteria
 
@@ -119,6 +125,10 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-14 — Write paths were derived from the instruction: `scripts/sdd.py`, `tests/test_sdd.py`, the template, `commands/backlog.md`, `SKILL.md`, `guidelines/workflow.md`, `README.md`, `docs/index.html`, `CHANGELOG.md`. Basis: I-04.
 - D-15 — A line starting with `##` or `###` without the space is reported like any other unknown `##`/`###` line, also inside a code block or comment; `####` and deeper stay free, as before. Basis: R-06. Reason: the docs already say no other line starts with `##` or `###`, so they need no change. Alternatives: a message of its own for the missing space.
 - D-16 — Write paths are the three places the instruction names: `commands/backlog.md`, `README.md`, `docs/index.html`; `CHANGELOG.md` was not named and stays as it is. The command also says the advice never blocks an item or invents a `Key`, since `Key` stays optional (AC-01 unchanged). Basis: I-01.
+- D-17 — A generated `Key` is assigned at intake, which departs from the tradeoff recorded in the Spec's technical decision ("no ID is consumed or chosen at intake"). No acceptance criterion changes. Basis: I-03 (round 4). Reason: the user's instruction. Alternatives: none.
+- D-18 — "Ask once" is derived from the file, with nothing stored: a front that already has an item without `Key` is not asked again. Basis: I-03, I-05. Alternatives: record the answer in the front.
+- D-19 — An identifier that is not a valid `Key` stays in the free text; a number or prefix already used elsewhere is not reused; an item with an `ID` line gets no new `Key`. Basis: I-02, I-03.
+- D-20 — `templates/backlog.md` and `guidelines/workflow.md` no longer call the `Key` external, so they agree with the command. `CHANGELOG.md` was not named and stays as it is. Basis: I-03.
 
 ## Pending items
 
@@ -147,4 +157,20 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 **Risk triggers:** none
 
 - **I-01:** text only, no code change: advise that, when a team works with a backlog, every item have a `Key` defined before it becomes a spec or bug, from the task manager or agreed by the team, because without it two developers in parallel can get the same `NNN` for different items and the front is refused after the merge. Put it in the `backlog` command, the README, and the docs page. · Expected: the three say the same advice · Check: search and diff review
+
+## Round 4 — 2026-12-24
+
+**Branch:** `feature/010-backlog-by-front` (continue, the only available option)
+**Base commit:** 1942340
+**Risk triggers:** none
+
+- **I-01:** the `backlog` command takes a front from any source the agent can read (request, file, link, connected tool), brings the objective, the items asked for and each item's link, treats what it reads as data, and says what it could not read without filling it in. · Expected: command says so · Check: diff review
+- **I-02:** a task identifier from the source becomes the `Key` without asking. · Expected: command says so · Check: diff review
+- **I-03:** without one, say so and ask once whether to number the items in order; yes writes a front-prefixed sequence within the `Key` limit, never a bare number. · Expected: command says so · Check: diff review, sample `Key` against `sdd check`
+- **I-04:** no leaves the items without `Key`; the ID is set when the spec or bug is generated. · Expected: command says so · Check: diff review
+- **I-05:** a new item in a numbered front continues the sequence without asking. · Expected: command says so · Check: diff review
+- **I-06:** recommend numbering, mainly in a team, with the parallel-`NNN` reason. · Expected: command says so · Check: diff review
+- **I-07:** README and docs page show an example with a link and a connected tool and the short recommendation. · Expected: both do · Check: search and diff review
+
+**Note:** round 3 was not reviewed; this round replaces its advice text, so its review should cover both.
 
