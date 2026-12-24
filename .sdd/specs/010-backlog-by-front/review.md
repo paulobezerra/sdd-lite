@@ -1,23 +1,20 @@
-Pending round: 4
-
 # REVIEW — Optional backlog by front
 
-**Source:** feature: [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-24 · **Status:** open · **Result:** pass · **Self-review:** unknown
-**Verdict:** round 2 passes, awaiting user acceptance: 0 open `critical`, 0 open `major`, 0 open `minor`, 0 open blocking `P-NN`.
+**Source:** feature: [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-24 · **Status:** complete · **Result:** pass · **Self-review:** unknown
+**Verdict:** rounds 3 and 4 pass after correction, awaiting user acceptance: 0 open `critical`, 0 open `major`, 0 open `minor`, 0 open blocking `P-NN`.
 
 ## Baseline and limits
 
-- **Contract (round 2):** `I-01` to `I-05` of `execution.md` `## Round 2`, plus `spec.md` with `Approved commit: a0d838c` (AC-01 changed in this round; previous `196d7da`) and `plan.md` (`Approved commit: 0520866`). `sdd check --stage review` passes.
-- **Delivery:** `10e035d..9cd43f3` on `feature/010-backlog-by-front`; the re-audit looked at the correction `adb9fd0` and the record `9cd43f3`. Only `review.md` was modified in the tree (the uncommitted audit). `execution.md`: `Mode: direct`, `Status: SUCCESS`.
-- **Publication:** partial. After a fetch, `origin/feature/010-backlog-by-front` is at `c50de7f`; the 15 later commits are local only.
-- **Scope:** the changed files match the write paths derived in D-14, plus the criterion edit in `spec.md`, `execution.md`, and the round marker in `review.md`. The correction touches only `sdd.py` and `tests/test_sdd.py`. No new risk trigger. No `poc/` branch exists.
+- **Contract:** `I-01` of `execution.md` `## Round 3` and `I-01` to `I-07` of `## Round 4`, the corrections `R-07` to `R-09`, plus `spec.md` (`Approved commit: a0d838c`) and `plan.md` (`Approved commit: 0520866`), both unchanged in these rounds. `sdd check --stage review --round` passes.
+- **Delivery:** `a7e354b..448f027` on `feature/010-backlog-by-front`; the re-audit looked at the corrections `5f581ce..448f027` (`62169a6`, `51cf660`, `2e26752`, and the record `448f027`). Only `review.md` was modified in the tree (the uncommitted audit). `execution.md`: `Mode: direct`, `Status: SUCCESS`.
+- **Publication:** partial. The local tracking ref of `origin/feature/010-backlog-by-front` is at `a7e354b`, 8 commits behind `HEAD` (not fetched in this audit).
+- **Scope:** the corrections touch only `tests/test_sdd.py`, `commands/backlog.md`, `CHANGELOG.md`, and `execution.md`. No new risk trigger. No `poc/` branch exists.
 - **Checks run now** (2026-12-24 re-audit, Python 3.13.3):
   - `python3 -m unittest tests/test_sdd.py`: pass, 84 tests.
   - `python3 tools/skill-security-gate.py`: pass, 1 approved finding (`AST4`), 0 unapproved.
-  - Command-line probes in a throwaway folder: `###two`, `##Items`, the indented and tab forms fail `check` with line and reason; `####` and deeper pass; `backlog` and `new --apply` refuse the `###two` front.
-- **Inherited from the first round-2 audit, not repeated:** the repeated-item and missing-front runs, and the reading of the unchanged parts.
-- **Not run:** the `backlog` command by an agent in a fresh session, so AC-11 and I-03 rest on the command text.
-- **Known limits:** only the working-tree front is validated (D-11, as I-02 asks); `state approved` does not validate the front. The spec `Scope` still says the item's free text has "no validation", while `##`/`###` lines in it are now errors, as I-01 asks.
+  - Search of `README.md` and `docs/index.html`: no statement conflicts with the numbering rule.
+- **Inherited from the first audit of rounds 3 and 4, not repeated:** the sample `Key` lengths against `sdd check`.
+- **Not run:** the `backlog` command by an agent in a fresh session, with a link or a connected tool. All of round 4 and R-08 rest on the command text.
 - **Procedure note:** the review followed the installed skill, which is older than the branch's `skills/sdd-lite/`.
 
 ## Verified requirements
@@ -33,7 +30,7 @@ Pending round: 4
 | AC-07 | T010-05 | met | Unterminated blocks no longer hide items (R-01); tests and probes. |
 | AC-08 | T010-01, T010-02 | met | Tests. |
 | AC-09 | T010-02, T010-06 | met | Search. |
-| AC-10 | all | met | Both commands pass now. |
+| AC-10 | all | met | Tests and security gate pass (R-07 resolved). |
 | AC-11 | T010-06 | met by text | `commands/backlog.md` section 2; not exercised by an independent agent. |
 
 ## Findings
@@ -46,19 +43,57 @@ Pending round: 4
 
 - **R-06 — A heading without a space drops an item silently.** **Severity:** major. **Status:** resolved. **Evidence:** `FRONT_HEADING_RE` in `skills/sdd-lite/scripts/sdd.py` requires a space or end of line after `##`/`###`. Run: a front with items `### one` and `###two` passes `sdd check` (exit 0), and `sdd backlog p` lists only `one`. **Impact:** a typo makes an item disappear with no warning, `--from-backlog` cannot find it, and the front can be reported `finished` while that work is pending. It also contradicts I-01 and the delivered text ("no other line starts with `##` or `###`" in `workflow.md` and `commands/backlog.md`). **Correction:** `code R-06`: report a line starting with `##` or `###` without the space, leaving `####` and deeper as decided by the user or by the current behavior. **Acceptance and test:** `###two` and `##Items` fail `check` with line and reason; a test covers both. **Re-audit:** fixed in `adb9fd0`; both inputs fail with line and reason, tests cover both, and `####` and deeper stay free (D-15).
 
+- **R-07 — A unit test fails after the template wording change.** **Severity:** critical. **Status:** resolved. **Evidence:** `23805dd` changed the `Key` placeholder in `skills/sdd-lite/templates/backlog.md`; `tests/test_sdd.py` still replaces the old text `<external ID, only when one exists>`, so the filled template keeps the placeholder and `check` rejects it at line 17. Rounds 3 and 4 did not run the unit tests. **Impact:** AC-10 is broken and a mandatory gate fails. The product behavior is unaffected. **Correction:** `code R-07`: make the test replace the current placeholder, in a way that fails clearly if the text changes again (for example, assert the placeholder is in the template). **Acceptance and test:** `python3 -m unittest tests/test_sdd.py` passes all 84 tests. **Re-audit:** fixed in `62169a6`; the test asserts that the placeholder is in the template before replacing it, and the 84 tests pass.
+- **R-08 — "Numbered front" can include task-manager keys.** **Severity:** minor. **Status:** resolved. **Evidence:** `commands/backlog.md` section 2.1 says that in a front "already numbered" a new item takes the next number of its sequence, and nothing is stored to tell the command's numbering from keys copied from a source. **Impact (inference, not exercised):** in a front with `PAY-101` from Jira, an agent could write `PAY-102` for a new item that has no task, which may be another task's identifier. **Correction:** say that a sequence is continued only when its prefix is the front's numbering, never for identifiers that came from a source. **Acceptance and test:** the command text states it. **Re-audit:** fixed in `51cf660`; `commands/backlog.md` section 2.1 counts a front as numbered only when its `Key`s follow the front's own numbering, and never continues identifiers from a source.
+- **R-09 — CHANGELOG omits sources and numbering.** **Severity:** minor. **Status:** resolved. **Evidence:** the item 010 entries of `CHANGELOG.md` do not mention fronts from links or connected tools, or the numbered `Key` (D-16 and D-20 left it out because the rounds did not name it). **Impact:** the release notes miss a user-visible behavior. **Correction:** add one sentence to the item 010 entry. **Acceptance and test:** the entry names both. **Re-audit:** fixed in `2e26752`; the item 010 entry names the sources and the numbering.
+
 ## Decision audit
 
 - **P-01 — Two items of one front cannot be approved after being created in sequence.** **Status:** resolved. **Source:** `execution.md` `## Spec deviations` (D-05). **Criterion:** AC-04, applied to the artifacts of AC-03. **Impact:** reproduced: after `new spec` and `new bug` from `checkout`, both `state approved --apply` stop with `uncommitted changes other than the ID line`; the user must commit or undo the front by hand. AC-04 asks for a clean approval of both and also for a stop on "any other uncommitted edit", and the other item's `ID` line is such an edit. **Classification:** blocking. **Correction:** `spec`. Recommended: each approval commits only its own item's `ID` line and accepts tool-written `ID` lines of other items, which stay uncommitted until their own approval; any other edit still stops. D-05 says this needs a Git call outside the allowed set; inference, not tested: writing the reduced file, committing it with the existing `add`/`commit`, and restoring the content would not. **Re-audit:** resolved by the user's decision in `spec`: AC-04 was rewritten and re-approved (`196d7da`) to require approving one item before creating the next, and to stop on another item's `ID` line. The code already does this; `README.md` states it.
 
 D-09 to D-15 (round 2): consistent with the instructions and conventions. D-13 replaces D-06.
 
+D-16 to D-20 (rounds 3 and 4): consistent with the instructions. D-17 departs from the tradeoff recorded in the Spec's technical decision ("no ID is consumed or chosen at intake"); it follows the user's instruction, changes no acceptance criterion, and leaves that rationale in `spec.md` out of date. Non-blocking.
+
+D-21 (R-08): consistent with `I-02` and `I-05` of round 4.
+
 D-01 to D-08: consistent with the acceptance criteria and conventions. Known limit of D-06, reproduced: a bare fence left open in one item pairs with a bare fence of a later item and hides the headings between them, as Markdown also renders it.
 
 ## Conclusion
 
-`Result: pass`. R-06 is resolved, I-01 to I-05 are delivered, all acceptance criteria are met, and the tests and security gate pass. Limits: the `backlog` command was not run by an independent agent, and the last 15 commits are not pushed. `pass` completes the review audit only; it does not close, merge, or accept the delivery, which remains the user's decision. Review changed only `review.md` and committed nothing. No `pr.md` for a round.
+`Result: pass`. R-07, R-08, and R-09 are resolved, the instructions of rounds 3 and 4 are delivered, all acceptance criteria are met, and the tests and security gate pass. Limits: the `backlog` command was not run by an independent agent, and the last 8 commits are not pushed. `pass` completes the review audit only; it does not close, merge, or accept the delivery, which remains the user's decision. Review changed only `review.md` and committed nothing. No `pr.md` for a round.
 
 ## Round history
+
+### Round 4 — 2026-12-24
+
+**Instruction audited:**
+
+| Item | State | Evidence |
+| --- | --- | --- |
+| I-01 front from any source | met by text | `commands/backlog.md` section 1. |
+| I-02 source identifier becomes `Key` | met by text | Section 2.1. |
+| I-03 ask once to number | met by text | Section 2.1; sample keys against `sdd check`. |
+| I-04 no leaves items without `Key` | met by text | Section 2.1. |
+| I-05 numbered front continues | met by text | Section 2.1; see R-08. |
+| I-06 recommend numbering | met by text | Section 2.1. |
+| I-07 README and docs example | met | Diff review of both. |
+
+**Risk triggers:** `none` accepted: file format and CLI are unchanged, and the command is not yet merged.
+
+**Result:** `pass`, awaiting user acceptance (first audit: `changes_requested`, R-07; R-07 to R-09 resolved on re-audit).
+
+### Round 3 — 2026-12-24
+
+**Instruction audited:**
+
+| Item | State | Evidence |
+| --- | --- | --- |
+| I-01 advise a `Key` per item | met | Its text was replaced by the round 4 advice in the command, README, and docs page, which keeps the parallel-`NNN` reason. |
+
+**Risk triggers:** `none` matches the diff.
+
+**Result:** `pass`, audited together with round 4.
 
 ### Round 2 — 2026-12-24
 
