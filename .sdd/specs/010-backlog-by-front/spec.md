@@ -1,8 +1,7 @@
 # SPEC — Optional backlog by front
 
-**ID:** 010-backlog-by-front · **Status:** approved · **Date:** 2026-12-23
+**ID:** 010-backlog-by-front · **Status:** proposed · **Date:** 2026-12-23
 **Branch:** `feature/010-backlog-by-front`
-**Approved commit:** 196d7da
 
 <!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, Risk triggers, Open items, Status history, TNNN-XX, etc.) fixed in English; write prose in the project's configured artifact language. Fixed sections (5) are always included. Optional sections (7) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 
@@ -35,7 +34,7 @@ Wanted: an optional `backlog` command that creates one file per front, `.sdd/bac
 
 ## Acceptance criteria
 
-- **AC-01:** given a project with no backlog, when the user runs `backlog` for front `checkout` with an objective and 3 items in order (one with an external key, and items whose free text differs in kind and length, one of them with no text beyond the title), then `.sdd/backlog/checkout.md` exists with the objective and the 3 items in that order, no status, progress, approval, or type field, no required field other than the title, and `sdd` validates nothing in the free text; Init was not needed for a backlog preference.
+- **AC-01:** given a project with no backlog, when the user runs `backlog` for front `checkout` with an objective and 3 items in order (one with an external key, and items whose free text differs in kind and length, one of them with no text beyond the title), then `.sdd/backlog/checkout.md` exists with the objective and the 3 items in that order, no status, progress, approval, or type field, no required field other than the title, and `sdd` validates the file's structure and not its prose; Init was not needed for a backlog preference.
 - **AC-02:** given front `checkout` and a second front `payments` created independently, when `sdd backlog` runs, then both are listed as `active` with their item counts, and creating or editing one front file never touches the other.
 - **AC-03:** given the 3 items, when `sdd new spec --from-backlog checkout/<keyed-item> --apply` and `sdd new bug --from-backlog checkout/<other-item> --apply` run, then the spec's ID is the item's external key, the bug's ID is the next free `NNN`, each artifact records the link to its item, each item shows its `ID` line, the third item is byte-identical to before, and `.sdd/index.md` has a row only for the spec (with the front) and none for the bug or the item without ID.
 - **AC-04:** given the spec and the bug created as in AC-03, each item approved by the user before the same working copy creates the next item of the same front, when `sdd state <target> approved --apply` runs on each, then `C1` contains the artifact and the item's `ID` line, `C2` only the header (plus `.sdd/index.md` for the spec, as today), and `git status` shows no leftover change; when the front file has any other uncommitted edit, including the `ID` line of another item created out of that order, the approval stops before any commit, naming the file.
