@@ -35,6 +35,10 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - adb9fd0: fix(R-06): report a front heading written without the space
   - fa30ae8: docs(010): advise a Key per backlog item when a team shares fronts
   - 23805dd: docs(010): say where backlog items come from and how they get a Key
+  - 5f581ce: docs(010): record round 4
+  - 62169a6: fix(R-07): replace the current Key placeholder in the front template test
+  - 51cf660: docs(R-08): continue only the front's own numbering
+  - 2e26752: docs(R-09): name front sources and numbering in the CHANGELOG
 - **Changed files:**
   - `.sdd/specs/010-backlog-by-front/execution.md`
   - `.sdd/specs/010-backlog-by-front/review.md`
@@ -101,6 +105,10 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | I-01 to I-06 | `python3 tools/skill-security-gate.py` after rewording them | pass | 0 | |
 | I-03 | sample front with `CHECKOUT-01`/`CHECKOUT-02` against the branch's `sdd check` | pass | 0 | |
 | I-01 to I-06 | `backlog` command run by an independent agent in a fresh session | not run | n/a | |
+| R-07 | `python3 -m unittest tests/test_sdd.py` before the change (red) | fail | 1 | `test_valid_fronts_pass`: the old `Key` placeholder was no longer replaced |
+| R-07 | `python3 -m unittest tests/test_sdd.py` (84 tests) | pass | 0 | |
+| R-08, R-09 | diff review of `commands/backlog.md` and `CHANGELOG.md`; search of `README.md` and `docs/index.html` for a conflicting numbering rule | pass | 0 | |
+| R-07, R-08, R-09 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -129,6 +137,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-18 — "Ask once" is derived from the file, with nothing stored: a front that already has an item without `Key` is not asked again. Basis: I-03, I-05. Alternatives: record the answer in the front.
 - D-19 — An identifier that is not a valid `Key` stays in the free text; a number or prefix already used elsewhere is not reused; an item with an `ID` line gets no new `Key`. Basis: I-02, I-03.
 - D-20 — `templates/backlog.md` and `guidelines/workflow.md` no longer call the `Key` external, so they agree with the command. `CHANGELOG.md` was not named and stays as it is. Basis: I-03.
+- D-21 — A front counts as numbered only when its `Key`s follow its own prefix and sequence; identifiers from a source are never continued. Nothing is stored to mark the numbering. Basis: R-08. Alternatives: record the numbering in the front.
 
 ## Pending items
 
