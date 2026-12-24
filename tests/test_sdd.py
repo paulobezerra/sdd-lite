@@ -1454,7 +1454,7 @@ The cart keeps items between visits.
 Total ignores discounts.
 
 ```
-### not-an-item
+not a heading
 ```
 
 ### later-idea
@@ -1558,7 +1558,7 @@ class TestSddNewFromBacklog(unittest.TestCase):
             front.write_text(local, encoding="utf-8")
             self.assert_refused(repo, "checkout/only-local", "not in the front file on origin/main")
             front.write_text(FRONT + "\n### later-idea\n", encoding="utf-8")
-            self.assert_refused(repo, "checkout/later-idea", "more than once")
+            self.assert_refused(repo, "checkout/later-idea", "is repeated")
             front.write_bytes(FRONT.encode())
 
             self.assertEqual(new_from(repo, "spec", "checkout/add-cart", "--apply").returncode, 0)
@@ -1697,28 +1697,105 @@ def deliver(repo: Path, folder: str, result: str = "pass") -> None:
     run_git(repo, "push", "origin", "HEAD:main")
 
 
+VALID = "# BACKLOG — p\n\n## Objective\n\nSell.\n\n## Items\n\n"
+
+
+def check_front(repo: Path, text: str) -> subprocess.CompletedProcess[str]:
+    front = repo / ".sdd" / "backlog" / "p.md"
+    front.parent.mkdir(parents=True, exist_ok=True)
+    front.write_text(text, encoding="utf-8")
+    return run_sdd(repo, "check", ".sdd/backlog/p.md", "--json")
+
+
+class TestFrontCheck(unittest.TestCase):
+    def test_valid_fronts_pass(self) -> None:
+        template = (Path(sdd_module.TEMPLATES_DIR) / "backlog.md").read_text(encoding="utf-8")
+        filled = template.replace("<item-title>", "add-cart").replace("<external ID, only when one exists>", "PROJ-7")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            for text in (
+                filled,
+                FRONT,
+                FRONT.replace("\n", "\r\n"),
+                VALID,
+                VALID + "### one\n\n- **Key:** A-1\n- **ID:** A-1\n\n#### detail\n\n`<!--` and ```x``` are literal.\n"
+                "\n```sh\n# comment\n```\n\n<!-- note -->\n",
+            ):
+                with self.subTest(text=text):
+                    res = check_front(repo, text)
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_each_broken_rule_names_line_and_reason(self) -> None:
+        one = VALID + "### one\n"  # the item heading is line 9
+        cases = [
+            ("## Objective\n\nx\n\n## Items\n", 1, "title"),
+            ("# B\n\n## Items\n", 1, "## Objective"),
+            ("# B\n\n## Objective\n\n<!-- later -->\n\n## Items\n", 3, "empty"),
+            ("# B\n\n## Objective\n\nx\n", 1, "## Items"),
+            (VALID + "## Notes\n", 9, "neither"),
+            (VALID + "## Objective\n", 9, "neither"),
+            (one + "\n## why\n", 11, "neither"),
+            ("# B\n\n## Objective\n\nx\n### early\n\n## Items\n", 6, "neither"),
+            (one + "\n```\n### two\n```\n", 12, "code block or HTML comment"),
+            (one + "\n<!--\n### two\n-->\n", 12, "code block or HTML comment"),
+            (VALID + "### Add Cart\n", 9, "kebab-case"),
+            (one + "\n### one\n", 11, "repeated"),
+            (one + "\nText.\n- **Key:** A-1\n", 12, "directly under"),
+            (one + "- **Key:** A-1\n\n- **ID:** A-1\n", 12, "directly under"),
+            ("# B\n\n## Objective\n\n- **ID:** 1\n\n## Items\n", 5, "directly under"),
+            (one + "- **Key:**\n", 10, "empty"),
+            (one + "- **ID:**  \n", 10, "empty"),
+            (one + "- **Key:** a b\n", 10, "invalid"),
+            (one + "- **ID:** a..b\n", 10, "invalid"),
+            (one + "- **Key:** A-1\n- **Key:** A-2\n", 11, "more than one"),
+            (one + "- **Key:** A-1\n\n### two\n- **ID:** A-1\n", 13, "already used"),
+            (one + "\n```\nopen\n", 11, "never closed"),
+            (one + "\n~~~~\n~~~\n", 11, "never closed"),
+            (one + "\ntext <!-- open\n", 11, "never closed"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            for text, line, reason in cases:
+                with self.subTest(text=text):
+                    res = check_front(repo, text)
+                    self.assertNotEqual(res.returncode, 0, res.stdout)
+                    errors = json.loads(res.stdout)["errors"]
+                    self.assertTrue(
+                        any(e["message"].startswith(f"line {line}: ") and reason in e["message"] for e in errors),
+                        errors,
+                    )
+
+    def test_view_and_new_refuse_with_the_same_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            front = seed_front(repo)
+            front.write_text(FRONT + "\n## Notes\n", encoding="utf-8")
+            expected = json.loads(run_sdd(repo, "check", ".sdd/backlog/checkout.md", "--json").stdout)["errors"]
+            self.assertTrue(expected)
+            before = worktree_snapshot(repo)
+            results = [
+                run_sdd(repo, "backlog", "checkout", "--json"),
+                run_sdd(repo, "backlog", "--json"),
+                new_from(repo, "spec", "checkout/add-cart"),
+                new_from(repo, "spec", "checkout/add-cart", "--apply"),
+            ]
+            for res in results:
+                self.assertNotEqual(res.returncode, 0, res.stdout)
+                self.assertEqual(json.loads(res.stdout)["errors"], expected)
+            self.assertIn("(.sdd/backlog/checkout.md): line ", run_sdd(repo, "backlog").stderr)
+            self.assertEqual(worktree_snapshot(repo), before)
+
+    def test_next_number_skips_keys_of_the_front(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            seed_front(repo, "p", VALID + "### one\n\n### two\n- **Key:** 001\n")
+            res = new_from(repo, "spec", "p/one", "--apply")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["id"], "002-one")
+            self.assertEqual(run_sdd(repo, "check", ".sdd/backlog/p.md").returncode, 0)
+
+
 class TestFrontItems(unittest.TestCase):
-    @staticmethod
-    def names(body: str) -> list[str]:
-        return [item["name"] for item in sdd_module.front_items("# BACKLOG\n\n## Items\n\n" + body)]
-
-    def test_free_text_never_hides_later_items(self) -> None:
-        for text in (
-            "The `<!--` marker is literal.",
-            "An opener <!-- never closed.",
-            "```\nnever closed",
-            "An opener <!-- never closed.\n\n### two\n\n<!-- a note -->",
-            "```\nnever closed\n\n### two\n\n```sh\nls\n```",
-        ):
-            with self.subTest(text=text):
-                tail = "" if "### two" in text else "\n\n### two\n"
-                self.assertEqual(self.names(f"### one\n\n{text}{tail}"), ["one", "two"])
-
-    def test_closed_comment_and_fence_still_hide_headings(self) -> None:
-        for text in ("<!--\n### no\n-->", "```md\n### no\n```", "````\n```\n### no\n````", "<!-- a -->\n<!--\n### no\n-->"):
-            with self.subTest(text=text):
-                self.assertEqual(self.names(f"### one\n\n{text}\n\n### two\n"), ["one", "two"])
-
     def test_fields_are_read_only_directly_under_the_heading(self) -> None:
         items = sdd_module.front_items(
             "## Items\n\n### one\n\n- **Key:** PROJ-1\n- **ID:** PROJ-1\n\nText.\n\n- **Key:** the primary key\n"
@@ -1736,7 +1813,7 @@ class TestSddBacklogView(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
             front = seed_front(repo)
-            seed_front(repo, "payments", "# BACKLOG — payments\n\n## Items\n\n### refunds\n")
+            seed_front(repo, "payments", "# BACKLOG — payments\n\n## Objective\n\nPay.\n\n## Items\n\n### refunds\n")
             listing = view(repo)["fronts"]
             self.assertEqual(
                 [(f["front"], f["items"], f["state"]) for f in listing],
@@ -1784,7 +1861,7 @@ class TestSddBacklogView(unittest.TestCase):
     def test_delivered_and_front_finished_then_reactivated_then_deleted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
-            text = "# BACKLOG — one\n\n## Items\n\n### add-cart\n"
+            text = "# BACKLOG — one\n\n## Objective\n\nSell.\n\n## Items\n\n### add-cart\n"
             front = seed_front(repo, "one", text)
             self.assertEqual(new_from(repo, "spec", "one/add-cart", "--apply").returncode, 0)
             run_git(repo, "add", ".")
