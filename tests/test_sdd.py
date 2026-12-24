@@ -1735,6 +1735,8 @@ class TestFrontCheck(unittest.TestCase):
             (VALID + "## Notes\n", 9, "neither"),
             (VALID + "## Objective\n", 9, "neither"),
             (one + "\n## why\n", 11, "neither"),
+            (one + "###two\n", 10, "neither"),
+            (one + "\n##Items\n", 11, "neither"),
             ("# B\n\n## Objective\n\nx\n### early\n\n## Items\n", 6, "neither"),
             (one + "\n```\n### two\n```\n", 12, "code block or HTML comment"),
             (one + "\n<!--\n### two\n-->\n", 12, "code block or HTML comment"),
