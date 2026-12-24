@@ -1499,12 +1499,12 @@ class TestSddNewFromBacklog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
             front = seed_front(repo)
-            dry = new_from(repo, "spec", "checkout/add-cart")
+            dry = new_from(repo, "spec", "PROJ-7")
             self.assertEqual(dry.returncode, 0, dry.stdout)
             self.assertEqual(json.loads(dry.stdout)["id"], "PROJ-7-add-cart")
             self.assertEqual(front.read_bytes(), FRONT.encode())
 
-            res = new_from(repo, "spec", "checkout/add-cart", "--apply")
+            res = new_from(repo, "spec", "PROJ-7", "--apply")
             self.assertEqual(res.returncode, 0, res.stdout)
             spec = (repo / ".sdd/specs/PROJ-7-add-cart/spec.md").read_text(encoding="utf-8")
             self.assertIn("## Origin\n\n[checkout/add-cart](../../backlog/checkout.md#add-cart)\n", spec)
@@ -1515,6 +1515,39 @@ class TestSddNewFromBacklog(unittest.TestCase):
             )
             index = (repo / ".sdd/index.md").read_text(encoding="utf-8")
             self.assertIn("| PROJ-7-add-cart | Add cart | proposed | checkout |", index)
+
+    def test_key_alone_finds_the_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            seed_front(repo)
+            seed_front(repo, "other", "# BACKLOG — other\n\n## Objective\n\nShip.\n\n## Items\n\n### ship-it\n")
+            for kind in ("spec", "bug"):
+                res = new_from(repo, kind, "PROJ-7")
+                self.assertEqual(res.returncode, 0, res.stdout)
+                self.assertEqual(json.loads(res.stdout)["front_item"], "checkout/add-cart")
+            by_name = new_from(repo, "spec", "checkout/add-cart")
+            self.assertEqual(json.loads(by_name.stdout)["id"], "PROJ-7-add-cart", by_name.stdout)
+            text = run_sdd(repo, "new", "bug", "--from-backlog", "PROJ-7").stdout
+            self.assertIn("item: checkout/add-cart", text)
+            # The front is found on origin/<base> even when this branch does not carry it.
+            run_git(repo, "checkout", "-q", "-b", "old", "HEAD~2")
+            res = new_from(repo, "bug", "PROJ-7", "--apply")
+            self.assertEqual(res.returncode, 0, res.stdout)
+            self.assertEqual(json.loads(res.stdout)["id"], "PROJ-7-add-cart")
+
+    def test_key_refusals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            front = seed_front(repo)
+            self.assert_refused(repo, "PROJ-8", "No backlog item has Key 'PROJ-8'")
+            front.write_text(FRONT + "\n### only-local\n- **Key:** LOC-1\n", encoding="utf-8")
+            self.assert_refused(repo, "LOC-1", "not in the front file on origin/main")
+            front.write_text(FRONT + "\n### later-idea\n", encoding="utf-8")
+            self.assert_refused(repo, "PROJ-7", "is repeated")
+            self.assert_refused(repo, "PROJ-8", "is repeated")
+            front.write_bytes(FRONT.encode())
+            seed_front(repo, "payments", "# BACKLOG — payments\n\n## Objective\n\nPay.\n\n## Items\n\n### pay\n- **Key:** PROJ-7\n")
+            self.assert_refused(repo, "PROJ-7", "checkout/add-cart, payments/pay")
 
     def test_bug_records_origin_header_and_next_free_number(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1561,8 +1594,8 @@ class TestSddNewFromBacklog(unittest.TestCase):
             self.assert_refused(repo, "checkout/later-idea", "is repeated")
             front.write_bytes(FRONT.encode())
 
-            self.assertEqual(new_from(repo, "spec", "checkout/add-cart", "--apply").returncode, 0)
-            self.assert_refused(repo, "checkout/add-cart", "already has an ID")
+            self.assertEqual(new_from(repo, "spec", "PROJ-7", "--apply").returncode, 0)
+            self.assert_refused(repo, "PROJ-7", "already has an ID")
 
     def test_id_recorded_on_another_branch_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1581,9 +1614,9 @@ class TestSddNewFromBacklog(unittest.TestCase):
             repo, _ = create_temp_repo(Path(tmp))
             seed_front(repo)
             for args in (
-                ("new", "spec", "a-slug", "--from-backlog", "checkout/add-cart"),
-                ("new", "spec", "--from-backlog", "checkout/add-cart", "--id", "5"),
-                ("new", "change", "--from-backlog", "checkout/add-cart"),
+                ("new", "spec", "a-slug", "--from-backlog", "PROJ-7"),
+                ("new", "spec", "--from-backlog", "PROJ-7", "--id", "5"),
+                ("new", "change", "--from-backlog", "PROJ-7"),
             ):
                 res = run_sdd(repo, *args, "--apply", "--json")
                 self.assertNotEqual(res.returncode, 0, res.stdout)
@@ -1591,7 +1624,7 @@ class TestSddNewFromBacklog(unittest.TestCase):
             for kind in ("spec", "bug"):
                 before = worktree_snapshot(repo)
                 with mock.patch.object(sdd_module, "read_template", return_value="# no marker\n"):
-                    res = new_from(repo, kind, "checkout/add-cart", "--apply")
+                    res = new_from(repo, kind, "PROJ-7", "--apply")
                 self.assertNotEqual(res.returncode, 0, res.stdout)
                 self.assertIn("marker", res.stdout)
                 self.assertEqual(worktree_snapshot(repo), before)
@@ -1615,7 +1648,7 @@ def commit_files(repo: Path, rev: str) -> list[str]:
 class TestSddApprovalCarriesTheItemId(unittest.TestCase):
     def test_c1_holds_the_artifact_and_id_line(self) -> None:
         for kind, ref, folder, extra in (
-            ("spec", "checkout/add-cart", "specs/PROJ-7-add-cart", [".sdd/index.md"]),
+            ("spec", "PROJ-7", "specs/PROJ-7-add-cart", [".sdd/index.md"]),
             ("bug", "checkout/fix-total", "bugs/001-fix-total", []),
         ):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
@@ -1636,7 +1669,7 @@ class TestSddApprovalCarriesTheItemId(unittest.TestCase):
             repo, _ = create_temp_repo(Path(tmp))
             seed_front(repo)
             for kind, ref, folder in (
-                ("spec", "checkout/add-cart", "specs/PROJ-7-add-cart"),
+                ("spec", "PROJ-7", "specs/PROJ-7-add-cart"),
                 ("bug", "checkout/fix-total", "bugs/001-fix-total"),
             ):
                 made = new_from(repo, kind, ref, "--apply")
@@ -1651,7 +1684,7 @@ class TestSddApprovalCarriesTheItemId(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
             seed_front(repo)
-            self.assertEqual(new_from(repo, "spec", "checkout/add-cart", "--apply").returncode, 0)
+            self.assertEqual(new_from(repo, "spec", "PROJ-7", "--apply").returncode, 0)
             rel = ".sdd/specs/PROJ-7-add-cart/spec.md"
             make_ready(repo / rel)
             run_git(repo, "add", rel)
@@ -1666,7 +1699,7 @@ class TestSddApprovalCarriesTheItemId(unittest.TestCase):
             with self.subTest(), tempfile.TemporaryDirectory() as tmp:
                 repo, _ = create_temp_repo(Path(tmp))
                 front = seed_front(repo)
-                self.assertEqual(new_from(repo, "spec", "checkout/add-cart", "--apply").returncode, 0)
+                self.assertEqual(new_from(repo, "spec", "PROJ-7", "--apply").returncode, 0)
                 make_ready(repo / ".sdd/specs/PROJ-7-add-cart/spec.md")
                 front.write_text(edit(front.read_text(encoding="utf-8")), encoding="utf-8")
                 for extra in ((), ("--apply",)):
@@ -1780,8 +1813,8 @@ class TestFrontCheck(unittest.TestCase):
             results = [
                 run_sdd(repo, "backlog", "checkout", "--json"),
                 run_sdd(repo, "backlog", "--json"),
-                new_from(repo, "spec", "checkout/add-cart"),
-                new_from(repo, "spec", "checkout/add-cart", "--apply"),
+                new_from(repo, "spec", "PROJ-7"),
+                new_from(repo, "spec", "PROJ-7", "--apply"),
             ]
             for res in results:
                 self.assertNotEqual(res.returncode, 0, res.stdout)

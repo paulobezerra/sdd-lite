@@ -40,6 +40,14 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - 51cf660: docs(R-08): continue only the front's own numbering
   - 2e26752: docs(R-09): name front sources and numbering in the CHANGELOG
   - 11e6c23: docs(010): suggest what helps the spec in a backlog item's free text
+  - 2dbbab8: docs(010): accept an item's Key as spec and bug input
+  - d6bcc45: docs(010): start round 7
+  - 94cf700: docs(010): revert the agent-side Key lookup of round 6
+  - f632228: docs(010-backlog-by-front): finalize spec.md
+  - d132c2b: docs(010-backlog-by-front): approve spec.md
+  - 9c2a111: docs(010-backlog-by-front): finalize spec.md
+  - b3dee4c: docs(010-backlog-by-front): approve spec.md
+  - fd9cb9d: feat(010): call a backlog item by its Key
 - **Changed files:**
   - `.sdd/specs/010-backlog-by-front/execution.md`
   - `.sdd/specs/010-backlog-by-front/review.md`
@@ -115,6 +123,15 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | I-01 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 | I-01 | `sdd check` on a throwaway front whose only item has just a title | pass | 0 | |
 | I-01 | `backlog` command run by an independent agent in a fresh session | not run | n/a | |
+| I-01, I-02 | `python3 -m unittest tests/test_sdd.py` | pass | 0 | |
+| I-01, I-02 | `python3 tools/skill-security-gate.py` | pass | 0 | |
+| I-01, I-02 | `git diff --check`, HTML parse of `docs/index.html`, search and diff review of the texts | pass | 0 | |
+| I-01 | `spec <Key>` and `bug <Key>` run by an agent in a fresh session | not run | n/a | |
+| I-01 to I-03 | `python3 -m unittest tests/test_sdd.py` (new Key tests red before the change) | pass | 0 | |
+| I-01 to I-03 | `python3 tools/skill-security-gate.py` | pass | 0 | |
+| I-01, I-02 | `sdd new --from-backlog` by `Key` and by front/item on a throwaway repo | pass | 0 | |
+| I-03 | `git diff --check`, HTML parse of `docs/index.html`, search and diff review | pass | 0 | |
+| I-01 | `spec <Key>` and `bug <Key>` run by an agent in a fresh session | not run | n/a | |
 
 ## Acceptance criteria
 
@@ -145,6 +162,10 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-20 — `templates/backlog.md` and `guidelines/workflow.md` no longer call the `Key` external, so they agree with the command. `CHANGELOG.md` was not named and stays as it is. Basis: I-03.
 - D-21 — A front counts as numbered only when its `Key`s follow its own prefix and sequence; identifiers from a source are never continued. Nothing is stored to mark the numbering. Basis: R-08. Alternatives: record the numbering in the front.
 - D-22 — Write paths are the two places the instruction names: `commands/backlog.md` and `templates/backlog.md`; `README.md`, the docs page, and `CHANGELOG.md` were not named and stay as they are. The template carries the suggestion inside the free-text placeholder, so it does not remain in a generated front. Basis: I-01. Alternatives: keep it in the template comment.
+- D-23 — A `Key` present in more than one front makes the agent ask which item. Basis: I-01. Reason: `Key`s are unique only within a front file. Alternatives: take the first.
+- D-24 — Write paths: `commands/spec.md`, `commands/bug.md`, `commands/backlog.md`, `SKILL.md`, `README.md`, `docs/index.html`, the places the instruction names or implies. `CHANGELOG.md` was not named and stays as it is. Basis: I-01, I-02.
+- D-25 — Round 7 replaces D-23: the tool, not the agent, finds the item and refuses a `Key` found in more than one item. Basis: I-01.
+- D-26 — A `Key` not found while a front in the working tree is invalid reports the front errors, so a misplaced `Key` line does not read as an unknown one. Basis: I-01. Alternatives: report only the unknown `Key`.
 
 ## Pending items
 
@@ -200,3 +221,28 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - **I-01:** text only, no code change: guide the free text of backlog items. In the template and the `backlog` command, suggest what helps whoever writes the spec: why to do it and for whom, what changes when it is done, and what is left out. A suggestion, not a field: nothing is required or validated, and an item with only a title stays valid. The agent uses what the source or the user brings and does not invent what is missing. · Expected: the command and the template say so · Check: diff review, a title-only item against `sdd check`
 
 **Note:** the audit of rounds 3 and 4 in `review.md` was still uncommitted and `sdd round --apply` refuses a dirty tree, so it was committed on its own (332c5ec) before the round started.
+
+## Round 6 — 2026-12-24
+
+**Branch:** `change/010-r6` (new, user's choice)
+**Base commit:** 35eee85
+**Risk triggers:** none
+
+- **I-01:** text only, no code change: `spec` and `bug` accept an item's `Key` as input. An existing spec or bug with that ID is handled as today; otherwise the agent looks for the `Key` in the fronts of `.sdd/backlog/` and proceeds as with `<front>/<item>`; not found, as today. · Expected: both commands say so · Check: diff review
+- **I-02:** the `backlog` command, the README, and the docs page show the `Key` as the main way to call an item that has one. · Expected: the three say so · Check: search and diff review
+
+**Note:** not an error fix nor a criterion change: AC-08 covers a demand with no backlog item, and a `Key` found in no front stays on that path. The input form is additive, so no risk trigger applies.
+
+## Round 7 — 2026-12-24
+
+**Branch:** `change/010-r6` (continue, the branch of round 6)
+**Base commit:** 63b6070
+**Risk triggers:** none
+
+- **I-01:** revert round 6; the ID is the item's identifier and its name only a nickname for folder and branch. `spec SDD-011` and `bug SDD-011` work directly: `sdd` finds the item by `Key` across the fronts; an existing spec or bug with that ID is continued; a `Key` in more than one front is refused, naming them. · Expected: `new --from-backlog <Key>` creates from the item · Check: unit tests and a throwaway-repo run
+- **I-02:** calling by `<front>/<item>` is not blocked, for any item (the user's correction during the round: only add calling by ID). · Expected: both forms work · Check: unit tests and a throwaway-repo run
+- **I-03:** cover with tests and adjust commands, README, and docs to show the ID as the way to call an item. · Expected: all say so · Check: tests, search and diff review
+
+**Criterion change:** AC-03 now creates the keyed item's spec by its `Key`, and AC-05 also refuses a `Key` that no item has or that items of more than one front have. Why: the user's instruction. Previous `Approved commit`: a0d838c (an intermediate approval, f632228, also refused `<front>/<item>` for a keyed item and was withdrawn after the user's correction). Format fixes: none.
+
+**Note:** the first wording of the request read as keeping `<front>/<item>` only for items without a `Key`; the user corrected it before delivery.
