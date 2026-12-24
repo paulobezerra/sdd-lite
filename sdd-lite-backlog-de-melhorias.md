@@ -178,6 +178,17 @@ Regra para todo item: corte de burocracia que derrube eficiência ou eficácia a
 
 ---
 
+## 016 — Arquivos de `.sdd/` mecânicos e validados
+
+| Campo | Conteúdo |
+|---|---|
+| **Objetivo** | Comportamento previsível: nenhum arquivo do `.sdd/` depende de o agente ou uma pessoa acertar o formato |
+| **Decisões** | 1. Todo arquivo gerado e lido em `.sdd/` é criado mecanicamente pela ferramenta a partir de um template. 2. Todo arquivo tem validação estática no `sdd check`: estrutura, não a prosa. 3. Editar à mão qualquer arquivo do `.sdd/` é altamente desaconselhado, e a documentação diz isso. 4. A validação da frente do backlog entra ainda no 010 |
+| **Fora do escopo** | A definir ao abrir o item |
+| **Critério de aceite** | A definir ao abrir o item. Falta hoje: geração mecânica de `plan.md`, `review.md`, POC, `pr.md`, `project-context.md`, `implementation.md` e da frente; validação de POC, `pr.md`, `project-context.md` e `implementation.md` |
+
+---
+
 ## Prompt para o agente de código: item 000
 
 ```text
