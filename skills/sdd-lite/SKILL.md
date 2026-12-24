@@ -41,7 +41,7 @@ No command, an unknown command, or `help`: list this table and ask which one to 
 
 ## Flows
 
-- **Backlog (optional):** `backlog → spec` or `bug` per item; the item's `Key` (or `<front>/<item>`) as input makes `spec` and `bug` run `sdd new --from-backlog`.
+- **Backlog (optional):** `backlog → spec` or `bug` per item; `<front>/<item>` as input makes `spec` and `bug` run `sdd new --from-backlog`.
 - **Feature:** `spec → plan (optional) → code → review` (artifacts: spec, optional plan, execution, review, an optional PR draft during Review, and optional `pocs/` records from Spec).
 - **Bug:** `bug → code → review` (artifacts: bug, execution, review). The bug command triages first; if the problem is not a pinpoint bug it redirects to `spec`.
 - `code` executes directly by the session agent by default and delegates to worker subagents only when `agent=<name>` is explicitly passed; `all` follows the Plan's execution waves (or the Spec's `Tasks` order when no `plan.md` exists), and each task ends in a local commit that is never pushed.
