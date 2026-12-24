@@ -28,6 +28,9 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
   - d64a673: fix(R-03): name backlog in the skill description
   - 516a9f8: docs(R-01,R-02,R-03): record execution
   - 496b1f8: docs(R-05): say where the Key line goes and discourage hand edits
+  - a0d838c: docs(010-backlog-by-front): finalize spec.md
+  - 3839b4f: docs(010-backlog-by-front): approve spec.md
+  - 19aa94a: feat(010): validate a backlog front statically
 - **Changed files:**
   - `.sdd/specs/010-backlog-by-front/execution.md`
   - `.sdd/specs/010-backlog-by-front/review.md`
@@ -76,6 +79,14 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | R-01, R-02 | throwaway-repo `sdd backlog p` with inline `<!--`, unclosed fence, and prose field lines | pass | 0 | |
 | R-01, R-02, R-03 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 | R-05 | search of `README.md` and `docs/index.html` for the `Key` position and the hand-edit warning; diff review | pass | 0 | |
+| I-01, I-02 | `TestFrontCheck` against the previous `sdd.py` (red) | fail | 1 | expected: a front was not a checkable target and nothing refused it |
+| I-01, I-02 | `python3 -m unittest tests/test_sdd.py` (84 tests) | pass | 0 | |
+| I-01 | `python3 tools/skill-security-gate.py` with `scripts/__pycache__/` left by the tests | fail | 1 | `SC8`, `SC9` on the local, untracked cache |
+| I-01 to I-04 | `python3 tools/skill-security-gate.py` after moving the cache out | pass | 0 | |
+| I-01, I-02 | throwaway-repo run through the command line: valid front, invalid front on `check`, `backlog`, and `new --apply`, then `new` on the valid front | pass | 0 | |
+| I-03, I-04 | search of the skill, README, docs page, and CHANGELOG for the old statements; diff review | pass | 0 | |
+| I-03 | `backlog` command run by an independent agent in a fresh session | not run | n/a | |
+| I-05 | `git status` after the item 016 commit | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -93,7 +104,28 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-07 — R-01 and R-02 share one commit, scoped `fix(R-01)`. Basis: R-01, R-02. Reason: both are the same function and test class. Alternatives: split the hunks by hand.
 - D-08 — R-04 needed no change: the backlog file was committed in c50de7f. Basis: R-04.
 - D-09 — `docs/index.html` got the same text as the README, and both strongly discourage editing a front by hand (user's request on 2026-12-24). Basis: R-05. Reason: the docs stay aligned, and no static validator of the backlog exists. Alternatives: README only.
+- D-10 — The title must be the first non-blank line, and `## Objective` and `## Items` appear once, in that order. Basis: I-01. Reason: that is the template's shape. Alternatives: accept a `#` line anywhere.
+- D-11 — Only the working-tree front is validated, as instructed. Known limit: when the local file is clean and valid but the copy on `origin/<base>` is invalid, `new --from-backlog` carries that copy to the new branch, and the next command refuses it. Basis: I-02. Alternatives: validate the base copy too.
+- D-12 — The next free `NNN` for an item without `Key` skips the numbers used as `Key` or `ID` in the same front. Basis: I-01. Reason: otherwise the tool could write an `ID` that makes its own file invalid. Alternatives: refuse.
+- D-13 — The item parser no longer hides headings in code blocks or comments: those lines are now errors. Replaces D-06 and removes its known limit. Basis: I-01.
+- D-14 — Write paths were derived from the instruction: `scripts/sdd.py`, `tests/test_sdd.py`, the template, `commands/backlog.md`, `SKILL.md`, `guidelines/workflow.md`, `README.md`, `docs/index.html`, `CHANGELOG.md`. Basis: I-04.
 
 ## Pending items
 
 - None
+
+## Round 2 — 2026-12-24
+
+**Branch:** `feature/010-backlog-by-front` (continue, user's choice)
+**Base commit:** 10e035d
+**Risk triggers:** public contract change — user chose to proceed
+
+- **I-01:** validate a backlog front statically: `sdd check .sdd/backlog/<front>.md` passes a file that follows the template and fails, naming line and reason, when the `#` title is missing; `## Objective` is missing or empty; `## Items` is missing; a `##`/`###` line is neither a template section nor an item title, even inside a code block or comment; an item name is not kebab-case or is repeated; a `Key`/`ID` line is not directly under the item title; a `Key`/`ID` is empty, invalid, repeated in the item, or equal in two items; a code block or HTML comment is not closed. The item's running text stays free. · Expected: exit code 0 for a valid front, non-zero with line and reason otherwise · Check: unit tests and a throwaway-repo run
+- **I-02:** `sdd backlog` and `sdd new --from-backlog` refuse an invalid front in the working tree with the same messages and no side effect; copies on other branches are only read for IDs. · Expected: same errors, nothing changed · Check: unit tests
+- **I-03:** the `backlog` command runs the check after every write and offers no commit while it fails. · Expected: command text says so · Check: diff review
+- **I-04:** update the template, `commands/backlog.md`, `SKILL.md`, `workflow.md`, README, docs page, and CHANGELOG, saying that editing by hand is strongly discouraged. · Expected: all say it consistently · Check: search and diff review
+- **I-05:** commit item 016 of `sdd-lite-backlog-de-melhorias.md`. · Expected: file clean · Check: `git status`
+
+**Criterion change:** AC-01 now says `sdd` validates the file's structure and not its prose (it said `sdd` validates nothing in the free text). Why: the user's instruction and explicit confirmation on 2026-12-24. Previous `Approved commit`: 196d7da. Format fixes: none.
+
+**Note:** the user also asked, during this round, to fix the review's minor finding. The only open one is R-05, already fixed in 496b1f8 (`README.md` and `docs/index.html` say the `Key` line goes directly under the heading); `review.md` is left for Review to update.

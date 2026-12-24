@@ -1,6 +1,8 @@
+Pending round: 2
+
 # REVIEW — Optional backlog by front
 
-**Source:** feature: [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-23 · **Status:** complete · **Result:** pass · **Self-review:** unknown
+**Source:** feature: [spec.md](spec.md) · [plan.md](plan.md) · **Date:** 2026-12-23 · **Status:** open · **Result:** pass · **Self-review:** unknown
 **Verdict:** pass, awaiting user acceptance: 0 open `critical`, 0 open `major`, 1 open `minor` (R-05), 0 open blocking `P-NN`.
 
 ## Baseline and limits
