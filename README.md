@@ -54,7 +54,9 @@ Init resolves the feature PR draft preference from a saved enabled/disabled valu
 
 ## Backlog: fronts of work
 
-The backlog is optional and needs no preference. `$sdd-lite backlog` creates `.sdd/backlog/<front>.md`: the front's objective, then its items in the order they should be done. An item is a `### <item-title>` heading (kebab-case), an optional `- **Key:**` (Jira, Businessmap, ...), and any free text. No status is stored. Several fronts can be active at once, and you may delete a front by hand.
+The backlog is optional and needs no preference. `$sdd-lite backlog` creates `.sdd/backlog/<front>.md`: the front's objective, then its items in the order they should be done. An item is a `### <item-title>` heading (kebab-case), an optional `- **Key:**` (Jira, Businessmap, ...) directly under the heading, and any free text. No status is stored. Several fronts can be active at once, and you may delete a front by hand.
+
+**Editing a front by hand is strongly discouraged; create and change it with `$sdd-lite backlog`.** Nothing validates the file: a line out of place, such as a `Key` that is not directly under its heading, is read as free text with no warning.
 
 - **Item to work:** `$sdd-lite spec checkout/add-cart` or `$sdd-lite bug checkout/fix-total` runs `sdd new --from-backlog`: the ID is the item's `Key`, or the next free `NNN`; the spec or bug links the item, and the item gets an `ID` line that is committed with the approval. The front must be on the base branch first. Approve one item before creating the next: an uncommitted `ID` line of another item in the same front stops the approval.
 - **View:** `sdd backlog [<front>]` shows `no spec or bug`, `in progress`, or `delivered` (a `review.md` with `Result: pass` on `origin/<base>`) per item; a front is `finished` when all its items are delivered. It reads local and known `origin` references and does not fetch.
