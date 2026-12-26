@@ -2672,6 +2672,18 @@ class TestDocCheck(unittest.TestCase):
             with self.subTest(reason=reason, text=text):
                 self.assert_refused(rel, text, reason, line)
 
+    def test_comment_marker_in_inline_code_hides_nothing(self) -> None:
+        rel = "docs/specs/approval.md"
+        for sentence in (
+            "The tool ignores `<!--` markers and SHALL skip them.",
+            "The tool reads ``a ` <!--`` and SHALL skip it. <!-- note -->",
+        ):
+            with self.subTest(sentence=sentence):
+                text = CAPABILITY.replace("The tool SHALL approve only on request.", sentence)
+                self.assertEqual(self.check(rel, text), (0, []))
+        hidden = CAPABILITY.replace("The tool SHALL approve only on request.", "`x` <!-- SHALL -->")
+        self.assert_refused(rel, hidden, "SHALL or MUST", 9)
+
     def test_decision_refusals(self) -> None:
         rel = "docs/decisions/0001-keep-one-file.md"
         for bad in ("docs/decisions/keep-one-file.md", "docs/decisions/001-x.md", "docs/decisions/0001-Keep_File.md"):

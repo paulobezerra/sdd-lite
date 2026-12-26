@@ -37,6 +37,8 @@ ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
 FRONT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"(`+).*?\1")
+# A code span, kept, or an HTML comment, dropped: whichever opens first.
+SPAN_OR_COMMENT_RE = re.compile(r"(?P<code>(`+).*?\2)|<!--.*?(?:-->|$)")
 FRONT_HEADING_RE = re.compile(r"^\s*#{2,3}(?!#)")
 ITEM_KEY_RE = re.compile(r"^\s*[-*]\s+\*\*Key:\*\*(.*)$")
 ITEM_ID_LINE_RE = re.compile(r"^\s*[-*]\s+\*\*ID:\*\*(.*)$")
@@ -685,7 +687,7 @@ def visible_lines(text: str) -> tuple[list[str], list[tuple[int, str]]]:
         if idx in inside or (fence and not (fence.group(1).startswith("`") and "`" in fence.group(2))):
             visible.append("")
         else:
-            visible.append(re.sub(r"<!--.*?(?:-->|$)", "", line))
+            visible.append(SPAN_OR_COMMENT_RE.sub(lambda m: m["code"] or "", line))
     return visible, [(idx + 1, f"{kind} is never closed.") for idx, kind in unclosed]
 
 
