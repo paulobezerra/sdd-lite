@@ -15,3 +15,4 @@
 | 009-direct-instruction-risk-gates | Instruction-driven change with risk gates | approved | - | [spec.md](specs/009-direct-instruction-risk-gates/spec.md) |
 | 010-backlog-by-front | Optional backlog by front | approved | - | [spec.md](specs/010-backlog-by-front/spec.md) |
 | 011-doc-command | Doc command | approved | improvements | [spec.md](specs/011-doc-command/spec.md) |
+| 012-no-surplus-tests-rule | No surplus tests rule | approved | improvements | [spec.md](specs/012-no-surplus-tests-rule/spec.md) |

@@ -29,6 +29,7 @@ Acceptance: `doc` on a delivered spec generates the capability file without copy
 
 ### no-surplus-tests-rule
 - **Key:** 012
+- **ID:** 012
 
 Rule against surplus tests. Depends on 005. Values: economical, agile.
 
