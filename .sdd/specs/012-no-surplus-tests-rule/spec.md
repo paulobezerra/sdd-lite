@@ -1,7 +1,8 @@
 # SPEC — No surplus tests rule
 
-**ID:** 012-no-surplus-tests-rule · **Status:** proposed · **Date:** 2026-12-26
+**ID:** 012-no-surplus-tests-rule · **Status:** approved · **Date:** 2026-12-26
 **Branch:** `feature/012-no-surplus-tests-rule`
+**Approved commit:** 23c7d12
 
 <!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, Risk triggers, Open items, Status history, TNNN-XX, etc.) fixed in English; write prose in the project's configured artifact language. Fixed sections (5) are always included. Optional sections (7) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 
