@@ -12,6 +12,7 @@ Items 000 to 010 are delivered; their specs are in `.sdd/specs/`.
 
 ### doc-command
 - **Key:** 011
+- **ID:** 011
 
 Add the `doc` command. Depends on 006. Value: effective.
 

@@ -14,6 +14,7 @@ import json
 import re
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,13 @@ from typing import Any
 SCHEMA_VERSION = 1
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "templates"
+# Words the requirement format asks for: the skill's English file, replaced by the project's own when present.
+KEYWORDS_FILE = SKILL_DIR / "keywords.properties"
+PROJECT_KEYWORDS = ".sdd/keywords.properties"
+KEYWORD_KEYS = ("shall", "must", "when", "then")
+DECISION_NAME_RE = re.compile(r"^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
+DECISION_SECTIONS = ("Context and Problem Statement", "Considered Options", "Decision Outcome")
+MD_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:\s+(.*?))?\s*$")
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 NNN_RE = re.compile(r"^\d{3}$")
@@ -29,6 +37,8 @@ ITEM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?$")
 FRONT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"(`+).*?\1")
+# A code span, kept, or an HTML comment, dropped: whichever opens first.
+SPAN_OR_COMMENT_RE = re.compile(r"(?P<code>(`+).*?\2)|<!--.*?(?:-->|$)")
 FRONT_HEADING_RE = re.compile(r"^\s*#{2,3}(?!#)")
 ITEM_KEY_RE = re.compile(r"^\s*[-*]\s+\*\*Key:\*\*(.*)$")
 ITEM_ID_LINE_RE = re.compile(r"^\s*[-*]\s+\*\*ID:\*\*(.*)$")
@@ -638,6 +648,162 @@ def front_file_errors(path: Path, rel: str) -> list[dict[str, Any]]:
     except UnicodeDecodeError as exc:
         found = [(exc.object[: exc.start].count(b"\n") + 1, "the file is not valid UTF-8.")]
     return [{"code": "FRONT_INVALID", "artifact": rel, "line": line, "message": f"line {line}: {why}"} for line, why in found]
+
+
+def read_utf8(path: Path) -> tuple[str, list[tuple[int, str]]]:
+    """A documentation file's text in NFC, or the line where it stops being UTF-8."""
+    try:
+        return unicodedata.normalize("NFC", path.read_bytes().decode("utf-8-sig")), []
+    except UnicodeDecodeError as exc:
+        return "", [(exc.object[: exc.start].count(b"\n") + 1, "the file is not valid UTF-8.")]
+
+
+def read_keywords(path: Path) -> tuple[dict[str, str], list[tuple[int, str]]]:
+    """The `key=word` pairs of a keyword file; a missing or empty key is an error naming it."""
+    text, errors = read_utf8(path)
+    if errors:
+        return {}, errors
+    words: dict[str, str] = {}
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, separator, value = line.partition("=")
+        if not separator:
+            errors.append((number, f"'{line}' is not a 'key=word' line."))
+        else:
+            words[key.strip()] = value.strip()
+    errors += [(1, f"key '{key}' is missing or empty.") for key in KEYWORD_KEYS if not words.get(key)]
+    return words, errors
+
+
+def visible_lines(text: str) -> tuple[list[str], list[tuple[int, str]]]:
+    """The lines with code blocks and HTML comments blanked, and an error for one never closed."""
+    lines = text.splitlines()
+    inside, unclosed = scan_blocks(lines)
+    visible: list[str] = []
+    for idx, line in enumerate(lines):
+        fence = FENCE_RE.match(line)
+        if idx in inside or (fence and not (fence.group(1).startswith("`") and "`" in fence.group(2))):
+            visible.append("")
+        else:
+            visible.append(SPAN_OR_COMMENT_RE.sub(lambda m: m["code"] or "", line))
+    return visible, [(idx + 1, f"{kind} is never closed.") for idx, kind in unclosed]
+
+
+def md_headings(lines: list[str]) -> list[tuple[int, int, str]]:
+    """(line index, level, title) of every heading among already visible lines."""
+    found = ((idx, MD_HEADING_RE.match(line)) for idx, line in enumerate(lines))
+    return [(idx, len(m.group(1)), m.group(2) or "") for idx, m in found if m]
+
+
+def block_end(headings: list[tuple[int, int, str]], start: int, level: int, total: int) -> int:
+    """Where the block opened by a heading ends: the next heading of the same or a higher level."""
+    return next((idx for idx, other, _ in headings if idx > start and other <= level), total)
+
+
+def required_sections(
+    lines: list[str], headings: list[tuple[int, int, str]], names: tuple[str, ...]
+) -> tuple[dict[str, tuple[int, int]], list[tuple[int, str]]]:
+    """The span of each required `## ` section, and the errors for a missing title or a missing or repeated section."""
+    errors: list[tuple[int, str]] = []
+    if not any(level == 1 and title for _, level, title in headings):
+        errors.append((1, "missing the '# <title>' heading."))
+    spans: dict[str, tuple[int, int]] = {}
+    for idx, level, title in headings:
+        if level == 2 and title in names:
+            if title in spans:
+                errors.append((idx + 1, f"the '## {title}' section is repeated."))
+            else:
+                spans[title] = (idx, block_end(headings, idx, level, len(lines)))
+    errors += [(1, f"missing the '## {name}' section.") for name in names if name not in spans]
+    return spans, errors
+
+
+def has_text(lines: list[str], span: tuple[int, int]) -> bool:
+    """Whether a section holds anything besides blank lines and headings."""
+    return any(line.strip() and not MD_HEADING_RE.match(line) for line in lines[span[0] + 1 : span[1]])
+
+
+def capability_errors(text: str, words: dict[str, str]) -> list[tuple[int, str]]:
+    """(line, reason) of every structural problem of a capability file. The prose is never judged."""
+    lines, errors = visible_lines(text)
+    headings = md_headings(lines)
+    spans, missing = required_sections(lines, headings, ("Purpose", "Requirements"))
+    errors += missing
+    if "Purpose" in spans and not has_text(lines, spans["Purpose"]):
+        errors.append((spans["Purpose"][0] + 1, "'## Purpose' is empty."))
+    if "Requirements" not in spans:
+        return sorted(errors)
+
+    def says(word: str, body: list[str]) -> bool:
+        pattern = rf"(?<!\w){re.escape(word)}(?!\w)"
+        return any(re.search(pattern, line) for line in body)
+
+    start, end = spans["Requirements"]
+    requirements = [
+        (idx, title.removeprefix("Requirement:").strip())
+        for idx, level, title in headings
+        if start < idx < end and level == 3 and title.startswith("Requirement:")
+    ]
+    if not requirements:
+        errors.append((start + 1, "'## Requirements' has no '### Requirement:'."))
+    names: set[str] = set()
+    for idx, name in requirements:
+        number = idx + 1
+        if not name:
+            errors.append((number, "'### Requirement:' has no name."))
+        elif name in names:
+            errors.append((number, f"requirement '{name}' is repeated."))
+        names.add(name)
+        stop = block_end(headings, idx, 3, len(lines))
+        first_sub = next((i for i, _, _ in headings if idx < i < stop), stop)
+        if not any(says(words[key], lines[idx + 1 : first_sub]) for key in ("shall", "must")):
+            errors.append((number, f"requirement '{name}' has no {words['shall']} or {words['must']} in its text."))
+        scenarios = [
+            lines[i + 1 : block_end(headings, i, level, len(lines))]
+            for i, level, title in headings
+            if idx < i < stop and level == 4 and title.startswith("Scenario:")
+        ]
+        if not scenarios:
+            errors.append((number, f"requirement '{name}' has no '#### Scenario:'."))
+        elif not any(says(words["when"], body) and says(words["then"], body) for body in scenarios):
+            errors.append((number, f"requirement '{name}' has no scenario with {words['when']} and {words['then']}."))
+    return sorted(errors)
+
+
+def decision_errors(name: str, text: str) -> list[tuple[int, str]]:
+    """(line, reason) of every structural problem of a decision (MADR) file."""
+    lines, errors = visible_lines(text)
+    if not DECISION_NAME_RE.match(name):
+        errors.append((1, f"file name '{name}' is not NNNN-<kebab-title>.md."))
+    spans, missing = required_sections(lines, md_headings(lines), DECISION_SECTIONS)
+    errors += missing
+    errors += [(span[0] + 1, f"'## {title}' is empty.") for title, span in spans.items() if not has_text(lines, span)]
+    return sorted(errors)
+
+
+def line_errors(code: str, rel: str, found: list[tuple[int, str]]) -> list[dict[str, Any]]:
+    return [{"code": code, "artifact": rel, "line": line, "message": f"line {line}: {why}"} for line, why in found]
+
+
+def doc_file_errors(root: Path, path: Path) -> list[dict[str, Any]]:
+    """Structural errors of a file under docs/specs/ or docs/decisions/."""
+    rel = path.relative_to(root).as_posix()
+    text, broken = read_utf8(path)
+    if path.parent.name == "decisions":
+        return line_errors("DECISION_INVALID", rel, broken or decision_errors(path.name, text))
+    keywords = root / PROJECT_KEYWORDS
+    if present(keywords):
+        keywords, source = ensure_within_root(root, keywords), PROJECT_KEYWORDS
+    else:
+        keywords, source = KEYWORDS_FILE, KEYWORDS_FILE.name
+    if not keywords.is_file():
+        raise SddError(f"Keyword file is missing or not a file: {source}")
+    words, bad_words = read_keywords(keywords)
+    if bad_words:
+        return line_errors("KEYWORDS_INVALID", source, bad_words)
+    return line_errors("CAPABILITY_INVALID", rel, broken or capability_errors(text, words))
 
 
 def require_valid_fronts(root: Path, fronts: list[str]) -> None:
@@ -1473,11 +1639,13 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     require_project_files(root)
     resolved = resolve_target_path(root, args.target)
     stage = args.stage
-    if resolved.parent == root / ".sdd" / "backlog" and resolved.suffix == ".md":
+    is_front = resolved.parent == root / ".sdd" / "backlog"
+    is_doc = resolved.parent in (root / "docs" / "specs", root / "docs" / "decisions")
+    if (is_front or is_doc) and resolved.suffix == ".md":
         if stage is not None or args.round:
-            raise SddError("--stage and --round do not apply to a backlog front.")
+            raise SddError("--stage and --round do not apply to a backlog front or a documentation file.")
         rel = resolved.relative_to(root).as_posix()
-        errors = front_file_errors(resolved, rel)
+        errors = front_file_errors(resolved, rel) if is_front else doc_file_errors(root, resolved)
         return make_payload(
             "check", ok=not errors, target=rel, stage=None, round=False, artifacts=[], errors=errors, warnings=[]
         )
