@@ -2684,6 +2684,19 @@ class TestDocCheck(unittest.TestCase):
         hidden = CAPABILITY.replace("The tool SHALL approve only on request.", "`x` <!-- SHALL -->")
         self.assert_refused(rel, hidden, "SHALL or MUST", 9)
 
+    def test_repeated_required_section_is_refused(self) -> None:
+        again = CAPABILITY + "\n## Requirements\n\n### Requirement: Explicit approval\n\nThe tool SHALL.\n"
+        self.assert_refused("docs/specs/approval.md", again, "'## Requirements' section is repeated", 18)
+        self.assert_refused(
+            "docs/specs/approval.md", CAPABILITY + "\n## Purpose\n", "'## Purpose' section is repeated", 18
+        )
+        self.assert_refused(
+            "docs/decisions/0001-keep-one-file.md",
+            DECISION + "\n## Decision Outcome\n",
+            "'## Decision Outcome' section is repeated",
+            DECISION.count("\n") + 2,
+        )
+
     def test_decision_refusals(self) -> None:
         rel = "docs/decisions/0001-keep-one-file.md"
         for bad in ("docs/decisions/keep-one-file.md", "docs/decisions/001-x.md", "docs/decisions/0001-Keep_File.md"):

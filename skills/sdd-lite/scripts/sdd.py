@@ -705,14 +705,17 @@ def block_end(headings: list[tuple[int, int, str]], start: int, level: int, tota
 def required_sections(
     lines: list[str], headings: list[tuple[int, int, str]], names: tuple[str, ...]
 ) -> tuple[dict[str, tuple[int, int]], list[tuple[int, str]]]:
-    """The span of each required `## ` section, and the errors for a missing title or section."""
+    """The span of each required `## ` section, and the errors for a missing title or a missing or repeated section."""
     errors: list[tuple[int, str]] = []
     if not any(level == 1 and title for _, level, title in headings):
         errors.append((1, "missing the '# <title>' heading."))
     spans: dict[str, tuple[int, int]] = {}
     for idx, level, title in headings:
         if level == 2 and title in names:
-            spans.setdefault(title, (idx, block_end(headings, idx, level, len(lines))))
+            if title in spans:
+                errors.append((idx + 1, f"the '## {title}' section is repeated."))
+            else:
+                spans[title] = (idx, block_end(headings, idx, level, len(lines)))
     errors += [(1, f"missing the '## {name}' section.") for name in names if name not in spans]
     return spans, errors
 
