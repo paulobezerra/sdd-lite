@@ -51,7 +51,7 @@ Remove the temporary worktree after each run; keep the branch. Delete a POC bran
 
 ## Records
 
-Write each POC to `.sdd/specs/NNN-name/pocs/POC-NN-slug.md` from the [POC template](../templates/poc.md). While a POC is proposed, authorized, or undecided, list it in `spec.md`'s `Open items` section with its question, status, user decision, and link. A POC without a record, without the user's go/no-go, or (when run) without the user's decision on its result blocks Spec approval. Once resolved (concluded or declined with the user's decision), move its link and outcome to `Impacts and verifications` and remove it from `Open items`.
+Create each record with `python3 <skill-dir>/scripts/sdd.py new poc <target> <slug> --apply` (it writes `.sdd/specs/NNN-name/pocs/POC-NN-slug.md`; shape: [POC template](../templates/poc.md)), fill it, and run `python3 <skill-dir>/scripts/sdd.py check <record>`. Parts that only exist once the POC runs or is decided may keep their markers until the `Status` requires them. While a POC is proposed, authorized, or undecided, list it in `spec.md`'s `Open items` section with its question, status, user decision, and link. A POC without a record, without the user's go/no-go, or (when run) without the user's decision on its result blocks Spec approval. Once resolved (concluded or declined with the user's decision), move its link and outcome to `Impacts and verifications` and remove it from `Open items`.
 
 ## Sources
 

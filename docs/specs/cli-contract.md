@@ -64,7 +64,7 @@ Within one `schema_version` a contracted field MUST NOT be removed, renamed, or 
 
 ### Requirement: Check fields
 
-`check <target> --json` SHALL report the artifacts it validated and its findings, on success and on failure; `ok` is false when `errors` is not empty. `errors` and `warnings` hold check findings, or structure findings for a backlog front or documentation file, which reports no artifacts. An artifact's `kind` is one of the artifact kinds below, and its `path` is relative to the project root.
+`check <target> --json` SHALL report the artifacts it validated and its findings, on success and on failure; `ok` is false when `errors` is not empty. `errors` and `warnings` hold check findings, or structure findings for a backlog front or documentation file, which reports no artifacts. Findings about the format of a `.sdd/` artifact (structure, leftover template markers, items) are structure findings; on approved items and in rounds they are reported in `warnings`, which therefore may be filled outside round mode. An artifact's `kind` is one of the artifact kinds below, and its `path` is relative to the project root.
 
 - Artifact kinds: `spec`, `plan`, `bug`, `review`, `execution`, `pr`, `poc`, `project-context`, `implementation`
 
