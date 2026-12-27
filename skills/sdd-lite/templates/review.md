@@ -11,7 +11,7 @@
 
 ## Verified requirements
 
-<For each acceptance criterion (`AC-XX`): task (from `plan.md`, `spec.md` `Tasks`, or `bug.md`), observed behavior, `execution.md` claim (`## Acceptance criteria` / `## Checks`) where relevant, independent evidence, and actual pending work. For features, also verify `spec.md`'s `Risk triggers` line against the actual diff/scope (confirming `Alternatives` was not omitted when a risk trigger applied). Check claims and task criteria against code, diff, and applicable checks.>
+<For each acceptance criterion (`AC-XX`): task (from `plan.md` when present, otherwise `spec.md` `Tasks`; or `bug.md`), observed behavior, `execution.md` claim (`## Acceptance criteria` / `## Checks`) where relevant, independent evidence, and actual pending work. For features, also verify `spec.md`'s `Risk triggers` line against the actual diff/scope (confirming `Alternatives` was not omitted when a risk trigger applied). Check claims and task criteria against code, diff, and applicable checks.>
 
 ## Findings
 

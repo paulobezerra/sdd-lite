@@ -77,7 +77,7 @@
 
 ## Tasks
 
-<Optional — include when `plan.md` is not needed (single task or tasks without inter-task dependencies or execution waves); omit when `$sdd-lite plan` will be used.>
+<Optional — include by default, with tasks listed in execution order; omit when `$sdd-lite plan` will be used (the user asked for it or wants parallel subagents). When a task needs the result of an earlier one, say so in its `Acceptance` text.>
 
 - **TNNN-01 — <delivered outcome>.**
   - **Criteria:** <AC-XX covered>

@@ -54,12 +54,22 @@ A doubt SHALL be settled by a local temporary-folder verification when it needs 
 
 ### Requirement: Inline tasks
 
-A spec whose tasks have no dependencies or waves SHALL carry them in its `Tasks` section; otherwise it directs the user to `plan`.
+A spec SHALL carry its tasks in its `Tasks` section, in execution order, naming any dependency in the task's `Acceptance`; it MUST omit them and direct the user to `plan` only when the user asks for `plan` or wants parallel subagents.
 
 #### Scenario: Single task
 
 - WHEN one task delivers the change
 - THEN code can run right after approval
+
+#### Scenario: Dependent tasks
+
+- WHEN tasks depend only on execution order
+- THEN they stay in `Tasks` and code can run right after approval
+
+#### Scenario: Large delivery
+
+- WHEN the agent judges the delivery large
+- THEN it suggests `plan` in one line and keeps the tasks in the spec unless the user accepts
 
 ### Requirement: Readiness gate
 
