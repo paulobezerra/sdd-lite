@@ -1,7 +1,8 @@
 # SPEC — Mechanical and validated `.sdd/` files
 
-**ID:** 016-mechanical-sdd-files · **Status:** proposed · **Date:** 2026-12-27
+**ID:** 016-mechanical-sdd-files · **Status:** approved · **Date:** 2026-12-27
 **Branch:** `feature/016-mechanical-sdd-files`
+**Approved commit:** e14e698
 
 > Parallel work (note for every later command). Backlog items 014, 015, 016, and 017 are being implemented at the same time, each in its own Git worktree. This item lives only in the worktree `../sdd-lite-016` (sibling of the main checkout), on the branch above, created from `origin/main` at `6d9fa11`. Run `plan`, `code`, `review`, and every `sdd.py` call with that worktree as the project root; do not switch branches in another folder or edit another item's worktree or branch. The other items may change the same files (`sdd.py`, `tests/test_sdd.py`, `SKILL.md`, `guidelines/`, `commands/`, `templates/`, `README.md`, the backlog front, `.sdd/index.md`): change only what this spec needs, integrate `origin/main` before `review`, and regenerate `.sdd/index.md` with `sdd list --apply` instead of merging it by hand.
 
