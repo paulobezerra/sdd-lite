@@ -17,7 +17,7 @@ import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 SCHEMA_VERSION = 1
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -67,8 +67,30 @@ ROUND_WARNING_CODES = frozenset(
     }
 )
 
+# The one code of a refusal that has only a message (see docs/specs/cli-contract.md in the repository).
+REFUSED = "REFUSED"
+REVIEW_STATUSES = ("open", "corrections pending", "complete")
+REVIEW_RESULTS = ("pass", "changes_requested", "blocked")
+SELF_REVIEW_VALUES = ("yes", "no", "unknown")
+EXECUTION_STATUSES = ("PENDING", "SUCCESS")
 RETURN_STAGES = frozenset({"spec", "plan", "bug", "code", "review"})
 VALID_STAGES = ("spec", "plan", "bug", "code", "review")
+# Optional header keys: every read and write of these headers goes through these names.
+APPROVED_COMMIT_HEADER = "Approved commit"
+BLOCKED_HEADER = "Blocked"
+RETURN_TO_HEADER = "Return to"
+RELATES_TO_HEADER = "Relates to"
+ORIGIN_HEADER = "Origin"
+OPTIONAL_HEADERS = (APPROVED_COMMIT_HEADER, BLOCKED_HEADER, RETURN_TO_HEADER, RELATES_TO_HEADER, ORIGIN_HEADER)
+# First-line marker of a `review.md` with a round to audit: the prefix, then the round number.
+PENDING_ROUND_PREFIX = "Pending round: "
+# Tool paths, relative to the project root.
+BACKLOG_DIR = ".sdd/backlog"
+INDEX_FILE = ".sdd/index.md"
+FRONT_STATES = ("active", "finished")
+FRONT_ACTIVE, FRONT_FINISHED = FRONT_STATES
+BACKLOG_ITEM_STATES = ("no spec or bug", "in progress", "delivered", "missing")
+ITEM_UNSTARTED, ITEM_IN_PROGRESS, ITEM_DELIVERED, ITEM_MISSING = BACKLOG_ITEM_STATES
 # Ordered statuses of each contract artifact: the single source for allowed statuses,
 # the pre-approval status, and the placeholder text of the templates.
 CONTRACT_STATUS_ORDER: dict[str, tuple[str, ...]] = {
@@ -265,7 +287,7 @@ def parse_header_fields(text: str) -> tuple[str, dict[str, str]]:
 
 def parse_relates_to(fields: dict[str, str]) -> list[str]:
     """Comma-separated item IDs of the `Relates to:` header line."""
-    return [part.strip() for part in fields.get("Relates to", "").split(",") if part.strip()]
+    return [part.strip() for part in fields.get(RELATES_TO_HEADER, "").split(",") if part.strip()]
 
 
 def extract_front(text: str) -> str:
@@ -344,7 +366,7 @@ def render_index(specs: list[ArtifactSummary]) -> str:
 def sync_index(root: Path, *, apply: bool) -> tuple[Path, bool]:
     """Preview or write .sdd/index.md from all current specs. Returns (path, changed)."""
     sdd_dir = ensure_within_root(root, root / ".sdd")
-    index_path = ensure_within_root(root, sdd_dir / "index.md")
+    index_path = ensure_within_root(root, root / INDEX_FILE)
     specs = scan_artifacts(root, "spec")
     rendered = render_index(specs)
     existing = index_path.read_text(encoding="utf-8") if index_path.is_file() else None
@@ -504,7 +526,7 @@ def render_new_artifact(kind: str, item_id: str, branch: str, title: str, origin
         at = next((idx for idx, line in enumerate(lines) if line.startswith(marker)), None)
         if at is None:
             raise SddError(f"Template {KINDS[kind].artifact} is missing its origin marker '{marker}'.")
-        lines[at] = origin if kind == "spec" else f"**Origin:** {origin}"
+        lines[at] = origin if kind == "spec" else f"**{ORIGIN_HEADER}:** {origin}"
         text = "\n".join(lines) + "\n"
     today = datetime.date.today().isoformat()
 
@@ -533,7 +555,7 @@ def insert_header_line(text: str, line: str) -> str:
 
 
 def front_rel(front: str) -> str:
-    return f".sdd/backlog/{front}.md"
+    return f"{BACKLOG_DIR}/{front}.md"
 
 
 def front_path(root: Path, front: str) -> Path:
@@ -874,9 +896,9 @@ def front_versions(root: Path, front: str, base_branch: str) -> tuple[str | None
 
 def known_fronts(root: Path, base_branch: str) -> list[str]:
     """Names of the fronts in the working tree or on origin/<base>."""
-    tree = run_git(root, ["ls-tree", "--name-only", f"origin/{base_branch}", ".sdd/backlog/"])
+    tree = run_git(root, ["ls-tree", "--name-only", f"origin/{base_branch}", f"{BACKLOG_DIR}/"])
     paths = [Path(line.strip()) for line in tree.stdout.splitlines()] if tree.returncode == 0 else []
-    backlog_dir = root / ".sdd" / "backlog"
+    backlog_dir = root / BACKLOG_DIR
     if present(backlog_dir):
         paths += backlog_dir.glob("*.md")
     return sorted({p.stem for p in paths if p.suffix == ".md" and FRONT_NAME_RE.match(p.stem)})
@@ -945,7 +967,7 @@ def write_item_id(root: Path, front: str, name: str, item_id: str) -> None:
 def item_state(root: Path, base_branch: str, name: str, ids: list[str], folders: set[str]) -> tuple[str | None, str]:
     """(ID, state) of an item: `folders` are every item folder known in the working tree or on a branch."""
     if not ids:
-        return None, "no spec or bug"
+        return None, ITEM_UNSTARTED
     in_progress = None
     for item_id in ids:
         for subdir in (KINDS["spec"].subdir, KINDS["bug"].subdir):
@@ -954,9 +976,9 @@ def item_state(root: Path, base_branch: str, name: str, ids: list[str], folders:
                 continue
             review = git_file_at(root, f"origin/{base_branch}", f"{folder}/review.md")
             if review is not None and parse_header_fields(review)[1].get("Result") == "pass":
-                return item_id, "delivered"
+                return item_id, ITEM_DELIVERED
             in_progress = in_progress or item_id
-    return (in_progress, "in progress") if in_progress else (ids[0], "missing")
+    return (in_progress, ITEM_IN_PROGRESS) if in_progress else (ids[0], ITEM_MISSING)
 
 
 def cmd_backlog(args: argparse.Namespace) -> dict[str, Any]:
@@ -971,7 +993,7 @@ def cmd_backlog(args: argparse.Namespace) -> dict[str, Any]:
             raise SddError(f"Unknown front '{args.front}': no {front_rel(args.front)}.")
         names = [args.front]
     else:
-        backlog_dir = root / ".sdd" / "backlog"
+        backlog_dir = root / BACKLOG_DIR
         names = sorted(p.stem for p in backlog_dir.glob("*.md") if FRONT_NAME_RE.match(p.stem)) if present(backlog_dir) else []
     require_valid_fronts(root, names)
 
@@ -993,11 +1015,11 @@ def cmd_backlog(args: argparse.Namespace) -> dict[str, Any]:
             own = [entry["id"]] if entry["id"] else []
             ids = list(dict.fromkeys(own + recorded.get(entry["name"], [])))
             item_id, state = item_state(root, base_branch, entry["name"], ids, folders)
-            if state == "missing":
+            if state == ITEM_MISSING:
                 warnings.append(f"{front}/{entry['name']}: ID {item_id} has no spec or bug folder anywhere.")
             items.append({"name": entry["name"], "key": entry["key"], "id": item_id, "state": state})
-        finished = bool(items) and all(item["state"] == "delivered" for item in items)
-        fronts.append({"front": front, "state": "finished" if finished else "active", "items": items})
+        finished = bool(items) and all(item["state"] == ITEM_DELIVERED for item in items)
+        fronts.append({"front": front, "state": FRONT_FINISHED if finished else FRONT_ACTIVE, "items": items})
 
     if args.front is not None:
         return make_payload("backlog", warnings=warnings, **fronts[0])
@@ -1079,7 +1101,7 @@ def scaffold_item(kind: str, folder: Path, artifact: Path, item_id: str, branch:
     else:
         content = render_new_artifact(kind, item_id, branch, title, origin)
     if relates:
-        content = insert_header_line(content, f"**Relates to:** {', '.join(relates)}")
+        content = insert_header_line(content, f"**{RELATES_TO_HEADER}:** {', '.join(relates)}")
     artifact.write_text(content, encoding="utf-8")
 
 
@@ -1264,7 +1286,7 @@ def normalize_contract_for_diff(text: str) -> str:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.startswith("**Approved commit:**") or stripped.startswith("**Blocked:**"):
+        if stripped.startswith(f"**{APPROVED_COMMIT_HEADER}:**") or stripped.startswith(f"**{BLOCKED_HEADER}:**"):
             continue
         norm_line = STATUS_SUB_RE.sub(r"\1<STATUS>\3", line)
         norm_header.append(norm_line.rstrip())
@@ -1406,9 +1428,9 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
             add_err("UNKNOWN_RELATED_ID", f"'Relates to' lists '{related}', which matches no item folder.")
 
     status = fields.get("Status", "").strip()
-    approved_commit = fields.get("Approved commit", "").strip() or None
-    blocked_reason = fields.get("Blocked", "").strip() or None
-    return_to = fields.get("Return to", "").strip() or None
+    approved_commit = fields.get(APPROVED_COMMIT_HEADER, "").strip() or None
+    blocked_reason = fields.get(BLOCKED_HEADER, "").strip() or None
+    return_to = fields.get(RETURN_TO_HEADER, "").strip() or None
     readiness_blockers: list[dict[str, str]] = []
 
     if kind in CONTRACT_STATUSES:
@@ -1486,17 +1508,17 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
                 )
 
     elif kind == "review":
-        if status and status not in {"open", "corrections pending", "complete"}:
+        if status and status not in REVIEW_STATUSES:
             add_err("INVALID_STATUS", f"Invalid Status '{status}' for review.md.")
         result_val = fields.get("Result", "").strip()
-        if result_val and result_val not in {"pass", "changes_requested", "blocked"}:
+        if result_val and result_val not in REVIEW_RESULTS:
             add_err("INVALID_RESULT", f"Invalid Result '{result_val}' for review.md.")
         self_rev = fields.get("Self-review", "").strip()
-        if self_rev and self_rev not in {"yes", "no", "unknown"}:
+        if self_rev and self_rev not in SELF_REVIEW_VALUES:
             add_err("INVALID_SELF_REVIEW", f"Invalid Self-review '{self_rev}' for review.md.")
 
     elif kind == "execution":
-        if status and status not in {"PENDING", "SUCCESS"}:
+        if status and status not in EXECUTION_STATUSES:
             add_err("INVALID_STATUS", f"Invalid Status '{status}' for execution.md.")
         for sec in EXECUTION_SECTIONS:
             if not has_section(text, sec):
@@ -1639,7 +1661,7 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     require_project_files(root)
     resolved = resolve_target_path(root, args.target)
     stage = args.stage
-    is_front = resolved.parent == root / ".sdd" / "backlog"
+    is_front = resolved.parent == root / BACKLOG_DIR
     is_doc = resolved.parent in (root / "docs" / "specs", root / "docs" / "decisions")
     if (is_front or is_doc) and resolved.suffix == ".md":
         if stage is not None or args.round:
@@ -1716,10 +1738,10 @@ def update_artifact_header(
     status_updated = False
     for line in header:
         stripped = line.strip()
-        if stripped.startswith("**Approved commit:**"):
+        if stripped.startswith(f"**{APPROVED_COMMIT_HEADER}:**"):
             existing_approved_line = line
             continue
-        if stripped.startswith("**Blocked:**"):
+        if stripped.startswith(f"**{BLOCKED_HEADER}:**"):
             continue
         if not status_updated and "**Status:**" in line:
             line = STATUS_SUB_RE.sub(rf"\g<1>{new_status}\g<3>", line, count=1)
@@ -1743,7 +1765,7 @@ def update_artifact_header(
 
     extra_lines: list[str] = []
     if approved_commit is not None:
-        extra_lines.append(f"**Approved commit:** {approved_commit}")
+        extra_lines.append(f"**{APPROVED_COMMIT_HEADER}:** {approved_commit}")
     elif keep_approved_commit and existing_approved_line is not None:
         extra_lines.append(existing_approved_line)
     if blocked_line is not None:
@@ -1886,7 +1908,7 @@ def transition_blocked(ctx: StateContext) -> dict[str, Any]:
         ctx.text,
         new_status="blocked",
         keep_approved_commit=was_approved,
-        blocked_line=f"**Blocked:** {ctx.reason} · **Return to:** {ctx.target_return_to}",
+        blocked_line=f"**{BLOCKED_HEADER}:** {ctx.reason} · **{RETURN_TO_HEADER}:** {ctx.target_return_to}",
     )
     updated = append_status_history(
         updated,
@@ -1928,12 +1950,44 @@ def commit_paths(root: Path, paths: list[str], message: str, what: str) -> str:
     return short_head(root)
 
 
+def approval_snapshot(root: Path, paths: list[str]) -> Callable[[], None]:
+    """Record HEAD and the content and staged entry of these paths; the returned call puts them back."""
+    head = git_output(run_git(root, ["rev-parse", "HEAD"]), "read HEAD")
+    contents: dict[str, bytes | None] = {}
+    entries: dict[str, str] = {}
+    for rel in paths:
+        path = ensure_within_root(root, root / rel)
+        contents[rel] = path.read_bytes() if path.is_file() else None
+        listed = git_output(run_git(root, ["ls-files", "--stage", "--full-name", "--", rel]), f"read the staged {rel}")
+        if listed:
+            info, _, full_name = listed.partition("\t")
+            mode, sha, stage = info.split()
+            if stage != "0":
+                raise SddError(f"Cannot approve: {rel} has a merge conflict. Resolve it first.")
+            entries[rel] = f"{mode},{sha},{full_name}"
+
+    def restore() -> None:
+        for rel, data in contents.items():
+            if data is None:
+                (root / rel).unlink(missing_ok=True)
+            else:
+                (root / rel).write_bytes(data)
+        current = git_output(run_git(root, ["rev-parse", "HEAD"]), "read HEAD")
+        if current != head:  # undo the C1 of this run; the old value guards against moving anything else
+            git_output(run_git(root, ["update-ref", "HEAD", head, current]), "undo the C1 commit")
+        for rel in paths:
+            args = ["--add", "--cacheinfo", entries[rel]] if rel in entries else ["--force-remove", "--", rel]
+            git_output(run_git(root, ["update-index", *args]), f"restore the staged {rel}")
+
+    return restore
+
+
 def origin_item(ctx: StateContext) -> tuple[str, str] | None:
     """(front, item) of the backlog item this spec or bug came from, read from its Origin link."""
     if ctx.kind == "spec":
         text = "\n".join(get_section_lines(ctx.text, "Origin") or [])
     elif ctx.kind == "bug":
-        text = parse_header_fields(ctx.text)[1].get("Origin", "")
+        text = parse_header_fields(ctx.text)[1].get(ORIGIN_HEADER, "")
     else:
         return None
     match = ORIGIN_ITEM_RE.search(text)
@@ -1989,17 +2043,22 @@ def transition_approved(ctx: StateContext) -> dict[str, Any]:
         return ctx.result("approved", approved_commit=None if needs_c1 else existing_c1, c1_created=needs_c1)
 
     c1_paths = [ctx.rel, front] if front else [ctx.rel]
-    c1_sha = commit_paths(ctx.root, c1_paths, f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
+    restore = approval_snapshot(ctx.root, c1_paths + ([INDEX_FILE] if ctx.kind == "spec" else []))
+    try:
+        c1_sha = commit_paths(ctx.root, c1_paths, f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
 
-    # C2: the approved header and, for a spec, the regenerated index travel in the same commit.
-    ctx.path.write_text(update_artifact_header(ctx.text, new_status="approved", approved_commit=c1_sha, blocked_line=None), encoding="utf-8")
-    paths = [ctx.rel]
-    if ctx.kind == "spec":
-        index_path, _ = sync_index(ctx.root, apply=True)
-        index_rel = index_path.relative_to(ctx.root).as_posix()
-        if run_git(ctx.root, ["status", "--porcelain", "--", index_rel]).stdout.strip():
-            paths.append(index_rel)
-    c2_sha = commit_paths(ctx.root, paths, f"docs({ctx.item_id}): approve {ctx.path.name}", "C2")
+        # C2: the approved header and, for a spec, the regenerated index travel in the same commit.
+        ctx.path.write_text(update_artifact_header(ctx.text, new_status="approved", approved_commit=c1_sha, blocked_line=None), encoding="utf-8")
+        paths = [ctx.rel]
+        if ctx.kind == "spec":
+            index_path, _ = sync_index(ctx.root, apply=True)
+            index_rel = index_path.relative_to(ctx.root).as_posix()
+            if run_git(ctx.root, ["status", "--porcelain", "--", index_rel]).stdout.strip():
+                paths.append(index_rel)
+        c2_sha = commit_paths(ctx.root, paths, f"docs({ctx.item_id}): approve {ctx.path.name}", "C2")
+    except (SddError, OSError) as exc:  # a refused approval changes nothing
+        restore()
+        raise SddError(str(exc)) from exc
     return ctx.result("approved", approved_commit=c1_sha, approval_commit=c2_sha, c1_created=needs_c1, index_updated=len(paths) > 1)
 
 
@@ -2031,9 +2090,9 @@ def cmd_state(args: argparse.Namespace) -> dict[str, Any]:
         text=text,
         current=current,
         item_id=fields.get("ID", artifact_path.parent.name).strip() or artifact_path.parent.name,
-        approved_commit=fields.get("Approved commit", "").strip() or None,
-        blocked_reason=fields.get("Blocked", "").strip() or None,
-        return_to=fields.get("Return to", "").strip() or None,
+        approved_commit=fields.get(APPROVED_COMMIT_HEADER, "").strip() or None,
+        blocked_reason=fields.get(BLOCKED_HEADER, "").strip() or None,
+        return_to=fields.get(RETURN_TO_HEADER, "").strip() or None,
         reason=(args.reason or "").strip(),
         target_return_to=(args.return_to or "").strip(),
     )
@@ -2209,7 +2268,7 @@ def cmd_evidence(args: argparse.Namespace) -> dict[str, Any]:
         upstream_text = upstream_path.read_text(encoding="utf-8")
         _, up_fields = parse_header_fields(upstream_text)
         up_status = up_fields.get("Status", "").strip()
-        header_commit = up_fields.get("Approved commit", "").strip()
+        header_commit = up_fields.get(APPROVED_COMMIT_HEADER, "").strip()
         if round_mode:
             if up_status == "approved" and SHA_RE.match(header_commit):
                 approved_commit = header_commit
@@ -2454,7 +2513,7 @@ def apply_new(root: Path, situation: dict[str, Any]) -> dict[str, Any]:
     return {"branch": name, "action": "new", "start_point": start_point, "updated": True}
 
 
-PENDING_ROUND_RE = re.compile(r"^Pending round: \d+\s*$")
+PENDING_ROUND_RE = re.compile(rf"^{PENDING_ROUND_PREFIX}\d+\s*$")
 
 
 def mark_pending_round(review_path: Path, number: int) -> None:
@@ -2469,7 +2528,7 @@ def mark_pending_round(review_path: Path, number: int) -> None:
         if in_header and "**Status:** complete" in line:
             lines[idx] = STATUS_SUB_RE.sub(r"\g<1>open\g<3>", line, count=1)
             break
-    review_path.write_text("\n".join([f"Pending round: {number}", ""] + lines) + "\n", encoding="utf-8")
+    review_path.write_text("\n".join([f"{PENDING_ROUND_PREFIX}{number}", ""] + lines) + "\n", encoding="utf-8")
 
 
 def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
@@ -2503,13 +2562,13 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
 
 def format_errors(payload: dict[str, Any]) -> str:
     lines: list[str] = []
-    for err in payload.get("errors") or ["Unknown error"]:
-        if isinstance(err, dict):
-            art = err.get("artifact", "")
-            prefix = f"ERROR [{err.get('code', 'ERROR')}] ({art}): " if art else f"ERROR [{err.get('code', 'ERROR')}]: "
-            lines.append(f"{prefix}{err.get('message', 'Unknown error')}")
+    for err in payload.get("errors") or [{"code": REFUSED, "message": "Unknown error"}]:
+        art = err.get("artifact", "")
+        if err["code"] == REFUSED:
+            prefix = "ERROR: "
         else:
-            lines.append(f"ERROR: {err}")
+            prefix = f"ERROR [{err['code']}] ({art}): " if art else f"ERROR [{err['code']}]: "
+        lines.append(f"{prefix}{err['message']}")
     return "\n".join(lines)
 
 
@@ -2571,7 +2630,7 @@ def format_round(payload: dict[str, Any]) -> str:
         result = payload["result"]
         lines = [f"[applied] {result['action']} -> {result['branch']} (updated={str(result['updated']).lower()})"]
         if payload.get("pending_round"):
-            lines.append(f"  Pending round: {payload['pending_round']} written in review.md")
+            lines.append(f"  {PENDING_ROUND_PREFIX}{payload['pending_round']} written in review.md")
         lines.extend(f"  WARNING [{w['code']}]: {w['message']}" for w in payload.get("warnings", []))
         return "\n".join(lines)
     new = payload["new_branch"]
@@ -2795,7 +2854,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": SCHEMA_VERSION,
             "ok": False,
             "command": command,
-            "errors": exc.errors if isinstance(exc, FrontError) else [str(exc)],
+            "errors": exc.errors if isinstance(exc, FrontError) else [{"code": REFUSED, "message": str(exc)}],
         }
         if as_json:
             print(json.dumps(err_payload, indent=2))

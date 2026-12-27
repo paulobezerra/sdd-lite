@@ -124,7 +124,7 @@ SDD Lite bundles a Python 3 standard-library-only CLI at `skills/sdd-lite/script
 | `evidence` | Collects `Approved commit`, `Base commit`, delivery commits, and changed file paths from Git and previews/updates `## References` (including `- **Changed files:**`) in `execution.md`, preserving prior commits, `## Checks` rows, and all 5 frozen sections | `<target> [--base <sha>] [--apply] [--json] [--root <dir>]` |
 
 - **Universal `--apply` safety:** All mutating commands (`new`, `list`, `state`, `evidence`, `round`) perform a read-only dry-run by default — no file writes, branch creation, or local commits occur unless `--apply` is explicitly passed (`check` and `backlog` are always read-only).
-- **Structured `--json` output:** All seven commands support concise text output by default and `--json` (with `"schema_version": 1`) plus deterministic exit codes (`0` on success, non-zero on validation, precondition, or safety failure).
+- **Structured `--json` output:** All seven commands support concise text output by default and `--json` (with `"schema_version": 1`) plus deterministic exit codes (`0` on success, non-zero on validation, precondition, or safety failure). Extensions can rely on the [`--json` contract](docs/specs/cli-contract.md): envelope, errors, compatibility rule, and the fields of `list`, `check`, and `backlog`.
 - **Safety boundaries:** Enforces strict project-root path and symlink containment, never overwrites existing user artifacts, never deletes files or branches, refuses `new` on existing branches, keeps the user's uncommitted changes untouched and out of its commits, and runs Git exclusively via fixed argument lists with no shell interpolation.
 
 ## Rules in short

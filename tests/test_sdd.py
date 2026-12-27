@@ -9,8 +9,10 @@ import ast
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -406,7 +408,7 @@ class TestSddNew(unittest.TestCase):
             (repo / "shared.txt").write_text("dirty on side\n", encoding="utf-8")
             refused = run_sdd(repo, "new", "spec", "refused", "--apply", "--json")
             self.assertNotEqual(refused.returncode, 0)
-            self.assertIn("overwritten", json.loads(refused.stdout)["errors"][0])
+            self.assertIn("overwritten", json.loads(refused.stdout)["errors"][0]["message"])
             self.assertFalse((repo / ".sdd" / "specs" / "002-refused").exists())
             self.assertEqual((repo / "shared.txt").read_text(encoding="utf-8"), "dirty on side\n")
 
@@ -1150,6 +1152,136 @@ class TestSddEvidence(unittest.TestCase):
             ep_bug = json.loads(ev_bug.stdout)
             self.assertEqual(ep_bug["approved_commit"], bug_c1)
             self.assertEqual(ep_bug["changed_files"], ["bugfix.py"])
+
+
+class TestSddJsonContract(unittest.TestCase):
+    """The `--json` contract in docs/specs/cli-contract.md against what sdd.py emits and defines."""
+
+    CONTRACT = REPO_ROOT / "docs" / "specs" / "cli-contract.md"
+    TYPES = {"string": str, "boolean": bool, "integer": int, "list": list, "null": type(None)}
+
+    def names(self, label: str) -> list[str]:
+        """The backticked names of the contract's '- <label>: ...' line."""
+        lines = [ln for ln in self.CONTRACT.read_text(encoding="utf-8").splitlines() if ln.startswith(f"- {label}: ")]
+        self.assertEqual(len(lines), 1, f"one '- {label}:' line in the contract")
+        return re.findall(r"`([^`]+)`", lines[0].removeprefix(f"- {label}: "))
+
+    def assert_shape(self, label: str, value: dict) -> None:
+        """Same field names as the contract line, each value of a declared type."""
+        line = next(ln for ln in self.CONTRACT.read_text(encoding="utf-8").splitlines() if ln.startswith(f"- {label}: "))
+        declared = dict(re.findall(r"`([^`]+)` \(([^)]+)\)", line))
+        self.assertEqual(set(value), set(declared), label)
+        for name, types in declared.items():
+            self.assertIsInstance(value[name], tuple(self.TYPES[t] for t in types.split(" or ")), f"{label}.{name}")
+
+    def read(self, repo: Path, *args: str, code: int = 0) -> dict:
+        proc = run_sdd(repo, *args, "--json")
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_consumer_lists_validates_and_reads_status_from_json_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-sample", status="proposed")
+            item = self.read(repo, "list")["items"][0]
+            checked = self.read(repo, "check", item["id"])
+            self.assertTrue(checked["ok"])
+            self.assertEqual([a["status"] for a in checked["artifacts"] if a["kind"] == item["kind"]], ["proposed"])
+
+    def test_refusals_are_objects_with_code_and_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            before = run_git(repo, "status", "--porcelain").stdout
+            for args in (("new", "spec", "Bad Slug"), ("backlog", "none"), ("check", "999"),
+                         ("state", "999", "approved"), ("evidence", "999"), ("round", "999")):
+                payload = self.read(repo, *args, code=1)
+                self.assert_shape("Refusal", payload)
+                self.assertFalse(payload["ok"])
+                for error in payload["errors"]:
+                    self.assert_shape("Refusal entry", error)
+                    self.assertEqual(error["code"], "REFUSED")
+                text = run_sdd(repo, *args)
+                self.assertEqual(text.stderr, f"ERROR: {payload['errors'][0]['message']}\n")
+            self.assertEqual(run_git(repo, "status", "--porcelain").stdout, before)
+
+    def test_refused_approval_changes_no_file(self) -> None:
+        hooks = {
+            "C1": ("pre-commit", "#!/bin/sh\nexit 1\n"),
+            "C2": ("commit-msg", '#!/bin/sh\n! grep -q ": approve " "$1"\n'),
+        }
+        for (commit, (name, script)), staged in itertools.product(hooks.items(), (False, True)):
+            with self.subTest(rejects=commit, staged=staged), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                spec = write_spec(repo, "001-sample", status="proposed")
+                if staged:  # a staged version and a later unstaged edit must both survive
+                    run_git(repo, "add", str(spec))
+                    spec.write_text(spec.read_text(encoding="utf-8") + "\nLater edit.\n", encoding="utf-8")
+                hook = repo / ".git" / "hooks" / name
+                hook.write_text(script, encoding="utf-8")
+                hook.chmod(0o755)
+
+                def snapshot() -> tuple:
+                    return (
+                        spec.read_bytes(),
+                        (repo / ".sdd" / "index.md").exists(),
+                        run_git(repo, "status", "--porcelain", "-uall").stdout,
+                        run_git(repo, "ls-files", "-s").stdout,
+                        run_git(repo, "rev-parse", "HEAD").stdout,
+                    )
+
+                before = snapshot()
+                payload = self.read(repo, "state", "001", "approved", "--apply", code=1)
+                self.assertEqual(payload["errors"][0]["code"], "REFUSED")
+                self.assertIn(commit, payload["errors"][0]["message"])
+                self.assertEqual(snapshot(), before)
+
+    def test_payload_fields_match_the_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-sample", status="approved")
+            front = repo / ".sdd" / "backlog" / "checkout.md"
+            front.parent.mkdir(parents=True)
+            front.write_text("# Checkout\n\n## Objective\n\nSell.\n\n## Items\n\n### cart\n\nText.\n", encoding="utf-8")
+
+            listed = self.read(repo, "list")
+            self.assert_shape("`list` payload", listed)
+            self.assert_shape("`list` item", listed["items"][0])
+
+            checked = self.read(repo, "check", "001", code=1)
+            self.assert_shape("`check` payload", checked)
+            self.assert_shape("`check` artifact", checked["artifacts"][0])
+            self.assert_shape("Check finding", checked["errors"][0])
+
+            fronts = self.read(repo, "backlog")
+            self.assert_shape("`backlog` payload", fronts)
+            self.assert_shape("`backlog` front", fronts["fronts"][0])
+            one = self.read(repo, "backlog", "checkout")
+            self.assert_shape("`backlog <front>` payload", one)
+            self.assert_shape("`backlog <front>` item", one["items"][0])
+
+            front.write_text("# Checkout\n", encoding="utf-8")
+            self.assert_shape("Structure finding", self.read(repo, "check", ".sdd/backlog/checkout.md", code=1)["errors"][0])
+
+    def test_frozen_values_match_sdd(self) -> None:
+        self.assertEqual(self.names("`schema_version`"), [str(sdd_module.SCHEMA_VERSION)])
+        for kind, statuses in sdd_module.CONTRACT_STATUS_ORDER.items():
+            self.assertEqual(self.names(f"`{kind}.md` status"), list(statuses))
+        self.assertEqual(set(self.names("`review.md` status")), set(sdd_module.REVIEW_STATUSES))
+        self.assertEqual(set(self.names("`review.md` result")), set(sdd_module.REVIEW_RESULTS))
+        self.assertEqual(set(self.names("`review.md` self-review")), set(sdd_module.SELF_REVIEW_VALUES))
+        self.assertEqual(set(self.names("`execution.md` status")), set(sdd_module.EXECUTION_STATUSES))
+        self.assertEqual(set(self.names("Return stages")), set(sdd_module.RETURN_STAGES))
+        for kind, headers in sdd_module.REQUIRED_HEADERS.items():
+            self.assertEqual(self.names(f"`{kind}.md` headers"), list(headers))
+        self.assertEqual(self.names("Optional headers"), list(sdd_module.OPTIONAL_HEADERS))
+        self.assertEqual(self.names("`review.md` marker"), [f"{sdd_module.PENDING_ROUND_PREFIX}N"])
+        self.assertEqual(self.names("Artifact kinds"), list(sdd_module.ARTIFACT_FILES.values()))
+        self.assertEqual(self.names("Front states"), list(sdd_module.FRONT_STATES))
+        self.assertEqual(self.names("Backlog item states"), list(sdd_module.BACKLOG_ITEM_STATES))
+        self.assertEqual(self.names("Tool paths"), [f"{sdd_module.BACKLOG_DIR}/<front>.md", sdd_module.INDEX_FILE])
+        self.assertEqual(set(self.names("Artifact files")), set(sdd_module.ARTIFACT_FILES))
+        self.assertEqual(self.names("Item folders"), [f".sdd/{d}/" for d in sdd_module.ITEM_DIRS])
+        self.assertEqual(run_sdd(REPO_ROOT, "check", "docs/specs/cli-contract.md").returncode, 0)
 
 
 class TestSddStaticHygiene(unittest.TestCase):
@@ -2046,7 +2178,7 @@ class TestSddChangesAndRounds(unittest.TestCase):
             for target in ("PROJ-1", ".sdd/changes/PROJ-1", ".sdd/changes/PROJ-1/execution.md"):
                 res = run_sdd(repo, "state", target, "approved", "--apply", "--json")
                 self.assertNotEqual(res.returncode, 0, target)
-                self.assertIn("change record", json.loads(res.stdout)["errors"][0])
+                self.assertIn("change record", json.loads(res.stdout)["errors"][0]["message"])
             self.assertEqual(execution.read_text(encoding="utf-8"), before)
 
     def test_round_mode_turns_approval_failures_into_warnings_but_blocked_and_cancelled_block(self) -> None:
@@ -2170,7 +2302,7 @@ class TestSddChangesAndRounds(unittest.TestCase):
             (change / "execution.md").write_text("# x\n", encoding="utf-8")
             res = run_sdd(repo, "check", "BUG-7", "--json")
             self.assertNotEqual(res.returncode, 0)
-            msg = json.loads(res.stdout)["errors"][0]
+            msg = json.loads(res.stdout)["errors"][0]["message"]
             self.assertIn("Ambiguous", msg)
             self.assertIn(".sdd/specs/BUG-7-spec", msg)
             self.assertIn(".sdd/changes/BUG-7", msg)
@@ -2405,7 +2537,7 @@ class TestSddRoundExecution(unittest.TestCase):
             (repo / "dirty.txt").write_text("x\n", encoding="utf-8")
             dirty_continue = run_sdd(repo, "round", "007", "--branch", "continue", "--apply", "--json")
             self.assertNotEqual(dirty_continue.returncode, 0)
-            self.assertIn("dirty", json.loads(dirty_continue.stdout)["errors"][0])
+            self.assertIn("dirty", json.loads(dirty_continue.stdout)["errors"][0]["message"])
             self.assertEqual(run_git(repo, "branch", "--show-current").stdout.strip(), "main")
             fresh = run_sdd(repo, "round", "007", "--branch", "new", "--apply", "--json")
             self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
@@ -2782,7 +2914,7 @@ class TestSddBaseAndBranchName(unittest.TestCase):
             repo = self._repo_without_declared_base(tmp)
             refused = run_sdd(repo, "new", "spec", "needs-base", "--json")
             self.assertNotEqual(refused.returncode, 0)
-            self.assertIn("--base", json.loads(refused.stdout)["errors"][0])
+            self.assertIn("--base", json.loads(refused.stdout)["errors"][0]["message"])
             run_git(repo, "branch", "-f", "develop", "main")
             run_git(repo, "push", "origin", "develop")
             created = run_sdd(repo, "new", "spec", "needs-base", "--base", "develop", "--apply", "--json")
