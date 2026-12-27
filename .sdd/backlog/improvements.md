@@ -39,6 +39,7 @@ Acceptance: the rule is present only in the rules of `code` and `review`.
 
 ### extension-contract
 - **Key:** 013
+- **ID:** 013
 
 Contract for extensions. Depends on 007. Value: effective.
 
