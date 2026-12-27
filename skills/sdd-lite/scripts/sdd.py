@@ -73,6 +73,7 @@ REVIEW_STATUSES = ("open", "corrections pending", "complete")
 REVIEW_RESULTS = ("pass", "changes_requested", "blocked")
 SELF_REVIEW_VALUES = ("yes", "no", "unknown")
 EXECUTION_STATUSES = ("PENDING", "SUCCESS")
+POC_STATUSES = ("proposed", "authorized", "declined", "concluded")
 RETURN_STAGES = frozenset({"spec", "plan", "bug", "code", "review"})
 VALID_STAGES = ("spec", "plan", "bug", "code", "review")
 # Optional header keys: every read and write of these headers goes through these names.
@@ -153,10 +154,19 @@ KINDS: dict[str, ItemKind] = {
 ITEM_DIRS = tuple(kind.subdir for kind in KINDS.values())
 KINDS_BY_SUBDIR = {kind.subdir: kind for kind in KINDS.values()}
 
+# `new` kinds that add one file (no branch, no ID), each from the template of the same name.
+ITEM_SKELETONS = ("plan", "review", "poc", "pr")
+PROJECT_SKELETONS = ("project-context", "implementation")
+SKELETON_KINDS = (*ITEM_SKELETONS, "front", *PROJECT_SKELETONS)
+
 # Fixed texts of the templates that the tool fills in.
 TEMPLATE_SHORT_TITLES = ("<short title>", "<short name>")
 TEMPLATE_ID = "NNN-name"
 TEMPLATE_DATE = "YYYY-MM-DD"
+TEMPLATE_LANGUAGE = "<e.g. pt-BR, en>"
+TEMPLATE_POC_ID = "POC-NN"
+TEMPLATE_SLUG = "<slug>"
+TEMPLATE_PR_TITLE = "<type: concise title of the delivered change (feature ID)>"
 TEMPLATE_MODE_STATUS = "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS"
 TEMPLATE_APPROVED_COMMIT = "<C1-short-sha from spec.md, plan.md, or bug.md>"
 TEMPLATE_BASE_COMMIT = "<short-sha before the first Code run>"
@@ -1105,10 +1115,131 @@ def scaffold_item(kind: str, folder: Path, artifact: Path, item_id: str, branch:
     artifact.write_text(content, encoding="utf-8")
 
 
+def item_title(folder: Path) -> str:
+    """Title of the item's spec or bug, else its folder name."""
+    for name in ITEM_CONTRACT_FILES:
+        if (folder / name).is_file():
+            title = parse_header_fields((folder / name).read_text(encoding="utf-8"))[0]
+            if title:
+                return title
+    return folder.name
+
+
+def artifact_language(root: Path) -> str | None:
+    path = ensure_within_root(root, root / ".sdd" / "project-context.md")
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    match = re.search(r"\*\*Artifact language:\*\*[ \t]*([^·\n]+)", text)
+    value = match.group(1).strip() if match else ""
+    return value if value and not value.startswith("<") else None
+
+
+def skeleton_item_folder(root: Path, kind: str, raw: str) -> Path:
+    """The existing item folder a skeleton goes into."""
+    folder, flow_kind = infer_workflow_folder(root, resolve_target_path(root, raw))
+    if folder.parent.name not in ITEM_DIRS or folder.parent.parent != root / ".sdd":
+        raise SddError(f"'{raw}' is not an item folder under .sdd/specs, .sdd/bugs, or .sdd/changes.")
+    if kind != "review" and (flow_kind != "feature" or not (folder / "spec.md").is_file()):
+        raise SddError(f"'new {kind}' needs a spec folder with spec.md, not {folder.relative_to(root).as_posix()}.")
+    return folder
+
+
+def render_review(folder: Path, title: str) -> str:
+    links = [f"[{name}]({name})" for name in (*FOLDER_CONTRACT_FILES, "execution.md") if (folder / name).is_file()]
+    if folder.parent.name != KINDS["change"].subdir:
+        links = [link for link in links if not link.startswith("[execution.md]")]
+    text = read_template("review.md")
+    text = re.sub(r"(?m)^\*\*Source:\*\* <.*>(?= · \*\*Date:)", lambda _: f"**Source:** {' · '.join(links)}", text)
+    text = text.replace("**Status:** " + " | ".join(REVIEW_STATUSES), f"**Status:** {REVIEW_STATUSES[0]}")
+    text = text.replace("<feature name>", title)
+    # Only a change record starts with a round history; a round on another item adds it when it happens.
+    return text if folder.parent.name == KINDS["change"].subdir else drop_section(text, "Round history")
+
+
+def render_skeleton(root: Path, kind: str, name: str, slug: str, title: str | None) -> tuple[Path, str, str]:
+    """(path, content, id) of the file `new <kind>` adds; refuses an unknown target."""
+    if kind in PROJECT_SKELETONS:
+        return root / ".sdd" / f"{kind}.md", read_template(f"{kind}.md"), kind
+
+    if kind == "front":
+        require_project_files(root)
+        if not FRONT_NAME_RE.match(name):
+            raise SddError(f"Invalid front name '{name}'. Use lowercase letters, digits, '-' and '_'.")
+        text = read_template("backlog.md").replace("<front>", title or name)
+        language = artifact_language(root)
+        if language:
+            text = text.replace(TEMPLATE_LANGUAGE, language)
+        return root / front_rel(name), text, name
+
+    require_project_files(root)
+    folder = skeleton_item_folder(root, kind, name)
+    title = title or item_title(folder)
+    if kind == "plan":
+        text = drop_section(read_template("plan.md"), "Status history").replace("<short title>", title)
+        text = text.replace(status_placeholder("plan"), f"**Status:** {PRE_APPROVAL_DEFAULT['plan']}")
+        text = "\n".join(line for line in text.splitlines() if not line.startswith(TEMPLATE_DROPPED_PREFIXES)) + "\n"
+        return folder / "plan.md", text, folder.name
+    if kind == "review":
+        return folder / "review.md", render_review(folder, title), folder.name
+    if kind == "pr":
+        text = read_template("pr.md").replace(TEMPLATE_PR_TITLE, f"feat: {title} ({folder.name})")
+        return folder / "pr.md", text, folder.name
+
+    if not SLUG_RE.match(slug):
+        raise SddError("'new poc' needs a lowercase kebab-case slug after the item.")
+    pocs = ensure_within_root(root, folder / "pocs")
+    numbers = [0]
+    for entry in pocs.glob("POC-*.md") if pocs.is_dir() else []:
+        match = re.match(r"POC-(\d+)-(.+)\.md$", entry.name)
+        if match:
+            numbers.append(int(match.group(1)))
+            if match.group(2) == slug:
+                raise SddError(f"Target path already exists: {entry.relative_to(root).as_posix()}")
+    poc_id = f"POC-{max(numbers) + 1:02d}"
+    number = FOLDER_NNN_RE.match(folder.name)
+    text = read_template("poc.md").replace(
+        "poc/NNN-POC-NN-slug", f"poc/{number.group(1) if number else folder.name}-{poc_id}-{slug}"
+    )
+    text = text.replace(TEMPLATE_POC_ID, poc_id).replace(TEMPLATE_ID, folder.name).replace(TEMPLATE_SLUG, slug)
+    text = text.replace("**Status:** " + " | ".join(POC_STATUSES), f"**Status:** {POC_STATUSES[0]}")
+    return pocs / f"{poc_id}-{slug}.md", text, poc_id
+
+
+def cmd_new_skeleton(args: argparse.Namespace) -> dict[str, Any]:
+    root = resolve_root(args.root)
+    kind = args.kind
+    name = args.slug.strip() if args.slug else ""
+    slug = args.extra.strip() if args.extra else ""
+    if any((args.id, args.from_backlog, args.relates_to, args.base, args.branch_name)):
+        raise SddError(f"'new {kind}' takes only its target (and --title): it allocates no ID and creates no branch.")
+    if kind in PROJECT_SKELETONS:
+        if name or slug:
+            raise SddError(f"'new {kind}' takes no target.")
+    elif not name:
+        raise SddError(f"'new {kind}' needs {'a front name' if kind == 'front' else 'the item'}.")
+    if slug and kind != "poc":
+        raise SddError(f"Unexpected argument '{slug}' for 'new {kind}'.")
+
+    title = args.title.strip() if args.title else None
+    path, content, item_id = render_skeleton(root, kind, name, slug, title)
+    path = ensure_within_root(root, path)
+    rel = path.relative_to(root).as_posix()
+    if present(path):
+        raise SddError(f"Target path already exists: {rel}")
+    if args.apply:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as handle:
+            handle.write(content.replace(TEMPLATE_DATE, datetime.date.today().isoformat()))
+    return make_payload("new", applied=bool(args.apply), kind=kind, id=item_id, artifact=rel)
+
+
 def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
+    if args.kind in SKELETON_KINDS:
+        return cmd_new_skeleton(args)
     root = resolve_root(args.root)
     require_project_files(root)
     kind = args.kind
+    if args.extra is not None:
+        raise SddError(f"Unexpected argument '{args.extra}' for 'new {kind}'.")
     item_kind = KINDS[kind]
     slug = args.slug.strip() if args.slug else ""
     from_backlog = args.from_backlog
@@ -2597,6 +2728,8 @@ def format_backlog(payload: dict[str, Any]) -> str:
 
 
 def format_new(payload: dict[str, Any]) -> str:
+    if payload["kind"] in SKELETON_KINDS:
+        return f"[{mode_label(payload, 'created')}] {payload['kind']} -> {payload['artifact']}"
     return (
         f"[{mode_label(payload, 'created')}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
         f"(branch: {payload['branch']} from {payload['base_branch']})"
@@ -2733,14 +2866,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_backlog.add_argument("--base", default=None, help="Base branch, when project-context.md does not declare one.")
     add_common_flags(p_backlog, mutating=False)
 
-    p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug/change, and create branch.")
-    p_new.add_argument("kind", choices=["spec", "bug", "change"], help="Artifact type to create.")
+    p_new = sub.add_parser("new", help="Scaffold a spec/bug/change (next ID and branch), or any other .sdd/ file.")
+    p_new.add_argument("kind", choices=[*KINDS, *SKELETON_KINDS], help="Artifact type to create.")
     p_new.add_argument(
         "slug",
         nargs="?",
         default=None,
-        help="Lowercase kebab-case slug (e.g. my-feature); optional for a change record.",
+        help=(
+            "spec/bug/change: lowercase kebab-case slug (optional for a change record); "
+            "plan/review/poc/pr: the item's ID or folder; front: the front name."
+        ),
     )
+    p_new.add_argument("extra", nargs="?", default=None, help="poc only: the POC's kebab-case slug.")
     p_new.add_argument(
         "--id",
         default=None,

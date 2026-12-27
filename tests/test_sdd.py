@@ -2698,6 +2698,105 @@ class TestSddPendingRoundMarker(unittest.TestCase):
             self.assertEqual(review.read_text(encoding="utf-8"), before)
 
 
+class TestSddNewSkeletons(unittest.TestCase):
+    """AC-01/AC-02: every `.sdd/` file starts from a tool-made skeleton."""
+
+    CASES = (
+        (("plan", "001-demo"), ".sdd/specs/001-demo/plan.md", "# PLAN — Sample Spec"),
+        (("review", "001-demo"), ".sdd/specs/001-demo/review.md", "# REVIEW — Sample Spec"),
+        (("poc", "001-demo", "cache"), ".sdd/specs/001-demo/pocs/POC-01-cache.md", "# POC-01 — cache"),
+        (("pr", "001-demo"), ".sdd/specs/001-demo/pr.md", "(001-demo)"),
+        (("front", "payments"), ".sdd/backlog/payments.md", "# BACKLOG — payments"),
+    )
+    PROJECT_CASES = (
+        (("project-context",), ".sdd/project-context.md", "# PROJECT CONTEXT"),
+        (("implementation",), ".sdd/implementation.md", "# IMPLEMENTATION CONVENTIONS"),
+    )
+
+    def check_creation(self, root: Path, args: tuple[str, ...], rel: str, expected: str) -> None:
+        dry = run_sdd(root, "new", *args)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertFalse((root / rel).exists())
+        applied = run_sdd(root, "new", *args, "--apply", "--json")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual(json.loads(applied.stdout)["artifact"], rel)
+        text = (root / rel).read_text(encoding="utf-8")
+        self.assertIn(expected, text)
+        self.assertNotIn("YYYY-MM-DD ·", text)
+        self.assertNotIn("**Updated:** YYYY-MM-DD", text)
+        text_before = text + "written by the agent\n"
+        (root / rel).write_text(text_before, encoding="utf-8")
+        again = run_sdd(root, "new", *args, "--apply")
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("already exists", again.stderr)
+        self.assertEqual((root / rel).read_text(encoding="utf-8"), text_before)
+
+    def test_item_and_front_skeletons_are_created_without_a_branch(self) -> None:
+        for args, rel, expected in self.CASES:
+            with self.subTest(kind=args[0]), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                write_spec(repo, "001-demo")
+                head = run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout
+                self.check_creation(repo, args, rel, expected)
+                self.assertEqual(run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout, head)
+
+    def test_project_files_are_created_in_an_empty_folder(self) -> None:
+        for args, rel, expected in self.PROJECT_CASES:
+            with self.subTest(kind=args[0]), tempfile.TemporaryDirectory() as tmp:
+                self.check_creation(Path(tmp), args, rel, expected)
+
+    def test_headers_are_filled_from_the_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-demo")
+            write_bug(repo, "002-broken")
+            for args in (("plan", "001"), ("review", "001"), ("review", "002"), ("poc", "001", "cache")):
+                self.assertEqual(run_sdd(repo, "new", *args, "--apply").returncode, 0)
+            folder = repo / ".sdd/specs/001-demo"
+            plan = (folder / "plan.md").read_text(encoding="utf-8")
+            self.assertIn("**Status:** open\n", plan)
+            self.assertNotIn("Approved commit:", plan)
+            self.assertNotIn("## Status history", plan)
+            review = (folder / "review.md").read_text(encoding="utf-8")
+            self.assertIn("**Source:** [spec.md](spec.md) · [plan.md](plan.md) · ", review)
+            self.assertIn("**Status:** open · ", review)
+            self.assertNotIn("## Round history", review)
+            bug_review = (repo / ".sdd/bugs/002-broken/review.md").read_text(encoding="utf-8")
+            self.assertIn("**Source:** [bug.md](bug.md) · ", bug_review)
+            poc = (folder / "pocs/POC-01-cache.md").read_text(encoding="utf-8")
+            self.assertIn("**Spec:** 001-demo · **Status:** proposed · ", poc)
+            self.assertIn("`poc/001-POC-01-cache`", poc)
+            self.assertEqual(run_sdd(repo, "new", "poc", "001", "queue", "--apply").returncode, 0)
+            self.assertTrue((folder / "pocs/POC-02-queue.md").is_file())
+
+    def test_refusals_change_no_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_bug(repo, "002-broken")
+            refused = (
+                ("plan", "999"),
+                ("review", "999"),
+                ("pr", "999"),
+                ("poc", "999", "cache"),
+                ("plan", "002"),
+                ("poc", "002", "cache"),
+                ("poc", "002"),
+                ("plan",),
+                ("front", "Bad Name"),
+                ("project-context",),
+                ("implementation",),
+                ("spec", "a", "b"),
+            )
+            before = run_git(repo, "status", "--porcelain", "--untracked-files=all").stdout
+            for args in refused:
+                with self.subTest(args=args):
+                    proc = run_sdd(repo, "new", *args, "--apply")
+                    self.assertEqual(proc.returncode, 1, proc.stdout)
+                    self.assertIn("ERROR", proc.stderr)
+            self.assertEqual(run_sdd(repo, "new", "nonsense", "x", "--apply").returncode, 2)
+            self.assertEqual(run_git(repo, "status", "--porcelain", "--untracked-files=all").stdout, before)
+
+
 if __name__ == "__main__":
     unittest.main()
 
