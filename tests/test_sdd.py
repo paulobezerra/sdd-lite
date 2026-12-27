@@ -9,6 +9,7 @@ import ast
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -1202,6 +1203,37 @@ class TestSddJsonContract(unittest.TestCase):
                 text = run_sdd(repo, *args)
                 self.assertEqual(text.stderr, f"ERROR: {payload['errors'][0]['message']}\n")
             self.assertEqual(run_git(repo, "status", "--porcelain").stdout, before)
+
+    def test_refused_approval_changes_no_file(self) -> None:
+        hooks = {
+            "C1": ("pre-commit", "#!/bin/sh\nexit 1\n"),
+            "C2": ("commit-msg", '#!/bin/sh\n! grep -q ": approve " "$1"\n'),
+        }
+        for (commit, (name, script)), staged in itertools.product(hooks.items(), (False, True)):
+            with self.subTest(rejects=commit, staged=staged), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                spec = write_spec(repo, "001-sample", status="proposed")
+                if staged:  # a staged version and a later unstaged edit must both survive
+                    run_git(repo, "add", str(spec))
+                    spec.write_text(spec.read_text(encoding="utf-8") + "\nLater edit.\n", encoding="utf-8")
+                hook = repo / ".git" / "hooks" / name
+                hook.write_text(script, encoding="utf-8")
+                hook.chmod(0o755)
+
+                def snapshot() -> tuple:
+                    return (
+                        spec.read_bytes(),
+                        (repo / ".sdd" / "index.md").exists(),
+                        run_git(repo, "status", "--porcelain", "-uall").stdout,
+                        run_git(repo, "ls-files", "-s").stdout,
+                        run_git(repo, "rev-parse", "HEAD").stdout,
+                    )
+
+                before = snapshot()
+                payload = self.read(repo, "state", "001", "approved", "--apply", code=1)
+                self.assertEqual(payload["errors"][0]["code"], "REFUSED")
+                self.assertIn(commit, payload["errors"][0]["message"])
+                self.assertEqual(snapshot(), before)
 
     def test_payload_fields_match_the_contract(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

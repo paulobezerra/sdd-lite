@@ -17,7 +17,7 @@ import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 SCHEMA_VERSION = 1
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -1950,6 +1950,38 @@ def commit_paths(root: Path, paths: list[str], message: str, what: str) -> str:
     return short_head(root)
 
 
+def approval_snapshot(root: Path, paths: list[str]) -> Callable[[], None]:
+    """Record HEAD and the content and staged entry of these paths; the returned call puts them back."""
+    head = git_output(run_git(root, ["rev-parse", "HEAD"]), "read HEAD")
+    contents: dict[str, bytes | None] = {}
+    entries: dict[str, str] = {}
+    for rel in paths:
+        path = ensure_within_root(root, root / rel)
+        contents[rel] = path.read_bytes() if path.is_file() else None
+        listed = git_output(run_git(root, ["ls-files", "--stage", "--full-name", "--", rel]), f"read the staged {rel}")
+        if listed:
+            info, _, full_name = listed.partition("\t")
+            mode, sha, stage = info.split()
+            if stage != "0":
+                raise SddError(f"Cannot approve: {rel} has a merge conflict. Resolve it first.")
+            entries[rel] = f"{mode},{sha},{full_name}"
+
+    def restore() -> None:
+        for rel, data in contents.items():
+            if data is None:
+                (root / rel).unlink(missing_ok=True)
+            else:
+                (root / rel).write_bytes(data)
+        current = git_output(run_git(root, ["rev-parse", "HEAD"]), "read HEAD")
+        if current != head:  # undo the C1 of this run; the old value guards against moving anything else
+            git_output(run_git(root, ["update-ref", "HEAD", head, current]), "undo the C1 commit")
+        for rel in paths:
+            args = ["--add", "--cacheinfo", entries[rel]] if rel in entries else ["--force-remove", "--", rel]
+            git_output(run_git(root, ["update-index", *args]), f"restore the staged {rel}")
+
+    return restore
+
+
 def origin_item(ctx: StateContext) -> tuple[str, str] | None:
     """(front, item) of the backlog item this spec or bug came from, read from its Origin link."""
     if ctx.kind == "spec":
@@ -2011,17 +2043,22 @@ def transition_approved(ctx: StateContext) -> dict[str, Any]:
         return ctx.result("approved", approved_commit=None if needs_c1 else existing_c1, c1_created=needs_c1)
 
     c1_paths = [ctx.rel, front] if front else [ctx.rel]
-    c1_sha = commit_paths(ctx.root, c1_paths, f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
+    restore = approval_snapshot(ctx.root, c1_paths + ([INDEX_FILE] if ctx.kind == "spec" else []))
+    try:
+        c1_sha = commit_paths(ctx.root, c1_paths, f"docs({ctx.item_id}): finalize {ctx.path.name}", "C1") if needs_c1 else existing_c1
 
-    # C2: the approved header and, for a spec, the regenerated index travel in the same commit.
-    ctx.path.write_text(update_artifact_header(ctx.text, new_status="approved", approved_commit=c1_sha, blocked_line=None), encoding="utf-8")
-    paths = [ctx.rel]
-    if ctx.kind == "spec":
-        index_path, _ = sync_index(ctx.root, apply=True)
-        index_rel = index_path.relative_to(ctx.root).as_posix()
-        if run_git(ctx.root, ["status", "--porcelain", "--", index_rel]).stdout.strip():
-            paths.append(index_rel)
-    c2_sha = commit_paths(ctx.root, paths, f"docs({ctx.item_id}): approve {ctx.path.name}", "C2")
+        # C2: the approved header and, for a spec, the regenerated index travel in the same commit.
+        ctx.path.write_text(update_artifact_header(ctx.text, new_status="approved", approved_commit=c1_sha, blocked_line=None), encoding="utf-8")
+        paths = [ctx.rel]
+        if ctx.kind == "spec":
+            index_path, _ = sync_index(ctx.root, apply=True)
+            index_rel = index_path.relative_to(ctx.root).as_posix()
+            if run_git(ctx.root, ["status", "--porcelain", "--", index_rel]).stdout.strip():
+                paths.append(index_rel)
+        c2_sha = commit_paths(ctx.root, paths, f"docs({ctx.item_id}): approve {ctx.path.name}", "C2")
+    except (SddError, OSError) as exc:  # a refused approval changes nothing
+        restore()
+        raise SddError(str(exc)) from exc
     return ctx.result("approved", approved_commit=c1_sha, approval_commit=c2_sha, c1_created=needs_c1, index_updated=len(paths) > 1)
 
 
