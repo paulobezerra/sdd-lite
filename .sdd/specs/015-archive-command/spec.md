@@ -1,7 +1,8 @@
 # SPEC — Archive command
 
-**ID:** 015-archive-command · **Status:** proposed · **Date:** 2026-12-27
+**ID:** 015-archive-command · **Status:** approved · **Date:** 2026-12-27
 **Branch:** `feature/015-archive-command`
+**Approved commit:** 2342b1b
 
 ## Origin
 
