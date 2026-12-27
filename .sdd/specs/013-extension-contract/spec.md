@@ -1,7 +1,8 @@
 # SPEC — Extension contract
 
-**ID:** 013-extension-contract · **Status:** decision pending · **Date:** 2026-12-27
+**ID:** 013-extension-contract · **Status:** approved · **Date:** 2026-12-27
 **Branch:** `feature/013-extension-contract`
+**Approved commit:** 3a4733a
 
 <!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, Risk triggers, Open items, Status history, TNNN-XX, etc.) fixed in English; write prose in the project's configured artifact language. Fixed sections (5) are always included. Optional sections (7) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 
