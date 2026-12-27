@@ -67,6 +67,12 @@ ROUND_WARNING_CODES = frozenset(
     }
 )
 
+# The one code of a refusal that has only a message (see docs/specs/cli-contract.md in the repository).
+REFUSED = "REFUSED"
+REVIEW_STATUSES = ("open", "corrections pending", "complete")
+REVIEW_RESULTS = ("pass", "changes_requested", "blocked")
+SELF_REVIEW_VALUES = ("yes", "no", "unknown")
+EXECUTION_STATUSES = ("PENDING", "SUCCESS")
 RETURN_STAGES = frozenset({"spec", "plan", "bug", "code", "review"})
 VALID_STAGES = ("spec", "plan", "bug", "code", "review")
 # Ordered statuses of each contract artifact: the single source for allowed statuses,
@@ -1486,17 +1492,17 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
                 )
 
     elif kind == "review":
-        if status and status not in {"open", "corrections pending", "complete"}:
+        if status and status not in REVIEW_STATUSES:
             add_err("INVALID_STATUS", f"Invalid Status '{status}' for review.md.")
         result_val = fields.get("Result", "").strip()
-        if result_val and result_val not in {"pass", "changes_requested", "blocked"}:
+        if result_val and result_val not in REVIEW_RESULTS:
             add_err("INVALID_RESULT", f"Invalid Result '{result_val}' for review.md.")
         self_rev = fields.get("Self-review", "").strip()
-        if self_rev and self_rev not in {"yes", "no", "unknown"}:
+        if self_rev and self_rev not in SELF_REVIEW_VALUES:
             add_err("INVALID_SELF_REVIEW", f"Invalid Self-review '{self_rev}' for review.md.")
 
     elif kind == "execution":
-        if status and status not in {"PENDING", "SUCCESS"}:
+        if status and status not in EXECUTION_STATUSES:
             add_err("INVALID_STATUS", f"Invalid Status '{status}' for execution.md.")
         for sec in EXECUTION_SECTIONS:
             if not has_section(text, sec):
@@ -2503,13 +2509,13 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
 
 def format_errors(payload: dict[str, Any]) -> str:
     lines: list[str] = []
-    for err in payload.get("errors") or ["Unknown error"]:
-        if isinstance(err, dict):
-            art = err.get("artifact", "")
-            prefix = f"ERROR [{err.get('code', 'ERROR')}] ({art}): " if art else f"ERROR [{err.get('code', 'ERROR')}]: "
-            lines.append(f"{prefix}{err.get('message', 'Unknown error')}")
+    for err in payload.get("errors") or [{"code": REFUSED, "message": "Unknown error"}]:
+        art = err.get("artifact", "")
+        if err["code"] == REFUSED:
+            prefix = "ERROR: "
         else:
-            lines.append(f"ERROR: {err}")
+            prefix = f"ERROR [{err['code']}] ({art}): " if art else f"ERROR [{err['code']}]: "
+        lines.append(f"{prefix}{err['message']}")
     return "\n".join(lines)
 
 
@@ -2795,7 +2801,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": SCHEMA_VERSION,
             "ok": False,
             "command": command,
-            "errors": exc.errors if isinstance(exc, FrontError) else [str(exc)],
+            "errors": exc.errors if isinstance(exc, FrontError) else [{"code": REFUSED, "message": str(exc)}],
         }
         if as_json:
             print(json.dumps(err_payload, indent=2))

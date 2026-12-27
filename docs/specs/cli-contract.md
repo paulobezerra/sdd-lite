@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The rules common to every subcommand of `scripts/sdd.py`, the standard-library Python tool the skill's procedures call for mechanical steps (`new`, `backlog`, `list`, `check`, `state`, `evidence`, `round`).
+The rules common to every subcommand of `scripts/sdd.py`, the standard-library Python tool the skill's procedures call for mechanical steps (`new`, `backlog`, `list`, `check`, `state`, `evidence`, `round`), and the `--json` contract an extension (a runner, a dashboard, an editor plugin) may rely on to read SDD Lite state without parsing Markdown. The frozen statuses, headers, and paths are defined in [workflow.md](../../skills/sdd-lite/guidelines/workflow.md), which stays their source of truth.
 
 ## Requirements
 
@@ -17,12 +17,104 @@ Mutating subcommands (`new`, `list`, `state`, `evidence`, `round`) SHALL only pr
 
 ### Requirement: Output and exit codes
 
-Each subcommand SHALL print text, or with `--json` an object with `schema_version: 1`, `ok`, and `command`; it exits 0 on success and 1 on a refusal, with the errors on standard error in text mode.
+Each subcommand SHALL print text, or with `--json` an object with the envelope below; it exits 0 on success and 1 on a refusal or failed check, with the errors on standard error in text mode. In JSON mode the object goes to standard output.
+
+- `schema_version`: `1`
+- Envelope: `schema_version` (integer), `ok` (boolean), `command` (string)
+
+#### Scenario: Success in JSON
+
+- WHEN a subcommand succeeds with `--json`
+- THEN the output carries the envelope with `ok: true`, and the exit code is 0
+
+### Requirement: Refusals
+
+A refused command SHALL carry `ok: false` and an `errors` list whose entries are all objects with `code` and `message`, exit with code 1, and change no file. A refusal that has only a message uses the code `REFUSED`; findings of `check` and of an invalid backlog front keep their own codes and add `artifact` and, for file structure findings, `line`. Codes other than `REFUSED` are not listed here, and messages are prose that MUST NOT be matched by a consumer.
+
+- Refusal: `schema_version` (integer), `ok` (boolean), `command` (string), `errors` (list)
+- Refusal entry: `code` (string), `message` (string)
+- Check finding: `code` (string), `artifact` (string), `message` (string)
+- Structure finding: `code` (string), `artifact` (string), `line` (integer), `message` (string)
 
 #### Scenario: Refusal in JSON
 
-- WHEN a subcommand is refused with `--json`
-- THEN the output carries `ok: false` and an `errors` list, and the exit code is 1
+- WHEN `sdd check 999 --json` names no item
+- THEN the output carries `ok: false` and one error with `code: REFUSED` and a `message`, and the exit code is 1
+
+### Requirement: Compatibility
+
+Within one `schema_version` a contracted field MUST NOT be removed, renamed, or retyped; doing any of these raises the version. Adding a field keeps it, so a consumer SHALL ignore fields it does not know. Guaranteed fields cover `check`, `backlog`, and `list` without `--apply`; the fields of `new`, `state`, `evidence`, `round`, and `list --apply` beyond the envelope and refusals are not guaranteed.
+
+#### Scenario: New field
+
+- WHEN a later release adds a field to a `list` item
+- THEN `schema_version` stays the same and a consumer that ignores the field keeps working
+
+### Requirement: List fields
+
+`list --json` without `--apply` SHALL report every spec, and every bug with `--include-bugs`; `--status` filters them. Change records are not listed. `link` is the artifact path relative to `.sdd/`, `front` is `-` when the item has none, and `status` is `unknown` when the artifact has none.
+
+- `list` payload: `schema_version` (integer), `ok` (boolean), `command` (string), `applied` (boolean), `changed` (boolean), `index_path` (string), `items` (list)
+- `list` item: `kind` (string), `id` (string), `title` (string), `status` (string), `front` (string), `link` (string), `relates_to` (list)
+
+#### Scenario: Reading state without Markdown
+
+- WHEN a consumer runs `list --json` and then `check <id> --json` for an item
+- THEN it has the item's status and whether it is valid without opening a Markdown file
+
+### Requirement: Check fields
+
+`check <target> --json` SHALL report the artifacts it validated and its findings, on success and on failure; `ok` is false when `errors` is not empty. `errors` and `warnings` hold check findings, or structure findings for a backlog front or documentation file, which reports no artifacts. An artifact's `kind` is `spec`, `plan`, `bug`, `review`, or `execution`, and its `path` is relative to the project root.
+
+- `check` payload: `schema_version` (integer), `ok` (boolean), `command` (string), `target` (string), `stage` (string or null), `round` (boolean), `artifacts` (list), `errors` (list), `warnings` (list)
+- `check` artifact: `kind` (string), `path` (string), `status` (string or null), `approved_commit` (string or null), `blocked` (string or null), `return_to` (string or null), `ready_for_approval` (boolean), `readiness_blockers` (list), `relates_to` (list)
+
+#### Scenario: Finding in an artifact
+
+- WHEN an approved spec has no `Approved commit`
+- THEN `check --json` reports `ok: false`, the spec's `status`, and a finding with its `code`, `artifact`, and `message`
+
+### Requirement: Backlog fields
+
+`backlog --json` SHALL report the fronts, and `backlog <front> --json` one front's items. A front's `state` is `active` or `finished`; an item's is `no spec or bug`, `in progress`, `delivered`, or `missing`. `warnings` is a list of strings.
+
+- `backlog` payload: `schema_version` (integer), `ok` (boolean), `command` (string), `fronts` (list), `warnings` (list)
+- `backlog` front: `front` (string), `state` (string), `items` (integer)
+- `backlog <front>` payload: `schema_version` (integer), `ok` (boolean), `command` (string), `front` (string), `state` (string), `items` (list), `warnings` (list)
+- `backlog <front>` item: `name` (string), `key` (string or null), `id` (string or null), `state` (string)
+
+#### Scenario: Item without work
+
+- WHEN a front item has no spec or bug
+- THEN its `id` is null and its `state` is `no spec or bug`
+
+### Requirement: Frozen statuses, headers, and paths
+
+The values a consumer reads SHALL be the frozen ones below; changing or removing one raises `schema_version`.
+
+- `spec.md` status: `proposed`, `decision pending`, `approved`, `blocked`, `cancelled`
+- `plan.md` status: `open`, `approved`, `blocked`, `cancelled`
+- `bug.md` status: `open`, `approved`, `blocked`, `cancelled`
+- `review.md` status: `open`, `corrections pending`, `complete`
+- `review.md` result: `pass`, `changes_requested`, `blocked`
+- `review.md` self-review: `yes`, `no`, `unknown`
+- `execution.md` status: `PENDING`, `SUCCESS`
+- POC status: `proposed`, `authorized`, `declined`, `concluded`
+- Return stages: `spec`, `plan`, `bug`, `code`, `review`
+- `spec.md` headers: `ID`, `Status`, `Date`, `Branch`
+- `plan.md` headers: `Spec`, `Date`, `Status`
+- `bug.md` headers: `ID`, `Status`, `Date`, `Branch`
+- `review.md` headers: `Source`, `Date`, `Status`, `Result`, `Self-review`, `Verdict`
+- `execution.md` headers: `ID`, `Mode`, `Status`
+- Optional headers: `Approved commit`, `Blocked`, `Return to`, `Relates to`
+- Item folders: `.sdd/specs/`, `.sdd/bugs/`, `.sdd/changes/`
+- Artifact files: `spec.md`, `plan.md`, `bug.md`, `review.md`, `execution.md`
+- Other paths: `.sdd/backlog/<front>.md`, `.sdd/specs/<item>/pocs/POC-NN-slug.md`, `.sdd/specs/<item>/pr.md`, `.sdd/index.md`
+
+#### Scenario: Status of an approved spec
+
+- WHEN a consumer reads an approved spec through `check --json`
+- THEN its `status` is `approved` and `approved_commit` holds the commit
 
 ### Requirement: Usage errors
 
