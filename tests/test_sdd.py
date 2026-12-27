@@ -1241,9 +1241,12 @@ class TestSddJsonContract(unittest.TestCase):
         self.assertEqual(set(self.names("Return stages")), set(sdd_module.RETURN_STAGES))
         for kind, headers in sdd_module.REQUIRED_HEADERS.items():
             self.assertEqual(self.names(f"`{kind}.md` headers"), list(headers))
-        source = SDD_SCRIPT.read_text(encoding="utf-8")
-        for header in self.names("Optional headers"):
-            self.assertIn(f'fields.get("{header}"', source)
+        self.assertEqual(self.names("Optional headers"), list(sdd_module.OPTIONAL_HEADERS))
+        self.assertEqual(self.names("`review.md` marker"), [f"{sdd_module.PENDING_ROUND_PREFIX}N"])
+        self.assertEqual(self.names("Artifact kinds"), list(sdd_module.ARTIFACT_FILES.values()))
+        self.assertEqual(self.names("Front states"), list(sdd_module.FRONT_STATES))
+        self.assertEqual(self.names("Backlog item states"), list(sdd_module.BACKLOG_ITEM_STATES))
+        self.assertEqual(self.names("Tool paths"), [f"{sdd_module.BACKLOG_DIR}/<front>.md", sdd_module.INDEX_FILE])
         self.assertEqual(set(self.names("Artifact files")), set(sdd_module.ARTIFACT_FILES))
         self.assertEqual(self.names("Item folders"), [f".sdd/{d}/" for d in sdd_module.ITEM_DIRS])
         self.assertEqual(run_sdd(REPO_ROOT, "check", "docs/specs/cli-contract.md").returncode, 0)
