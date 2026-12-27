@@ -1,7 +1,8 @@
 # SPEC — When to use plan
 
-**ID:** 017-when-to-use-plan · **Status:** proposed · **Date:** 2026-12-27
+**ID:** 017-when-to-use-plan · **Status:** approved · **Date:** 2026-12-27
 **Branch:** `feature/017-when-to-use-plan`
+**Approved commit:** b343df3
 
 ## Origin
 

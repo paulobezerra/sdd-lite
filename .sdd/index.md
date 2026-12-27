@@ -17,3 +17,4 @@
 | 011-doc-command | Doc command | approved | improvements | [spec.md](specs/011-doc-command/spec.md) |
 | 012-no-surplus-tests-rule | No surplus tests rule | approved | improvements | [spec.md](specs/012-no-surplus-tests-rule/spec.md) |
 | 013-extension-contract | Extension contract | approved | improvements | [spec.md](specs/013-extension-contract/spec.md) |
+| 017-when-to-use-plan | When to use plan | approved | improvements | [spec.md](specs/017-when-to-use-plan/spec.md) |
