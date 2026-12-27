@@ -43,6 +43,7 @@ Syntax: `$sdd-lite <command> [ID or free text]` in Codex, `/sdd-lite <command> .
 | `code` | Implements tasks directly in the session agent by default, or delegates to optional worker subagents when `agent=<name>` is explicitly passed: `code <scope> [agent=<name>] [commit=no]`, with scope a task ID, `all <target>`, `corrections <target>`, one `R-NN`/`P-NN`, or a free-text instruction (change record or round). Verifies `Status: approved`, a valid `Approved commit`, and no post-approval contract diff via `sdd check` (refusing `blocked`, `cancelled`, or invalidated contracts; never reads `.sdd/index.md`). Runs tasks from `plan.md` (in dependency/wave order) or directly from `spec.md`'s `Tasks` section (sequentially when no `plan.md` exists). Commits each task locally and uses `sdd evidence` to record Git references and changed files in the minimal 5-section `execution.md` | updates the 5-section `execution.md` in the feature/bug folder |
 | `review` | Independently audits the delivery against the approved contract at `Approved commit` (`spec.md`, plus `plan.md` when present, or `bug.md`) verified via `sdd check`, the actual Git diff (including out-of-scope change detection against approved `Scope` and declared `Write paths`), `execution.md`, `Risk triggers`, and checks (never reads `.sdd/index.md`). Records severity-rated `R-NN` findings (`critical \| major \| minor`), decision audit (`P-NN`), and `Self-review: yes \| no \| unknown` (never inferred). Produces a consolidated top-level `Result: pass \| changes_requested \| blocked` (`blocked` for upstream contract defects/invalidated approval or blocked mandatory gates; `changes_requested` for open `critical`/`major` `R-NN` or code-routed blocking `P-NN`; `pass` with `Status: complete` when no blocking issues remain, awaiting final user acceptance) | `review.md` in the feature/bug folder, plus `pr.md` for enabled feature drafts |
 | `doc` | Optional, on request: documents the current behavior from the code, by capability, and hard-to-reverse decisions; `doc`, `doc <id>`, or `doc <area>`. Commits nothing | `docs/specs/<capability>.md`, `docs/decisions/NNNN-<title>.md`, optional `.sdd/keywords.properties` |
+| `archive` | On request only: takes a backlog front, spec, bug, or change record out of the working tree, keeping its ID, references, and content under a tag (see Archive below) | tag `archive/<type>/<id\|slug>`, one local removal commit |
 
 ## Code: direct execution and optional subagents
 
@@ -56,7 +57,7 @@ Init resolves the feature PR draft preference from a saved enabled/disabled valu
 
 ## Backlog: fronts of work
 
-The backlog is optional and needs no preference. `$sdd-lite backlog` creates `.sdd/backlog/<front>.md`: the front's objective, then its items in the order they should be done. An item is a `### <item-title>` heading (kebab-case), an optional `- **Key:**` directly under the heading, and any free text. No status is stored. Several fronts can be active at once, and you may delete a front by hand.
+The backlog is optional and needs no preference. `$sdd-lite backlog` creates `.sdd/backlog/<front>.md`: the front's objective, then its items in the order they should be done. An item is a `### <item-title>` heading (kebab-case), an optional `- **Key:**` directly under the heading, and any free text. No status is stored. Several fronts can be active at once, and `archive backlog <front>` takes one out, keeping it recoverable.
 
 A front can come from your request, a file, a link, or a connected tool (MCP):
 
@@ -97,6 +98,12 @@ $sdd-lite doc approval     # a part of the system, with or without a spec
 - **Checked format:** `sdd check <file>` validates structure, not prose. For documentation in another language, `doc` creates `.sdd/keywords.properties` with the translated `shall`, `must`, `when`, and `then` words; headings stay in English.
 - It is not a gate or a step of any flow, and it commits nothing. If you publish `docs/` (GitHub Pages), these files are published with it.
 
+## Archive
+
+`$sdd-lite archive <backlog|spec|bug|change> <id|slug>` removes a finished or abandoned item without losing it. It tags the commit that still holds it (`archive/<type>/<id|slug>`), then removes the folder (and a spec's index row) or the front file in one local commit. It previews first, refuses uncommitted changes in what it removes, and asks you before archiving anything not delivered. Nothing is pushed: push the tag so other clones keep the ID reserved and the references valid.
+
+An archived ID is never reused, `Relates to` may still name it, `backlog` reads its state from the tag, and `check`, `state`, and `round` on it name the tag. To recover it, run the printed `git checkout refs/tags/archive/… -- <path>`. It is the only command that deletes files.
+
 ## Flows
 
 ```
@@ -121,11 +128,12 @@ SDD Lite bundles a Python 3 standard-library-only CLI at `skills/sdd-lite/script
 | `check` | Always read-only. Validates frozen artifact headers, `Status`, `Open items`/`Open decisions` readiness gates, `Blocked`/`Return to`/`## Status history` consistency, `Approved commit` + post-approval contract-body diff against `C1`, and stage preconditions. With a front file (`.sdd/backlog/<front>.md`) or a documentation file (`docs/specs/`, `docs/decisions/`), no `--stage`, validates its structure, not its prose | `<target> [--stage spec\|plan\|bug\|code\|review] [--json] [--root <dir>]` |
 | `state` | Validates and previews/applies frozen `Status` transitions (`proposed` ↔ `decision pending` → `approved`, `open` → `approved`, `blocked`, `resume`, `cancelled`) and updates `.sdd/index.md` for specs. On `approved --apply`, verifies readiness gates and executes the `C1 → C2` local commit protocol automatically | `<target> <status> [--reason "..."] [--return-to <stage>] [--apply] [--json] [--root <dir>]` |
 | `round` | Reports the branch situation of a delivered item for a new round (whether the item is on `origin/<base>`, the branch holding its latest round, the next round number, the new branch), fetching `origin` references only; with `--branch` executes your choice (never rebases or force-pushes) and writes the `Pending round: N` marker in `review.md` (`continue` merges and needs a clean tree; `new` does not) | `<target> [--branch continue\|new] [--base <branch>] [--branch-name <name>] [--apply] [--json] [--root <dir>]` |
+| `archive` | Tags the commit that holds a front or item and removes it in one local commit, never pushed; refuses uncommitted changes in it, an existing tag, and, without `--undelivered`, anything not delivered; a Git refusal changes nothing | `<backlog\|spec\|bug\|change> <id\|slug> [--undelivered] [--base <branch>] [--apply] [--json] [--root <dir>]` |
 | `evidence` | Collects `Approved commit`, `Base commit`, delivery commits, and changed file paths from Git and previews/updates `## References` (including `- **Changed files:**`) in `execution.md`, preserving prior commits, `## Checks` rows, and all 5 frozen sections | `<target> [--base <sha>] [--apply] [--json] [--root <dir>]` |
 
-- **Universal `--apply` safety:** All mutating commands (`new`, `list`, `state`, `evidence`, `round`) perform a read-only dry-run by default — no file writes, branch creation, or local commits occur unless `--apply` is explicitly passed (`check` and `backlog` are always read-only).
-- **Structured `--json` output:** All seven commands support concise text output by default and `--json` (with `"schema_version": 1`) plus deterministic exit codes (`0` on success, non-zero on validation, precondition, or safety failure). Extensions can rely on the [`--json` contract](docs/specs/cli-contract.md): envelope, errors, compatibility rule, and the fields of `list`, `check`, and `backlog`.
-- **Safety boundaries:** Enforces strict project-root path and symlink containment, never overwrites existing user artifacts, never deletes files or branches, refuses `new` on existing branches, keeps the user's uncommitted changes untouched and out of its commits, and runs Git exclusively via fixed argument lists with no shell interpolation.
+- **Universal `--apply` safety:** All mutating commands (`new`, `list`, `state`, `evidence`, `round`, `archive`) perform a read-only dry-run by default — no file writes, branch creation, or local commits occur unless `--apply` is explicitly passed (`check` and `backlog` are always read-only).
+- **Structured `--json` output:** All eight commands support concise text output by default and `--json` (with `"schema_version": 1`) plus deterministic exit codes (`0` on success, non-zero on validation, precondition, or safety failure). Extensions can rely on the [`--json` contract](docs/specs/cli-contract.md): envelope, errors, compatibility rule, and the fields of `list`, `check`, and `backlog`.
+- **Safety boundaries:** Enforces strict project-root path and symlink containment, never overwrites existing user artifacts, never deletes files, branches, or tags (the only exception is `archive`, which keeps what it removes under a tag), refuses `new` on existing branches, keeps the user's uncommitted changes untouched and out of its commits, and runs Git exclusively via fixed argument lists with no shell interpolation.
 
 ## Rules in short
 
@@ -163,7 +171,7 @@ skills/sdd-lite/
   SKILL.md        router and fixed, static stage → files map
   commands/       one file per command (procedure + stage-exclusive rules)
   guidelines/     shared rules: workflow (including the frozen artifact contract; no standalone CONTRACT.md), quality, branching, poc (conditional for spec at POC level only)
-  scripts/        bundled stdlib-only Python CLI (sdd.py: new, list, backlog, check, state, evidence, round)
+  scripts/        bundled stdlib-only Python CLI (sdd.py: new, list, backlog, check, state, evidence, round, archive)
   templates/      one per artifact
   keywords.properties  English requirement words used by `sdd check` on documentation
 docs/index.html   project home (GitHub Pages)
