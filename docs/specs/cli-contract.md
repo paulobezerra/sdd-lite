@@ -66,7 +66,7 @@ Within one `schema_version` a contracted field MUST NOT be removed, renamed, or 
 
 `check <target> --json` SHALL report the artifacts it validated and its findings, on success and on failure; `ok` is false when `errors` is not empty. `errors` and `warnings` hold check findings, or structure findings for a backlog front or documentation file, which reports no artifacts. An artifact's `kind` is one of the artifact kinds below, and its `path` is relative to the project root.
 
-- Artifact kinds: `spec`, `plan`, `bug`, `review`, `execution`
+- Artifact kinds: `spec`, `plan`, `bug`, `review`, `execution`, `pr`, `poc`, `project-context`, `implementation`
 
 - `check` payload: `schema_version` (integer), `ok` (boolean), `command` (string), `target` (string), `stage` (string or null), `round` (boolean), `artifacts` (list), `errors` (list), `warnings` (list)
 - `check` artifact: `kind` (string), `path` (string), `status` (string or null), `approved_commit` (string or null), `blocked` (string or null), `return_to` (string or null), `ready_for_approval` (boolean), `readiness_blockers` (list), `relates_to` (list)
@@ -114,7 +114,7 @@ The values a consumer reads SHALL be the frozen ones below; changing or removing
 - Optional headers: `Approved commit`, `Blocked`, `Return to`, `Relates to`, `Origin`
 - `review.md` marker: `Pending round: N`
 - Item folders: `.sdd/specs/`, `.sdd/bugs/`, `.sdd/changes/`
-- Artifact files: `spec.md`, `plan.md`, `bug.md`, `review.md`, `execution.md`
+- Artifact files: `spec.md`, `plan.md`, `bug.md`, `review.md`, `execution.md`, `pr.md`
 - Tool paths: `.sdd/backlog/<front>.md`, `.sdd/index.md`
 - Other paths: `.sdd/specs/<item>/pocs/POC-NN-slug.md`, `.sdd/specs/<item>/pr.md`
 
