@@ -87,6 +87,8 @@ PENDING_ROUND_PREFIX = "Pending round: "
 # Tool paths, relative to the project root.
 BACKLOG_DIR = ".sdd/backlog"
 INDEX_FILE = ".sdd/index.md"
+ARCHIVE_TAGS = "archive/"
+ARCHIVE_PREVIOUS_TAGS = "archive-previous/"
 FRONT_STATES = ("active", "finished")
 FRONT_ACTIVE, FRONT_FINISHED = FRONT_STATES
 BACKLOG_ITEM_STATES = ("no spec or bug", "in progress", "delivered", "missing")
@@ -492,18 +494,64 @@ def describe_branches(found: list[dict[str, str]]) -> str:
     return "; ".join(f"{entry['folder']} on branch '{entry['branch']}'" for entry in found)
 
 
-def collect_used_ids(root: Path) -> set[int]:
-    used: set[int] = set()
-    for entry in branch_item_folders(root):
-        m = FOLDER_NNN_RE.match(entry["folder"].rsplit("/", 1)[-1])
-        if m:
-            used.add(int(m.group(1)))
-    for folder in list_item_folders(root):
-        m = FOLDER_NNN_RE.match(folder.name)
-        if m:
-            used.add(int(m.group(1)))
+def archived_folders(root: Path) -> dict[str, str]:
+    """Archived item folder or front file -> its tag, read from `refs/tags/archive/` (the only record)."""
+    found: dict[str, str] = {}
+    listing = run_git(root, ["for-each-ref", "--format=%(refname)", f"refs/tags/{ARCHIVE_TAGS}"])
+    for line in listing.stdout.splitlines():
+        tag = line.strip().removeprefix("refs/tags/")
+        kind, _, name = tag.removeprefix(ARCHIVE_TAGS).partition("/")
+        if kind == "backlog":
+            found[front_rel(name)] = tag
+        elif kind in KINDS:
+            base = f".sdd/{KINDS[kind].subdir}/"
+            tree = run_git(root, ["ls-tree", "--name-only", f"refs/tags/{tag}", base])
+            folders = [path.strip() for path in tree.stdout.splitlines()]
+            exact = [path for path in folders if path == base + name]
+            for path in exact or [p for p in folders if folder_matches_id(p.rsplit("/", 1)[-1], name)]:
+                found[path] = tag
+    return found
 
-    return used
+
+def archived_item_tags(root: Path, item_id: str) -> list[tuple[str, str]]:
+    """(folder, tag) of every archived item this ID names."""
+    return [
+        (folder, tag)
+        for folder, tag in sorted(archived_folders(root).items())
+        if not folder.startswith(BACKLOG_DIR) and folder_matches_id(folder.rsplit("/", 1)[-1], item_id)
+    ]
+
+
+def recovery_command(tag: str, rel: str) -> str:
+    return f"git checkout refs/tags/{tag} -- {rel}"
+
+
+def refuse_archived_target(root: Path, raw_target: str) -> None:
+    """A target that is not on disk but was archived is refused naming the tag."""
+    if ITEM_ID_RE.match(raw_target):
+        found = archived_item_tags(root, raw_target)
+    else:
+        rel = ensure_within_root(root, Path(raw_target)).relative_to(root).as_posix()
+        found = [(path, tag) for path, tag in archived_folders(root).items() if rel == path or rel.startswith(f"{path}/")]
+    if found:
+        details = "; ".join(f"tag {tag} (recover with: {recovery_command(tag, path)})" for path, tag in found)
+        raise SddError(f"'{raw_target}' was archived: {details}.")
+
+
+def deleted_in_history(root: Path, item_id: str) -> bool:
+    """Whether an item folder of this ID ever existed in the history of the current branch."""
+    subdirs = [f".sdd/{subdir}" for subdir in ITEM_DIRS]
+    log = run_git(root, ["log", "--full-history", "--relative", "--format=", "--name-only", "HEAD", "--", *subdirs])
+    parts = (line.strip().split("/") for line in log.stdout.splitlines())
+    return any(len(path) > 3 and folder_matches_id(path[2], item_id) for path in parts)
+
+
+def collect_used_ids(root: Path) -> set[int]:
+    names = [entry["folder"] for entry in branch_item_folders(root)]
+    names += [folder.name for folder in list_item_folders(root)]
+    names += [path for path in archived_folders(root) if not path.startswith(BACKLOG_DIR)]
+    matches = (FOLDER_NNN_RE.match(name.rsplit("/", 1)[-1]) for name in names)
+    return {int(match.group(1)) for match in matches if match}
 
 
 def read_template(name: str) -> str:
@@ -964,21 +1012,57 @@ def write_item_id(root: Path, front: str, name: str, item_id: str) -> None:
     path.write_bytes(add_item_id(text, item, item_id).encode("utf-8"))
 
 
-def item_state(root: Path, base_branch: str, name: str, ids: list[str], folders: set[str]) -> tuple[str | None, str]:
-    """(ID, state) of an item: `folders` are every item folder known in the working tree or on a branch."""
+def review_passed(root: Path, ref: str, folder: str) -> bool:
+    review = git_file_at(root, ref, f"{folder}/review.md")
+    return review is not None and parse_header_fields(review)[1].get("Result") == "pass"
+
+
+def item_state(
+    root: Path, base_branch: str, name: str, ids: list[str], folders: set[str], archived: dict[str, str]
+) -> tuple[str | None, str]:
+    """(ID, state) of an item: `folders` are every item folder known in the working tree or on a branch.
+
+    An archived item that is not on disk is also read from its tag.
+    """
     if not ids:
         return None, ITEM_UNSTARTED
     in_progress = None
     for item_id in ids:
         for subdir in (KINDS["spec"].subdir, KINDS["bug"].subdir):
             folder = f".sdd/{subdir}/{item_id}-{name}"
-            if folder not in folders:
+            if folder not in folders and folder not in archived:
                 continue
-            review = git_file_at(root, f"origin/{base_branch}", f"{folder}/review.md")
-            if review is not None and parse_header_fields(review)[1].get("Result") == "pass":
+            if review_passed(root, f"origin/{base_branch}", folder):
+                return item_id, ITEM_DELIVERED
+            if folder in archived and not (root / folder).is_dir() and review_passed(root, f"refs/tags/{archived[folder]}", folder):
                 return item_id, ITEM_DELIVERED
             in_progress = in_progress or item_id
     return (in_progress, ITEM_IN_PROGRESS) if in_progress else (ids[0], ITEM_MISSING)
+
+
+def front_views(root: Path, base_branch: str, names: list[str]) -> list[list[dict[str, Any]]]:
+    """The items of each of these fronts with their ID and state."""
+    folders = {entry["folder"] for entry in branch_item_folders(root)}
+    folders.update(folder.relative_to(root.resolve()).as_posix() for folder in list_item_folders(root))
+    refs = known_refs(root)
+    archived = archived_folders(root)
+
+    views: list[list[dict[str, Any]]] = []
+    for front in names:
+        rel = front_rel(front)
+        recorded: dict[str, list[str]] = {}
+        for _, ref in refs:
+            for entry in front_items(git_file_at(root, ref, rel) or ""):
+                if entry["id"]:
+                    recorded.setdefault(entry["name"], []).append(entry["id"])
+        items: list[dict[str, Any]] = []
+        for entry in front_items(read_front(front_path(root, front)) or ""):
+            own = [entry["id"]] if entry["id"] else []
+            ids = list(dict.fromkeys(own + recorded.get(entry["name"], [])))
+            item_id, state = item_state(root, base_branch, entry["name"], ids, folders, archived)
+            items.append({"name": entry["name"], "key": entry["key"], "id": item_id, "state": state})
+        views.append(items)
+    return views
 
 
 def cmd_backlog(args: argparse.Namespace) -> dict[str, Any]:
@@ -997,27 +1081,14 @@ def cmd_backlog(args: argparse.Namespace) -> dict[str, Any]:
         names = sorted(p.stem for p in backlog_dir.glob("*.md") if FRONT_NAME_RE.match(p.stem)) if present(backlog_dir) else []
     require_valid_fronts(root, names)
 
-    folders = {entry["folder"] for entry in branch_item_folders(root)}
-    folders.update(folder.relative_to(root.resolve()).as_posix() for folder in list_item_folders(root))
-    refs = known_refs(root)
-
     fronts: list[dict[str, Any]] = []
     warnings: list[str] = []
-    for front in names:
-        rel = front_rel(front)
-        recorded: dict[str, list[str]] = {}
-        for _, ref in refs:
-            for entry in front_items(git_file_at(root, ref, rel) or ""):
-                if entry["id"]:
-                    recorded.setdefault(entry["name"], []).append(entry["id"])
-        items: list[dict[str, Any]] = []
-        for entry in front_items(read_front(front_path(root, front)) or ""):
-            own = [entry["id"]] if entry["id"] else []
-            ids = list(dict.fromkeys(own + recorded.get(entry["name"], [])))
-            item_id, state = item_state(root, base_branch, entry["name"], ids, folders)
-            if state == ITEM_MISSING:
-                warnings.append(f"{front}/{entry['name']}: ID {item_id} has no spec or bug folder anywhere.")
-            items.append({"name": entry["name"], "key": entry["key"], "id": item_id, "state": state})
+    for front, items in zip(names, front_views(root, base_branch, names)):
+        warnings += [
+            f"{front}/{item['name']}: ID {item['id']} has no spec or bug folder anywhere."
+            for item in items
+            if item["state"] == ITEM_MISSING
+        ]
         finished = bool(items) and all(item["state"] == ITEM_DELIVERED for item in items)
         fronts.append({"front": front, "state": FRONT_FINISHED if finished else FRONT_ACTIVE, "items": items})
 
@@ -1070,6 +1141,9 @@ def allocate_item_id(root: Path, explicit_id: str | None, taken: set[str] = froz
     raw_id = validate_item_id(explicit_id.strip())
     if id_in_use(root, raw_id):
         raise SddError(f"ID '{raw_id}' is already in use.")
+    archived = archived_item_tags(root, raw_id)
+    if archived:
+        raise SddError(f"ID '{raw_id}' is already in use: archived under tag {archived[0][1]}.")
     elsewhere = find_item_on_branches(root, raw_id)
     if elsewhere:
         raise SddError(
@@ -1086,7 +1160,7 @@ def parse_related_ids(root: Path, raw: str | None) -> list[str]:
     related_ids = [part.strip() for part in raw.split(",") if part.strip()] if raw else []
     for related in related_ids:
         validate_item_id(related)
-        if not id_in_use(root, related):
+        if not id_in_use(root, related) and not archived_item_tags(root, related):
             raise SddError(f"'Relates to' ID '{related}' matches no item folder.")
     return related_ids
 
@@ -1317,6 +1391,7 @@ def resolve_target_path(root: Path, raw_target: str) -> Path:
     if candidate.is_absolute() or "/" in raw_target or "\\" in raw_target or ".." in candidate.parts or raw_target.endswith(".md"):
         resolved = ensure_within_root(root, candidate)
         if not resolved.exists():
+            refuse_archived_target(root, raw_target)
             raise SddError(f"Target does not exist: {raw_target}")
         return resolved
 
@@ -1349,6 +1424,7 @@ def resolve_target_path(root: Path, raw_target: str) -> Path:
     # Fall back to relative path inside root
     resolved = ensure_within_root(root, candidate)
     if not resolved.exists():
+        refuse_archived_target(root, raw_target)
         raise SddError(f"Target not found: {raw_target}")
     return resolved
 
@@ -1424,7 +1500,12 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
 
     relates_to = parse_relates_to(fields)
     for related in relates_to:
-        if not ITEM_ID_RE.match(related) or ".." in related or not id_in_use(root, related):
+        valid = bool(ITEM_ID_RE.match(related)) and ".." not in related
+        if valid and (id_in_use(root, related) or archived_item_tags(root, related)):
+            continue
+        if valid and deleted_in_history(root, related):
+            add_err("DELETED_RELATED_ID", f"'Relates to' lists '{related}', deleted without being archived.")
+        else:
             add_err("UNKNOWN_RELATED_ID", f"'Relates to' lists '{related}', which matches no item folder.")
 
     status = fields.get("Status", "").strip()
@@ -1703,7 +1784,7 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     if stage in ("code", "review") and execution_text:
         errors.extend(instruction_errors(flow_kind, execution_text, rounds, execution_file.relative_to(root).as_posix()))
 
-    warnings = [e for e in errors if round_mode and is_round_warning(e)]
+    warnings = [e for e in errors if e["code"] == "DELETED_RELATED_ID" or (round_mode and is_round_warning(e))]
     errors = [e for e in errors if e not in warnings]
     return make_payload(
         "check",
@@ -1963,7 +2044,7 @@ def approval_snapshot(root: Path, paths: list[str]) -> Callable[[], None]:
             info, _, full_name = listed.partition("\t")
             mode, sha, stage = info.split()
             if stage != "0":
-                raise SddError(f"Cannot approve: {rel} has a merge conflict. Resolve it first.")
+                raise SddError(f"{rel} has a merge conflict. Resolve it first.")
             entries[rel] = f"{mode},{sha},{full_name}"
 
     def restore() -> None:
@@ -2560,6 +2641,119 @@ def cmd_round(args: argparse.Namespace) -> dict[str, Any]:
     return payload
 
 
+def archive_source(root: Path, kind: str, raw: str) -> tuple[str, str]:
+    """(path to remove, ID that names the tag) of one item folder or front file."""
+    if kind == "backlog":
+        if not FRONT_NAME_RE.match(raw) or not present(root / front_rel(raw)):
+            refuse_archived_target(root, front_rel(raw) if FRONT_NAME_RE.match(raw) else raw)
+            raise SddError(f"Unknown front '{raw}': no {front_rel(raw)}.")
+        rel, item_id = front_rel(raw), raw
+    else:
+        validate_item_id(raw)
+        item_kind = KINDS[kind]
+        folders = item_dirs_in(root, item_kind.subdir)
+        matches = [f for f in folders if f.name == raw] or [f for f in folders if folder_matches_id(f.name, raw)]
+        if not matches:
+            refuse_archived_target(root, raw)
+            raise SddError(f"No {kind} matches ID '{raw}'.")
+        if len(matches) > 1:
+            names = ", ".join(f.name for f in matches)
+            raise SddError(f"ID '{raw}' matches more than one {kind} folder: {names}.")
+        rel = f".sdd/{item_kind.subdir}/{matches[0].name}"
+        numbered = FOLDER_NNN_RE.match(raw)
+        item_id = numbered.group(1) if numbered else raw
+    path = root / rel
+    if path.is_symlink() or ensure_within_root(root, path) != path:
+        raise SddError(f"{rel} is a symlink or is reached through one; it is not archived.")
+    return rel, item_id
+
+
+def undelivered_reason(root: Path, base_branch: str, kind: str, rel: str) -> str | None:
+    """Why the backlog rule does not count this item, or every item of this front, as delivered."""
+    if kind != "backlog":
+        if review_passed(root, f"origin/{base_branch}", rel):
+            return None
+        return f"{rel} is not delivered: no review.md with 'Result: pass' on origin/{base_branch}."
+    front = Path(rel).stem
+    require_valid_fronts(root, [front])
+    items = front_views(root, base_branch, [front])[0]
+    pending = [item["name"] for item in items if item["state"] != ITEM_DELIVERED]
+    if items and not pending:
+        return None
+    detail = ", ".join(pending) if pending else "it has no items"
+    return f"Front '{front}' is not delivered: {detail}."
+
+
+def without_row(text: str, link: str) -> str:
+    return "".join(line for line in text.splitlines(keepends=True) if link not in line)
+
+
+def cmd_archive(args: argparse.Namespace) -> dict[str, Any]:
+    """Tag the commit that holds an item and remove it in one local commit; nothing is pushed."""
+    root = resolve_root(args.root)
+    base_branch = resolve_base_branch(read_project_context(root), args.base)
+    ensure_git_repo(root)
+    kind = args.type
+    rel, item_id = archive_source(root, kind, args.target.strip())
+    tag = validate_ref_name(f"{ARCHIVE_TAGS}{kind}/{item_id}")
+    if git_commit_sha(root, f"refs/tags/{tag}") is not None:
+        previous = f"{ARCHIVE_PREVIOUS_TAGS}{kind}/{item_id}"
+        raise SddError(
+            f"Tag '{tag}' already exists: this ID was archived before, and the tag is its only record. "
+            f"To archive again, first move the old tag out of the namespace (on origin too, if it was pushed): "
+            f"git tag {previous} refs/tags/{tag} && git tag -d {tag}"
+        )
+    changes = ["status", "--porcelain", "--untracked-files=all", "--ignored", "--", rel]
+    if git_output(run_git(root, changes), f"check git status for {rel}"):
+        raise SddError(f"{rel} has uncommitted, untracked, or ignored files. Commit or remove them first.")
+    if not git_output(run_git(root, ["ls-files", "--", rel]), f"list {rel}"):
+        raise SddError(f"{rel} has no committed file; there is nothing to archive.")
+    reason = undelivered_reason(root, base_branch, kind, rel)
+    if reason and not args.undelivered:
+        raise SddError(f"{reason} Ask the user; pass --undelivered only on their yes.")
+
+    index_path = ensure_within_root(root, root / INDEX_FILE)
+    link = f"](specs/{rel.rsplit('/', 1)[-1]}/spec.md)"
+    index_text = index_path.read_bytes().decode("utf-8") if kind == "spec" and index_path.is_file() else ""
+    committed = (git_file_at(root, "HEAD", f"./{INDEX_FILE}") or "") if kind == "spec" else ""
+    commit: str | None = None
+    if args.apply:
+        head = git_output(run_git(root, ["rev-parse", "HEAD"]), "read HEAD")
+        restore_index = approval_snapshot(root, [INDEX_FILE] if kind == "spec" else [])
+        git_output(run_git(root, ["tag", "--no-sign", tag, head]), f"create tag {tag}")
+        try:
+            git_output(run_git(root, ["rm", "-r", "-q", "--", rel]), f"remove {rel}")
+            paths = [rel]
+            if link in committed:  # only this row: other uncommitted rows stay out of the commit
+                index_path.write_text(without_row(committed, link), encoding="utf-8")
+                git_output(run_git(root, ["add", "--", INDEX_FILE]), f"stage {INDEX_FILE}")
+                paths.append(INDEX_FILE)
+            message = f"docs({item_id}): archive {kind}"
+            git_output(run_git(root, ["commit", "--only", "-m", message, "--", *paths]), f"commit the removal of {rel}")
+        except (SddError, OSError) as exc:  # a refused archive changes nothing
+            run_git(root, ["checkout", head, "--", rel])
+            restore_index()
+            run_git(root, ["tag", "-d", tag])
+            raise SddError(str(exc)) from exc
+        commit = short_head(root)
+        if link in index_text:
+            index_path.write_bytes(without_row(index_text, link).encode("utf-8"))
+
+    return make_payload(
+        "archive",
+        applied=bool(args.apply),
+        type=kind,
+        id=item_id,
+        tag=tag,
+        path=rel,
+        delivered=reason is None,
+        commit=commit,
+        index_updated=link in index_text or link in committed,
+        push_command=f"git push origin refs/tags/{tag}",
+        recovery_command=recovery_command(tag, rel),
+    )
+
+
 def format_errors(payload: dict[str, Any]) -> str:
     lines: list[str] = []
     for err in payload.get("errors") or [{"code": REFUSED, "message": "Unknown error"}]:
@@ -2601,6 +2795,17 @@ def format_new(payload: dict[str, Any]) -> str:
         f"[{mode_label(payload, 'created')}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
         f"(branch: {payload['branch']} from {payload['base_branch']})"
         + (f" (item: {payload['front_item']})" if "front_item" in payload else "")
+    )
+
+
+def format_archive(payload: dict[str, Any]) -> str:
+    done = f" (commit {payload['commit']})" if payload["commit"] else ""
+    return "\n".join(
+        [
+            f"[{mode_label(payload, 'archived')}] {payload['path']} -> tag {payload['tag']}{done}",
+            f"  Nothing was pushed. The tag must be pushed: {payload['push_command']}",
+            f"  Recover with: {payload['recovery_command']}",
+        ]
     )
 
 
@@ -2669,6 +2874,7 @@ FORMATTERS = {
     "state": format_state,
     "round": format_round,
     "evidence": format_evidence,
+    "archive": format_archive,
 }
 
 
@@ -2827,6 +3033,20 @@ def build_parser() -> argparse.ArgumentParser:
     add_branch_flags(p_round, what="to continue on or to create (off the usual pattern)")
     add_common_flags(p_round, mutating=True)
 
+    p_archive = sub.add_parser(
+        "archive",
+        help="Tag an item or a backlog front and remove it from the working tree in one local commit.",
+    )
+    p_archive.add_argument("type", choices=["backlog", *KINDS], help="What to archive.")
+    p_archive.add_argument("target", help="Item ID, or the front name for a backlog.")
+    p_archive.add_argument(
+        "--undelivered",
+        action="store_true",
+        help="Archive an item or front that is not delivered; pass it only after the user's yes.",
+    )
+    p_archive.add_argument("--base", default=None, help="Base branch, when project-context.md does not declare one.")
+    add_common_flags(p_archive, mutating=True)
+
     return parser
 
 
@@ -2838,6 +3058,7 @@ COMMANDS = {
     "state": cmd_state,
     "evidence": cmd_evidence,
     "round": cmd_round,
+    "archive": cmd_archive,
 }
 
 

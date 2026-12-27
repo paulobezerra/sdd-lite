@@ -2899,6 +2899,233 @@ class TestSddCommandLine(unittest.TestCase):
             self.assertEqual(json.loads(inside.stdout), json.loads(outside.stdout))
 
 
+def commit_item(repo: Path, message: str = "docs: items") -> None:
+    run_git(repo, "add", ".sdd")
+    run_git(repo, "commit", "-m", message)
+
+
+def archive(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return run_sdd(repo, "archive", *args, "--json")
+
+
+def archive_state(repo: Path) -> tuple[str, ...]:
+    """Everything a refused or failed archive must leave untouched."""
+    return (
+        *worktree_snapshot(repo),
+        run_git(repo, "tag", "--list").stdout,
+        run_git(repo, "ls-files", "--stage").stdout,
+    )
+
+
+class TestSddArchive(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo, self.origin = create_temp_repo(Path(tmp.name))
+
+    def delivered(self, kind: str, folder: str) -> Path:
+        """A committed item of this kind whose review passed on origin/main."""
+        if kind == "spec":
+            write_spec(self.repo, folder)
+            self.assertEqual(run_sdd(self.repo, "list", "--apply").returncode, 0)
+        elif kind == "bug":
+            write_bug(self.repo, folder)
+        else:
+            record = self.repo / ".sdd" / "changes" / folder / "execution.md"
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text("# EXECUTION\n", encoding="utf-8")
+        commit_item(self.repo)
+        deliver(self.repo, f"{kind}s/{folder}")
+        return self.repo / ".sdd" / f"{kind}s" / folder
+
+    def assert_refused(self, reason: str, *args: str) -> str:
+        message = ""
+        for extra in ((), ("--apply",)):
+            before = archive_state(self.repo)
+            res = archive(self.repo, *args, *extra)
+            self.assertNotEqual(res.returncode, 0, res.stdout)
+            message = json.loads(res.stdout)["errors"][0]["message"]
+            self.assertIn(reason, message)
+            self.assertEqual(archive_state(self.repo), before)
+        return message
+
+    def test_each_item_type_is_tagged_removed_in_one_commit_and_recovered(self) -> None:
+        for kind, folder, ref in (
+            ("spec", "001-cart", "001"),
+            ("bug", "002-total", "002-total"),
+            ("change", "PROJ-7", "PROJ-7"),
+        ):
+            with self.subTest(kind=kind):
+                path = self.delivered(kind, folder)
+                rel = f".sdd/{kind}s/{folder}"
+                files = {p.name: p.read_bytes() for p in path.iterdir()}
+                tag = f"archive/{kind}/{'002' if kind == 'bug' else ref}"
+                head = run_git(self.repo, "rev-parse", "HEAD").stdout
+                (self.repo / "mine.txt").write_text("staged\n", encoding="utf-8")
+                (self.repo / "loose.txt").write_text("loose\n", encoding="utf-8")
+                run_git(self.repo, "add", "mine.txt")
+                before = archive_state(self.repo)
+                self.assertEqual(archive(self.repo, kind, ref).returncode, 0)
+                self.assertEqual(archive_state(self.repo), before)
+
+                res = archive(self.repo, kind, ref, "--apply")
+                self.assertEqual(res.returncode, 0, res.stdout)
+                payload = json.loads(res.stdout)
+                self.assertEqual(payload["tag"], tag)
+                self.assertIn(tag, payload["push_command"])
+                self.assertEqual(run_git(self.repo, "rev-parse", tag).stdout, head)
+                self.assertEqual(run_git(self.repo, "rev-parse", "HEAD~1").stdout, head)
+                self.assertFalse(path.exists())
+                expected = [f"{rel}/{name}" for name in files]
+                if kind == "spec":
+                    expected.append(".sdd/index.md")
+                    self.assertNotIn(folder, (self.repo / ".sdd" / "index.md").read_text(encoding="utf-8"))
+                self.assertEqual(commit_files(self.repo, "HEAD"), sorted(expected))
+                self.assertEqual(run_git(self.repo, "status", "--porcelain").stdout, "A  mine.txt\n?? loose.txt\n")
+                self.assertEqual(run_git(self.origin, "tag", "--list").stdout, "")
+
+                run_git(self.repo, *payload["recovery_command"].split()[1:])
+                self.assertEqual({p.name: p.read_bytes() for p in path.iterdir()}, files)
+                run_git(self.repo, "reset", "-q")
+                run_git(self.repo, "clean", "-qfd")
+                run_git(self.repo, "checkout", "-q", "--", ".")
+
+    def test_uncommitted_index_rows_stay_out_of_the_commit(self) -> None:
+        self.delivered("spec", "001-cart")
+        write_spec(self.repo, "002-draft")
+        self.assertEqual(run_sdd(self.repo, "list", "--apply").returncode, 0)
+        self.assertEqual(archive(self.repo, "spec", "001", "--apply").returncode, 0)
+        committed = run_git(self.repo, "show", "HEAD:.sdd/index.md").stdout
+        worktree = (self.repo / ".sdd" / "index.md").read_text(encoding="utf-8")
+        self.assertNotIn("002-draft", committed)
+        self.assertNotIn("001-cart", committed)
+        self.assertIn("002-draft", worktree)
+        self.assertNotIn("001-cart", worktree)
+
+    def test_delivered_front_is_archived_without_touching_items(self) -> None:
+        seed_front(self.repo, text=VALID + "### add-cart\n- **ID:** 001\n\nCart.\n")
+        path = self.delivered("spec", "001-add-cart")
+        res = archive(self.repo, "backlog", "checkout", "--apply")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(commit_files(self.repo, "HEAD"), [".sdd/backlog/checkout.md"])
+        self.assertTrue(run_git(self.repo, "tag", "--list", "archive/backlog/checkout").stdout)
+        self.assertTrue(path.is_dir())
+        self.assert_refused("archived", "backlog", "checkout")
+
+    def test_refusals_change_nothing(self) -> None:
+        path = self.delivered("spec", "001-cart")
+        self.assert_refused("No bug", "bug", "001")
+        self.assert_refused("No spec", "spec", "999")
+        self.assert_refused("front", "backlog", "nope")
+        self.assertNotEqual(archive(self.repo, "epic", "001", "--apply").returncode, 0)
+        (path / "notes.md").write_text("untracked\n", encoding="utf-8")
+        self.assert_refused("uncommitted", "spec", "001")
+        (path / "notes.md").unlink()
+        spec = path / "spec.md"
+        spec.write_text(spec.read_text(encoding="utf-8") + "edit\n", encoding="utf-8")
+        self.assert_refused("uncommitted", "spec", "001")
+        run_git(self.repo, "checkout", "-q", "--", ".sdd")
+        write_spec(self.repo, "001-other")
+        commit_item(self.repo)
+        self.assert_refused("more than one", "spec", "001")
+
+    def test_existing_tag_is_refused_with_the_rename_commands(self) -> None:
+        self.delivered("spec", "001-cart")
+        run_git(self.repo, "tag", "archive/spec/001")
+        message = self.assert_refused("already exists", "spec", "001")
+        self.assertIn("git tag archive-previous/spec/001 refs/tags/archive/spec/001", message)
+        self.assertIn("git tag -d archive/spec/001", message)
+
+    def test_undelivered_needs_the_flag(self) -> None:
+        write_spec(self.repo, "001-cart")
+        commit_item(self.repo)
+        review = self.repo / ".sdd" / "specs" / "001-cart" / "review.md"
+        review.write_text("**Result:** pass\n", encoding="utf-8")
+        commit_item(self.repo, "docs: review not integrated")
+        self.assert_refused("not delivered", "spec", "001")
+        self.assertEqual(archive(self.repo, "spec", "001", "--undelivered", "--apply").returncode, 0)
+        seed_front(self.repo, "empty", VALID)
+        self.assert_refused("not delivered", "backlog", "empty")
+        seed_front(self.repo)
+        self.assert_refused("not delivered", "backlog", "checkout")
+        self.assertEqual(archive(self.repo, "backlog", "checkout", "--undelivered", "--apply").returncode, 0)
+
+    def test_commit_refused_by_git_leaves_everything_as_before(self) -> None:
+        self.delivered("spec", "001-cart")
+        write_spec(self.repo, "002-draft")
+        run_git(self.repo, "add", ".sdd/specs/002-draft")
+        self.assertEqual(run_sdd(self.repo, "list", "--apply").returncode, 0)
+        hook = self.repo / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        before = archive_state(self.repo)
+        self.assertNotEqual(archive(self.repo, "spec", "001", "--apply").returncode, 0)
+        self.assertEqual(archive_state(self.repo), before)
+
+    def test_archived_id_is_reserved_referenced_and_targets_name_the_tag(self) -> None:
+        path = self.delivered("spec", "007-cart")
+        self.assertEqual(archive(self.repo, "spec", "007", "--apply").returncode, 0)
+        run_git(self.repo, "push", "-q", "origin", "HEAD:main")
+        made = json.loads(run_sdd(self.repo, "new", "bug", "next", "--json").stdout)
+        self.assertEqual(made["id"], "008-next")
+        for taken in ("007", "007-cart"):
+            refused = run_sdd(self.repo, "new", "bug", "again", "--id", taken, "--json")
+            self.assertNotEqual(refused.returncode, 0, refused.stdout)
+            self.assertIn("archive/spec/007", refused.stdout)
+        related = run_sdd(self.repo, "new", "bug", "linked", "--relates-to", "007", "--apply", "--json")
+        self.assertEqual(related.returncode, 0, related.stdout)
+        checked = json.loads(run_sdd(self.repo, "check", ".sdd/bugs/008-linked", "--json").stdout)
+        self.assertTrue(checked["ok"], checked)
+        self.assertEqual(checked["warnings"], [])
+        for args in (
+            ("check", "007"),
+            ("check", ".sdd/specs/007-cart/spec.md"),
+            ("state", "007", "blocked", "--reason", "x", "--return-to", "spec"),
+            ("round", "007"),
+        ):
+            with self.subTest(args=args):
+                refused = run_sdd(self.repo, *args, "--json")
+                self.assertNotEqual(refused.returncode, 0, refused.stdout)
+                self.assertIn("archive/spec/007", refused.stdout)
+        run_git(self.repo, "checkout", "-q", "archive/spec/007", "--", str(path.relative_to(self.repo)))
+        self.assertEqual(run_sdd(self.repo, "check", "007", "--json").returncode, 0)
+
+    def test_same_id_of_another_type_on_disk_resolves_normally(self) -> None:
+        self.delivered("change", "PROJ-7")
+        self.assertEqual(archive(self.repo, "change", "PROJ-7", "--apply").returncode, 0)
+        write_spec(self.repo, "PROJ-7-cart")
+        self.assertEqual(run_sdd(self.repo, "check", "PROJ-7", "--json").returncode, 0)
+
+    def test_backlog_state_comes_from_the_tag(self) -> None:
+        seed_front(self.repo, text=VALID + "### add-cart\n- **ID:** 001\n\n### fix-total\n- **ID:** 002\n")
+        self.delivered("spec", "001-add-cart")
+        write_bug(self.repo, "002-fix-total")
+        commit_item(self.repo)
+        self.assertEqual(archive(self.repo, "spec", "001", "--apply").returncode, 0)
+        self.assertEqual(archive(self.repo, "bug", "002", "--undelivered", "--apply").returncode, 0)
+        run_git(self.repo, "push", "-q", "origin", "HEAD:main")
+        payload = view(self.repo, "checkout")
+        self.assertEqual(
+            item_states(payload), [("add-cart", "001", "delivered"), ("fix-total", "002", "in progress")]
+        )
+        self.assertEqual(payload["warnings"], [])
+
+    def test_item_deleted_without_archiving_only_warns(self) -> None:
+        self.delivered("change", "PROJ-7")
+        run_git(self.repo, "rm", "-rq", ".sdd/changes/PROJ-7")
+        run_git(self.repo, "commit", "-qm", "docs: delete by hand")
+        spec = write_spec(self.repo, "001-cart")
+        add_header_line(spec, "**Relates to:** PROJ-7")
+        res = run_sdd(self.repo, "check", "001", "--json")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual([w["code"] for w in json.loads(res.stdout)["warnings"]], ["DELETED_RELATED_ID"])
+        self.assertIn("DELETED_RELATED_ID", run_sdd(self.repo, "check", "001").stdout)
+        spec.write_text(spec.read_text(encoding="utf-8").replace("PROJ-7", "PROJ-8"), encoding="utf-8")
+        res = run_sdd(self.repo, "check", "001", "--json")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(json.loads(res.stdout)["errors"][0]["code"], "UNKNOWN_RELATED_ID")
+
+
 class TestSddBaseAndBranchName(unittest.TestCase):
     """The agent can pass the base branch and the branch name instead of the tool guessing them."""
 
