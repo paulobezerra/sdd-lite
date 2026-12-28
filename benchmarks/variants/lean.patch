@@ -1,0 +1,46 @@
+--- skills/sdd-lite/scripts/sdd.py	2026-12-27 10:28:35.000000000 -0400
++++ skills/sdd-lite/scripts/sdd.py	2026-12-28 18:55:42.295672870 -0400
+@@ -1105,6 +1105,23 @@
+     artifact.write_text(content, encoding="utf-8")
+ 
+ 
++def new_start_point(root: Path, base_branch: str) -> str:
++    """origin/<base>, or the local base when only it has the files `init` created and it adds nothing else."""
++    remote = f"origin/{base_branch}"
++    lacking = [f".sdd/{n}" for n in PROJECT_FILES if git_file_at(root, remote, f".sdd/{n}") is None]
++    if not any(git_file_at(root, f"refs/heads/{base_branch}", rel) is not None for rel in lacking):
++        return remote
++    ahead = run_git(root, ["diff", "--name-only", f"{remote}...refs/heads/{base_branch}"])
++    behind = run_git(root, ["diff", "--name-only", f"refs/heads/{base_branch}...{remote}"])
++    changed = git_output(ahead, "compare the local base").split()
++    if git_output(behind, "compare the remote base").split() or not all(f.startswith(".sdd/") for f in changed):
++        raise SddError(
++            f"{remote} lacks the project files that are committed on the local '{base_branch}'. "
++            "Push them, or pass --base with a branch that has them."
++        )
++    return base_branch
++
++
+ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
+     root = resolve_root(args.root)
+     require_project_files(root)
+@@ -1160,8 +1177,9 @@
+     if args.apply:
+         if run_git(root, ["show-ref", "--verify", "--quiet", f"refs/remotes/origin/{base_branch}"]).returncode != 0:
+             raise SddError(f"Integration branch not found after fetch: origin/{base_branch}")
++        start_point = new_start_point(root, base_branch)
+         # Local changes of the user travel with the checkout; when Git refuses, its own error is shown.
+-        checkout = run_git(root, ["checkout", "-b", branch, f"origin/{base_branch}"])
++        checkout = run_git(root, ["checkout", "--no-track", "-b", branch, start_point])
+         if checkout.returncode != 0:
+             raise SddError(
+                 f"Git refused to create branch '{branch}': {checkout.stderr.strip() or checkout.stdout.strip()}"
+@@ -1178,7 +1196,7 @@
+         kind=kind,
+         id=item_id,
+         branch=branch,
+-        base_branch=f"origin/{base_branch}",
++        base_branch=new_start_point(root, base_branch),
+         folder=str(folder.relative_to(root)),
+         artifact=str(artifact.relative_to(root)),
+         index_updated=index_updated,

@@ -1,0 +1,3 @@
+{ "file": "app/lib/statements.ts",
+  "from": "const fees = overdue.reduce((total, i) => total + Math.round((i.amount * LATE_FEE_PERCENT) / 100), 0);\n      const lateFee = Math.min(fees, MAX_LATE_FEE_PER_CUSTOMER);",
+  "to": "const lateFee = overdue.reduce(\n        (total, i) => total + Math.min(Math.round((i.amount * LATE_FEE_PERCENT) / 100), MAX_LATE_FEE_PER_CUSTOMER),\n        0,\n      );" }
