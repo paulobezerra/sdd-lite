@@ -15,7 +15,10 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - **Delivery commits:**
   - 6e3f115: feat(T015-01): archive items and fronts under a tag and read the tags
   - 7ff461f: feat(T015-02): add the archive command and document it as the only deletion
+  - b055b07: docs(T015-01, T015-02): record execution
+  - d8b968f: fix(R-01): delete the archive tag when the index cannot be restored
 - **Changed files:**
+  - `.sdd/specs/015-archive-command/execution.md`
   - `README.md`
   - `docs/index.html`
   - `docs/specs/cli-contract.md`
@@ -37,6 +40,9 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | T015-02 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 | T015-02 | `python3 -m unittest tests/test_sdd.py` | pass | 0 | |
 | T015-02 | `sdd check docs/specs/cli-contract.md`; manual consistency, link, and diff review against the tool's behavior and `archive --help` | pass | 0 | |
+| R-01 | `python3 -m unittest tests.test_sdd.TestSddArchive.test_locked_index_leaves_no_tag_and_shows_git_error` (before the fix) | fail | 1 | Expected red: only the restore error was reported |
+| R-01 | `python3 -m unittest tests/test_sdd.py` (112 tests) | pass | 0 | |
+| R-01 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 
 ## Acceptance criteria
 
@@ -51,6 +57,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - D-04 — Git-ignored files in the item also refuse the archive. Basis: AC-03. Reason: they would stay on disk, outside the tag, and keep the folder alive. Alternatives: none.
 - D-05 — The index row is removed from the committed `index.md` and from the working copy instead of regenerating the file. Basis: AC-01, AC-03. Reason: rows of uncommitted specs must not enter the removal commit. Alternatives: `sync_index`.
 - D-06 — The merge-conflict refusal shared with approval now reads `<file> has a merge conflict`, without "Cannot approve". Basis: AC-05. Reason: `archive` reuses that snapshot. Alternatives: a second snapshot function.
+- D-07 — R-01's write paths are `skills/sdd-lite/scripts/sdd.py` and `tests/test_sdd.py`; the tag is deleted even when restoring the index fails, and both Git errors are reported, the original first. Basis: R-01. Reason: the finding names no paths, and a restore failure must not be hidden. Alternatives: delete the tag before restoring; drop the restore error.
 
 ## Pending items
 
