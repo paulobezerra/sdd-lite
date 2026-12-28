@@ -3062,6 +3062,17 @@ class TestSddArchive(unittest.TestCase):
         self.assertNotEqual(archive(self.repo, "spec", "001", "--apply").returncode, 0)
         self.assertEqual(archive_state(self.repo), before)
 
+    def test_locked_index_leaves_no_tag_and_shows_git_error(self) -> None:
+        self.delivered("spec", "001-cart")
+        lock = self.repo / ".git" / "index.lock"
+        lock.write_text("", encoding="utf-8")
+        before = archive_state(self.repo)
+        res = archive(self.repo, "spec", "001", "--apply")
+        lock.unlink()
+        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertIn("Failed to remove", json.loads(res.stdout)["errors"][0]["message"])
+        self.assertEqual(archive_state(self.repo), before)
+
     def test_archived_id_is_reserved_referenced_and_targets_name_the_tag(self) -> None:
         path = self.delivered("spec", "007-cart")
         self.assertEqual(archive(self.repo, "spec", "007", "--apply").returncode, 0)

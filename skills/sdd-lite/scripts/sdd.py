@@ -2732,9 +2732,13 @@ def cmd_archive(args: argparse.Namespace) -> dict[str, Any]:
             git_output(run_git(root, ["commit", "--only", "-m", message, "--", *paths]), f"commit the removal of {rel}")
         except (SddError, OSError) as exc:  # a refused archive changes nothing
             run_git(root, ["checkout", head, "--", rel])
-            restore_index()
+            errors = [str(exc)]
+            try:
+                restore_index()
+            except (SddError, OSError) as undo:  # e.g. a locked index; the tag must still go
+                errors.append(str(undo))
             run_git(root, ["tag", "-d", tag])
-            raise SddError(str(exc)) from exc
+            raise SddError("\n".join(errors)) from exc
         commit = short_head(root)
         if link in index_text:
             index_path.write_bytes(without_row(index_text, link).encode("utf-8"))
