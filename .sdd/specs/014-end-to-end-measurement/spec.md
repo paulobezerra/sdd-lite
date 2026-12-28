@@ -1,7 +1,8 @@
 # SPEC — End to end measurement
 
-**ID:** 014-end-to-end-measurement · **Status:** proposed · **Date:** 2026-12-28
+**ID:** 014-end-to-end-measurement · **Status:** approved · **Date:** 2026-12-28
 **Branch:** `feature/014-end-to-end-measurement`
+**Approved commit:** df72aae
 
 <!-- Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, Risk triggers, Open items, Status history, TNNN-XX, etc.) fixed in English; write prose in the project's configured artifact language. Fixed sections (5) are always included. Optional sections (7) are included ONLY when populated; never render empty headings or "None" placeholders. -->
 

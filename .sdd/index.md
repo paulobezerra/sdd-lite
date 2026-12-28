@@ -17,3 +17,4 @@
 | 011-doc-command | Doc command | approved | improvements | [spec.md](specs/011-doc-command/spec.md) |
 | 012-no-surplus-tests-rule | No surplus tests rule | approved | improvements | [spec.md](specs/012-no-surplus-tests-rule/spec.md) |
 | 013-extension-contract | Extension contract | approved | improvements | [spec.md](specs/013-extension-contract/spec.md) |
+| 014-end-to-end-measurement | End to end measurement | approved | improvements | [spec.md](specs/014-end-to-end-measurement/spec.md) |
