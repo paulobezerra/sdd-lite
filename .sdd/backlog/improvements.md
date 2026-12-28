@@ -53,6 +53,7 @@ Acceptance: a test consumer lists specs, validates one, and reads its state thro
 
 ### end-to-end-measurement
 - **Key:** 014
+- **ID:** 014
 
 End-to-end measurement per feature. Depends on 007. Reference for the four values.
 
