@@ -2,13 +2,13 @@
 
 ## Purpose
 
-The rules common to every subcommand of `scripts/sdd.py`, the standard-library Python tool the skill's procedures call for mechanical steps (`new`, `backlog`, `list`, `check`, `state`, `evidence`, `round`), and the `--json` contract an extension (a runner, a dashboard, an editor plugin) may rely on to read SDD Lite state without parsing Markdown. The frozen statuses, headers, and paths are defined in [workflow.md](../../skills/sdd-lite/guidelines/workflow.md), which stays their source of truth.
+The rules common to every subcommand of `scripts/sdd.py`, the standard-library Python tool the skill's procedures call for mechanical steps (`new`, `backlog`, `list`, `check`, `state`, `evidence`, `round`, `archive`), and the `--json` contract an extension (a runner, a dashboard, an editor plugin) may rely on to read SDD Lite state without parsing Markdown. The frozen statuses, headers, and paths are defined in [workflow.md](../../skills/sdd-lite/guidelines/workflow.md), which stays their source of truth.
 
 ## Requirements
 
 ### Requirement: Read-only by default
 
-Mutating subcommands (`new`, `list`, `state`, `evidence`, `round`) SHALL only preview unless `--apply` is passed; `check` and `backlog` never write.
+Mutating subcommands (`new`, `list`, `state`, `evidence`, `round`, `archive`) SHALL only preview unless `--apply` is passed; `check` and `backlog` never write.
 
 #### Scenario: Dry run
 
@@ -43,7 +43,7 @@ A refused command SHALL carry `ok: false` and an `errors` list whose entries are
 
 ### Requirement: Compatibility
 
-Within one `schema_version` a contracted field MUST NOT be removed, renamed, or retyped; doing any of these raises the version. Adding a field keeps it, so a consumer SHALL ignore fields it does not know. Guaranteed fields cover `check`, `backlog`, and `list` without `--apply`; the fields of `new`, `state`, `evidence`, `round`, and `list --apply` beyond the envelope and refusals are not guaranteed.
+Within one `schema_version` a contracted field MUST NOT be removed, renamed, or retyped; doing any of these raises the version. Adding a field keeps it, so a consumer SHALL ignore fields it does not know. Guaranteed fields cover `check`, `backlog`, and `list` without `--apply`; the fields of `new`, `state`, `evidence`, `round`, `archive`, and `list --apply` beyond the envelope and refusals are not guaranteed.
 
 #### Scenario: New field
 
@@ -122,6 +122,15 @@ The values a consumer reads SHALL be the frozen ones below; changing or removing
 
 - WHEN a consumer reads an approved spec through `check --json`
 - THEN its `status` is `approved` and `approved_commit` holds the commit
+
+### Requirement: Archive
+
+`archive` SHALL be the only subcommand that removes an item: it tags the commit that holds it as `archive/<type>/<id|slug>` and removes it in one local commit, never pushed. No other subcommand deletes a file, branch, or tag, apart from undoing what its own refused run created. The tag keeps the ID reserved and references to it valid.
+
+#### Scenario: Archiving a delivered spec
+
+- WHEN `sdd archive spec 003 --apply` runs on a delivered, committed spec
+- THEN its tag exists, one commit removes its folder and index row, and `new` does not reuse `003`
 
 ### Requirement: Usage errors
 
