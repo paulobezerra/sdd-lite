@@ -16,6 +16,7 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 
 - **I-01:** "projeto foi renomeado para sdlc-lite no github, consegue alterar o origin aqui, pegar a ultima versão da main e alterar o nome do projeto em todo lugar que o menciona", then "muda o nome do bagulho todo para sdlc, pasta tudo..." · Expected: every old name, in file names, folders, code, and records, is now sdlc; the old name stays only where it documents the rename · Check: `git grep -i` for the old name returns only CHANGELOG.md and this record, and `git ls-files` has no old name
 - **I-02:** "tem que mudar a posição do readme e da pagina publica, pois o projeto não é um concorrente do spec kit nem do openspec, ele é na verdade uma versão mais leve de um sdlc utilizado por uma companhia que necessita de ferramentas para fazer toda govenança do uso de IA gerando artefatos a cada passo do agente" (the user then chose the same goal and values for README, page, and SKILL.md) · Expected: README, page, and SKILL.md present a lightweight SDLC for governing AI use and compare with no other product · Check: `git grep -iE 'spec ?kit|openspec|kiro|market'` in those three files shows only the OpenSpec documentation format of `doc`
+- **I-03:** "essa parte de o que fica diferente, deveria estar documentada no changelog ou readme... tem que anotar isso no projeto de alguma forma" · Expected: the project records how to upgrade and what no longer works · Check: README has the upgrade steps and CHANGELOG links to them
 
 **Risk triggers:** public contract change — user chose to proceed
 
@@ -25,6 +26,8 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 - **Base commit:** d910c61
 - **Delivery commits:**
   - a0a2ffe: feat(018)!: rename to SDLC Lite and position it as an SDLC for governed AI use
+  - 5d0d0ee: docs(018): record execution
+  - 61f0aac: docs(018): record how to upgrade from SDD Lite
 - **Changed files:**
   - `.githooks/pre-commit`
   - `.sdd/bugs/001-security-audit-findings/bug.md`
@@ -189,10 +192,11 @@ When optional subagents (agent=<name>) run, only the session agent updates this 
 | I-01 | `python3 tools/skill-security-gate.py` | pass | 0 | |
 | I-02 | `git grep -iE` for compared products in README, page, and SKILL.md | pass | 0 | |
 | I-02 | Visual check of `docs/index.html` in a browser | not run | n/a | |
+| I-03 | README upgrade steps, CHANGELOG link, and `skills --help` for `remove` | pass | 0 | |
 
 ## Acceptance criteria
 
-- **Covered:** I-01, I-02
+- **Covered:** I-01, I-02, I-03
 - **Pending:** None
 
 ## Spec deviations
