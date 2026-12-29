@@ -69,6 +69,11 @@ Code SHALL solve implementation blockers within the contract and record them as 
 - WHEN `corrections` runs with no open blocking item
 - THEN the agent says so and writes nothing
 
+#### Scenario: Prerequisite pending
+
+- WHEN a task needs the result of a `PENDING` task, or code cannot tell whether it does
+- THEN it is not implemented and the reason is recorded
+
 #### Scenario: Upstream point
 
 - WHEN a `P-NN` is routed to spec

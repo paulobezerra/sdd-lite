@@ -4,7 +4,7 @@
 **Approved commit:** <C1-short-sha> <!-- include only when Status is approved -->
 **Blocked:** <reason> · **Return to:** <spec | plan | bug | code | review> <!-- include only when Status is blocked; remove on resume -->
 
-<!-- Optional artifact: create `plan.md` only when a Spec has multiple tasks with inter-task dependencies or execution waves; otherwise keep tasks in `spec.md`'s `Tasks` section. Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, TNNN-XX, Status history, etc.) fixed in English; write prose in the project's configured artifact language. -->
+<!-- Optional artifact: create `plan.md` only when the user asks for it or wants the work run with parallel subagents; otherwise keep tasks in `spec.md`'s `Tasks` section, even when they depend on execution order. Keep all section headings, header keys, Status values, and structural markers (Status, Approved commit, Blocked, Return to, AC-XX, TNNN-XX, Status history, etc.) fixed in English; write prose in the project's configured artifact language. -->
 
 ## Delivery strategy
 

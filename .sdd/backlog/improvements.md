@@ -109,6 +109,7 @@ Acceptance: to be defined when the item is opened. Missing today: mechanical gen
 
 ### when-to-use-plan
 - **Key:** 017
+- **ID:** 017
 
 Criterion for using `plan`. Depends on 003. Values: agile, economical.
 

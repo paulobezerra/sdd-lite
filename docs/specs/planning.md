@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite plan` is optional: it splits an approved spec with dependent tasks into `plan.md` with vertical tasks and execution waves.
+`sdd-lite plan` is optional: on the user's request or for parallel subagents, it splits an approved spec into `plan.md` with vertical tasks and execution waves.
 
 ## Requirements
 
@@ -14,6 +14,15 @@ Plan SHALL run only when `check --stage plan` finds the spec approved and intact
 
 - WHEN the spec is `proposed`
 - THEN plan stops with the diagnostics
+
+### Requirement: When to plan
+
+Plan SHALL be used only when the user asks for it or wants parallel subagents; dependencies between tasks alone MUST NOT require it.
+
+#### Scenario: Spec already has tasks
+
+- WHEN the user asks for `plan` on an approved spec that has `Tasks` and approves the plan
+- THEN code and review use `plan.md` and the spec stays unchanged
 
 ### Requirement: Task breakdown
 

@@ -19,3 +19,4 @@
 | 013-extension-contract | Extension contract | approved | improvements | [spec.md](specs/013-extension-contract/spec.md) |
 | 015-archive-command | Archive command | approved | improvements | [spec.md](specs/015-archive-command/spec.md) |
 | 016-mechanical-sdd-files | Mechanical and validated `.sdd/` files | approved | improvements | [spec.md](specs/016-mechanical-sdd-files/spec.md) |
+| 017-when-to-use-plan | When to use plan | approved | improvements | [spec.md](specs/017-when-to-use-plan/spec.md) |
