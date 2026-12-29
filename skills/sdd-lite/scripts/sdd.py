@@ -73,6 +73,7 @@ REVIEW_STATUSES = ("open", "corrections pending", "complete")
 REVIEW_RESULTS = ("pass", "changes_requested", "blocked")
 SELF_REVIEW_VALUES = ("yes", "no", "unknown")
 EXECUTION_STATUSES = ("PENDING", "SUCCESS")
+POC_STATUSES = ("proposed", "authorized", "declined", "concluded")
 RETURN_STAGES = frozenset({"spec", "plan", "bug", "code", "review"})
 VALID_STAGES = ("spec", "plan", "bug", "code", "review")
 # Optional header keys: every read and write of these headers goes through these names.
@@ -109,6 +110,85 @@ REQUIRED_HEADERS: dict[str, tuple[str, ...]] = {
     "review": ("Source", "Date", "Status", "Result", "Self-review", "Verdict"),
     "execution": ("ID", "Mode", "Status"),
 }
+# Structural rules (option B of spec 016): declared here, kept in step with the templates by a test.
+# Severity of their findings: see `is_advisory`.
+STRUCTURE_HEADERS: dict[str, tuple[str, ...]] = {
+    "poc": ("Spec", "Status", "Date"),
+    "project-context": ("Updated", "Origin", "Artifact language"),
+    "implementation": ("Updated", "Origin"),
+}
+REQUIRED_SECTIONS: dict[str, tuple[str, ...]] = {
+    "spec": ("Origin", "Need", "Scope", "Acceptance criteria", "Impacts and verifications"),
+    "plan": ("Delivery strategy", "Tasks", "Execution waves"),
+    "bug": ("Problem", "Reproduction", "Root cause", "Fix", "Open decisions", "Tasks"),
+    "review": ("Baseline and limits", "Verified requirements", "Findings", "Decision audit", "Conclusion"),
+    "poc": (
+        "Question and decision driver",
+        "Cost-benefit analysis and go/no-go",
+        "Context",
+        "Hypotheses",
+        "Method",
+        "Measures and success criteria",
+        "Budget and actual cost",
+        "Environment and safety",
+        "Execution log",
+        "Results",
+        "Learning",
+        "User decision and date",
+        "Consequences",
+        "Spec impact",
+        "Code location and runs history",
+    ),
+    "pr": ("Delivered changes", "Open issues and decisions before merge", "Verification"),
+    "project-context": (
+        "Purpose",
+        "Stack and constraints",
+        "Structure and boundaries",
+        "Commands",
+        "Conventions",
+        "Authorization limits",
+    ),
+}
+# A POC's parts that exist only once it runs or is decided, and the lines that wait for the go/no-go.
+POC_RUN_SECTIONS = (
+    "Execution log",
+    "Results",
+    "Learning",
+    "User decision and date",
+    "Consequences",
+    "Spec impact",
+    "Code location and runs history",
+)
+POC_ACTUAL_COST = "- **Actual cost:**"
+POC_BUDGET = "- **Authorized budget:**"
+POC_GO_NO_GO = "- **User go/no-go"
+POC_OPEN_LINES: dict[str, tuple[str, ...]] = {
+    "proposed": (POC_ACTUAL_COST, POC_BUDGET, POC_GO_NO_GO),
+    "authorized": (POC_ACTUAL_COST,),
+    "declined": (POC_ACTUAL_COST, POC_BUDGET),
+}
+TASK_FIELDS: dict[str, tuple[str, ...]] = {
+    "spec": ("Criteria", "Write paths", "Acceptance", "Test", "Gate"),
+    "plan": ("Criteria", "Write paths", "Acceptance", "Gate"),
+    "bug": ("Acceptance", "Test", "Gate"),
+}
+# An open finding needs all of them; a closed one only the first two (its evidence is often relabelled).
+FINDING_FIELDS = ("Severity", "Status", "Evidence", "Impact", "Correction", "Acceptance and test")
+SEVERITIES = ("critical", "major", "minor")
+CLASSIFICATIONS = ("blocking", "non-blocking")
+PR_DRAFT_VALUES = ("enabled", "disabled", "unresolved")
+# Artifact kind -> its template.
+TEMPLATE_FILES = {
+    kind: f"{kind}.md"
+    for kind in ("spec", "plan", "bug", "review", "execution", "poc", "pr", "project-context", "implementation")
+} | {"front": "backlog.md"}
+TASK_ID_RE = re.compile(r"^\*\*([TB][A-Za-z0-9_.-]*-\d{2})\s+—\s+\S.*?\*\*")
+CRITERION_RE = re.compile(r"^\*\*(AC-\d{2}[a-z]?)(?:\s[^*]*?)?:\*\*\s*\S")
+FINDING_ID_RE = re.compile(r"^\*\*(R-\d{2})\s+—\s+\S.*?\*\*")
+POINT_ID_RE = re.compile(r"^\*\*(P-\d{2})\s+—\s+\S.*?\*\*")
+DECISION_ID_RE = re.compile(r"^(?:\*\*)?(D-\d{2})(?:\*\*)?\s+—\s+\S")
+INSTRUCTION_ID_RE = re.compile(r"^\*\*(I-\d{2}):\*\*\s*\S")
+
 # File name -> artifact kind, and the contract files an item folder may hold.
 ARTIFACT_FILES = {
     "spec.md": "spec",
@@ -116,7 +196,9 @@ ARTIFACT_FILES = {
     "bug.md": "bug",
     "review.md": "review",
     "execution.md": "execution",
+    "pr.md": "pr",
 }
+ARTIFACT_KINDS = (*ARTIFACT_FILES.values(), "poc", "project-context", "implementation")
 ITEM_CONTRACT_FILES = ("spec.md", "bug.md")
 FOLDER_CONTRACT_FILES = ("spec.md", "plan.md", "bug.md")
 BLOCKED_STATUSES = ("blocked", "cancelled")
@@ -155,10 +237,19 @@ KINDS: dict[str, ItemKind] = {
 ITEM_DIRS = tuple(kind.subdir for kind in KINDS.values())
 KINDS_BY_SUBDIR = {kind.subdir: kind for kind in KINDS.values()}
 
+# `new` kinds that add one file (no branch, no ID), each from the template of the same name.
+ITEM_SKELETONS = ("plan", "review", "poc", "pr")
+PROJECT_SKELETONS = ("project-context", "implementation")
+SKELETON_KINDS = (*ITEM_SKELETONS, "front", *PROJECT_SKELETONS)
+
 # Fixed texts of the templates that the tool fills in.
 TEMPLATE_SHORT_TITLES = ("<short title>", "<short name>")
 TEMPLATE_ID = "NNN-name"
 TEMPLATE_DATE = "YYYY-MM-DD"
+TEMPLATE_LANGUAGE = "<e.g. pt-BR, en>"
+TEMPLATE_POC_ID = "POC-NN"
+TEMPLATE_SLUG = "<slug>"
+TEMPLATE_PR_TITLE = "<type: concise title of the delivered change (feature ID)>"
 TEMPLATE_MODE_STATUS = "**Mode:** direct | subagent (<name>) · **Status:** PENDING | SUCCESS"
 TEMPLATE_APPROVED_COMMIT = "<C1-short-sha from spec.md, plan.md, or bug.md>"
 TEMPLATE_BASE_COMMIT = "<short-sha before the first Code run>"
@@ -171,11 +262,11 @@ class SddError(Exception):
     """Deterministic validation, safety, or precondition failure."""
 
 
-class FrontError(SddError):
-    """An invalid backlog front: carries one error per line, the same ones `check` reports."""
+class FindingsError(SddError):
+    """A refusal that carries the findings `check` reports, one error each."""
 
-    def __init__(self, errors: list[dict[str, Any]]) -> None:
-        super().__init__("Invalid backlog front.")
+    def __init__(self, errors: list[dict[str, Any]], message: str = "Invalid backlog front.") -> None:
+        super().__init__(message)
         self.errors = errors
 
 
@@ -884,7 +975,7 @@ def require_valid_fronts(root: Path, fronts: list[str]) -> None:
         if path.is_file():
             errors += front_file_errors(path, front_rel(front))
     if errors:
-        raise FrontError(errors)
+        raise FindingsError(errors)
 
 
 def front_items(text: str) -> list[dict[str, Any]]:
@@ -1179,10 +1270,131 @@ def scaffold_item(kind: str, folder: Path, artifact: Path, item_id: str, branch:
     artifact.write_text(content, encoding="utf-8")
 
 
+def item_title(folder: Path) -> str:
+    """Title of the item's spec or bug, else its folder name."""
+    for name in ITEM_CONTRACT_FILES:
+        if (folder / name).is_file():
+            title = parse_header_fields((folder / name).read_text(encoding="utf-8"))[0]
+            if title:
+                return title
+    return folder.name
+
+
+def artifact_language(root: Path) -> str | None:
+    path = ensure_within_root(root, root / ".sdd" / "project-context.md")
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    match = re.search(r"\*\*Artifact language:\*\*[ \t]*([^·\n]+)", text)
+    value = match.group(1).strip() if match else ""
+    return value if value and not value.startswith("<") else None
+
+
+def skeleton_item_folder(root: Path, kind: str, raw: str) -> Path:
+    """The existing item folder a skeleton goes into."""
+    folder, flow_kind = infer_workflow_folder(root, resolve_target_path(root, raw))
+    if folder.parent.name not in ITEM_DIRS or folder.parent.parent != root / ".sdd":
+        raise SddError(f"'{raw}' is not an item folder under .sdd/specs, .sdd/bugs, or .sdd/changes.")
+    if kind != "review" and (flow_kind != "feature" or not (folder / "spec.md").is_file()):
+        raise SddError(f"'new {kind}' needs a spec folder with spec.md, not {folder.relative_to(root).as_posix()}.")
+    return folder
+
+
+def render_review(folder: Path, title: str) -> str:
+    links = [f"[{name}]({name})" for name in (*FOLDER_CONTRACT_FILES, "execution.md") if (folder / name).is_file()]
+    if folder.parent.name != KINDS["change"].subdir:
+        links = [link for link in links if not link.startswith("[execution.md]")]
+    text = read_template("review.md")
+    text = re.sub(r"(?m)^\*\*Source:\*\* <.*>(?= · \*\*Date:)", lambda _: f"**Source:** {' · '.join(links)}", text)
+    text = text.replace("**Status:** " + " | ".join(REVIEW_STATUSES), f"**Status:** {REVIEW_STATUSES[0]}")
+    text = text.replace("<feature name>", title)
+    # Only a change record starts with a round history; a round on another item adds it when it happens.
+    return text if folder.parent.name == KINDS["change"].subdir else drop_section(text, "Round history")
+
+
+def render_skeleton(root: Path, kind: str, name: str, slug: str, title: str | None) -> tuple[Path, str, str]:
+    """(path, content, id) of the file `new <kind>` adds; refuses an unknown target."""
+    if kind in PROJECT_SKELETONS:
+        return root / ".sdd" / f"{kind}.md", read_template(f"{kind}.md"), kind
+
+    if kind == "front":
+        require_project_files(root)
+        if not FRONT_NAME_RE.match(name):
+            raise SddError(f"Invalid front name '{name}'. Use lowercase letters, digits, '-' and '_'.")
+        text = read_template("backlog.md").replace("<front>", title or name)
+        language = artifact_language(root)
+        if language:
+            text = text.replace(TEMPLATE_LANGUAGE, language)
+        return root / front_rel(name), text, name
+
+    require_project_files(root)
+    folder = skeleton_item_folder(root, kind, name)
+    title = title or item_title(folder)
+    if kind == "plan":
+        text = drop_section(read_template("plan.md"), "Status history").replace("<short title>", title)
+        text = text.replace(status_placeholder("plan"), f"**Status:** {PRE_APPROVAL_DEFAULT['plan']}")
+        text = "\n".join(line for line in text.splitlines() if not line.startswith(TEMPLATE_DROPPED_PREFIXES)) + "\n"
+        return folder / "plan.md", text, folder.name
+    if kind == "review":
+        return folder / "review.md", render_review(folder, title), folder.name
+    if kind == "pr":
+        text = read_template("pr.md").replace(TEMPLATE_PR_TITLE, f"feat: {title} ({folder.name})")
+        return folder / "pr.md", text, folder.name
+
+    if not SLUG_RE.match(slug):
+        raise SddError("'new poc' needs a lowercase kebab-case slug after the item.")
+    pocs = ensure_within_root(root, folder / "pocs")
+    numbers = [0]
+    for entry in pocs.glob("POC-*.md") if pocs.is_dir() else []:
+        match = re.match(r"POC-(\d+)-(.+)\.md$", entry.name)
+        if match:
+            numbers.append(int(match.group(1)))
+            if match.group(2) == slug:
+                raise SddError(f"Target path already exists: {entry.relative_to(root).as_posix()}")
+    poc_id = f"POC-{max(numbers) + 1:02d}"
+    number = FOLDER_NNN_RE.match(folder.name)
+    text = read_template("poc.md").replace(
+        "poc/NNN-POC-NN-slug", f"poc/{number.group(1) if number else folder.name}-{poc_id}-{slug}"
+    )
+    text = text.replace(TEMPLATE_POC_ID, poc_id).replace(TEMPLATE_ID, folder.name).replace(TEMPLATE_SLUG, slug)
+    text = text.replace("**Status:** " + " | ".join(POC_STATUSES), f"**Status:** {POC_STATUSES[0]}")
+    return pocs / f"{poc_id}-{slug}.md", text, poc_id
+
+
+def cmd_new_skeleton(args: argparse.Namespace) -> dict[str, Any]:
+    root = resolve_root(args.root)
+    kind = args.kind
+    name = args.slug.strip() if args.slug else ""
+    slug = args.extra.strip() if args.extra else ""
+    if any((args.id, args.from_backlog, args.relates_to, args.base, args.branch_name)):
+        raise SddError(f"'new {kind}' takes only its target (and --title): it allocates no ID and creates no branch.")
+    if kind in PROJECT_SKELETONS:
+        if name or slug:
+            raise SddError(f"'new {kind}' takes no target.")
+    elif not name:
+        raise SddError(f"'new {kind}' needs {'a front name' if kind == 'front' else 'the item'}.")
+    if slug and kind != "poc":
+        raise SddError(f"Unexpected argument '{slug}' for 'new {kind}'.")
+
+    title = args.title.strip() if args.title else None
+    path, content, item_id = render_skeleton(root, kind, name, slug, title)
+    path = ensure_within_root(root, path)
+    rel = path.relative_to(root).as_posix()
+    if present(path):
+        raise SddError(f"Target path already exists: {rel}")
+    if args.apply:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as handle:
+            handle.write(content.replace(TEMPLATE_DATE, datetime.date.today().isoformat()))
+    return make_payload("new", applied=bool(args.apply), kind=kind, id=item_id, artifact=rel)
+
+
 def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
+    if args.kind in SKELETON_KINDS:
+        return cmd_new_skeleton(args)
     root = resolve_root(args.root)
     require_project_files(root)
     kind = args.kind
+    if args.extra is not None:
+        raise SddError(f"Unexpected argument '{args.extra}' for 'new {kind}'.")
     item_kind = KINDS[kind]
     slug = args.slug.strip() if args.slug else ""
     from_backlog = args.from_backlog
@@ -1380,6 +1592,10 @@ def normalize_contract_for_diff(text: str) -> str:
 
 def detect_artifact_kind(path: Path) -> str:
     kind = ARTIFACT_FILES.get(path.name)
+    if path.parent.name == "pocs" and re.match(r"POC-\d+-.+\.md$", path.name):
+        kind = "poc"
+    elif path.parent.name == ".sdd" and path.name in PROJECT_FILES:
+        kind = path.stem
     if not kind:
         raise SddError(f"Unsupported artifact file: {path.name}")
     return kind
@@ -1493,7 +1709,7 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
     def add_err(code: str, message: str) -> None:
         errors.append({"code": code, "artifact": rel_posix, "message": message})
 
-    for req_key in REQUIRED_HEADERS[kind]:
+    for req_key in REQUIRED_HEADERS.get(kind, ()):
         val = fields.get(req_key, "").strip()
         if not val:
             add_err("MISSING_HEADER", f"Missing required header '{req_key}'.")
@@ -1617,6 +1833,271 @@ def validate_artifact_file(root: Path, artifact_path: Path) -> tuple[dict[str, A
         "relates_to": relates_to,
     }
     return summary, errors
+
+
+def marker_spans(line: str) -> list[str]:
+    """The template markers of one line: `<...>` outside code, or a code span that is exactly one."""
+    spans = [(m.start(), m.end(), m.group(0)) for m in CODE_SPAN_RE.finditer(line)]
+
+    def closing(text: str, at: int) -> int:
+        depth = 0
+        for idx in range(at, len(text)):
+            depth += {"<": 1, ">": -1}.get(text[idx], 0)
+            if depth == 0:
+                return idx
+        return -1
+
+    found = [
+        whole for _, _, whole in spans
+        if (body := whole.strip("`")).startswith("<") and closing(body, 0) == len(body) - 1
+    ]
+    at = 0
+    while (at := line.find("<", at)) >= 0:
+        inside = next((end for start, end, _ in spans if start < at < end), None)
+        if inside is not None:
+            at = inside
+            continue
+        end = closing(line, at)
+        if end > at + 1 and not line[at + 1].isspace() and line[at + 1] not in "!=":
+            found.append(line[at : end + 1])
+            at = end
+        at += 1
+    return found
+
+
+def template_markers(kind: str) -> set[str]:
+    lines, _ = visible_lines(read_template(TEMPLATE_FILES[kind]))
+    return {marker for line in lines for marker in marker_spans(line)}
+
+
+def line_has_marker(line: str, marker: str) -> bool:
+    """The marker in the same form as in its template; one quoted inside a longer code span does not count."""
+    spans = [(m.start(), m.end(), m.group(0)) for m in CODE_SPAN_RE.finditer(line)]
+    if marker.startswith("`"):
+        return any(whole == marker for _, _, whole in spans)
+    at = line.find(marker)
+    while at >= 0:
+        if not any(start < at < end for start, end, _ in spans):
+            return True
+        at = line.find(marker, at + 1)
+    return False
+
+
+def marker_findings(kind: str, lines: list[str], status: str) -> list[tuple[int, str, str]]:
+    markers = sorted(template_markers(kind), key=len, reverse=True)
+    found: list[tuple[int, str, str]] = []
+    section = ""
+    for number, line in enumerate(lines, 1):
+        if line.startswith("## "):
+            section = line[3:].strip()
+        if kind == "poc" and status != "concluded":
+            if section in POC_RUN_SECTIONS or line.startswith(POC_OPEN_LINES.get(status, ())):
+                continue
+        hits: list[str] = []
+        for marker in markers:  # a marker inside a longer one is reported once
+            if line_has_marker(line, marker) and not any(marker in other for other in hits):
+                hits.append(marker)
+        found += [(number, "TEMPLATE_MARKER", f"template marker left unfilled: {marker}") for marker in hits]
+    return found
+
+
+def list_items(lines: list[str], span: tuple[int, int]) -> list[tuple[int, str, str]]:
+    """(line number, first line, whole block) of each top-level bullet of a section."""
+    start, end = span
+    starts = [idx for idx in range(start + 1, end) if re.match(r"[-*]\s", lines[idx])]
+    items: list[tuple[int, str, str]] = []
+    for idx in starts:
+        stop = next((i for i in range(idx + 1, end) if re.match(r"[-*]\s|#", lines[i])), end)
+        items.append((idx + 1, lines[idx][2:].strip(), "\n".join(lines[idx:stop])))
+    return items
+
+
+def field_value(block: str, name: str) -> str:
+    """Text after `**name:**` (or `name:`), up to the next field; empty when absent."""
+    match = re.search(rf"\*\*{re.escape(name)}:\*\*\s*((?:(?!\*\*[A-Z][A-Za-z ]*:\*\*).)*)", block, re.DOTALL)
+    return match.group(1).strip(" \n-·") if match else ""
+
+
+def first_word(value: str) -> str:
+    match = re.match(r"`?([A-Za-z-]+)", value)
+    return match.group(1).lower() if match else ""
+
+
+def missing_fields(name: str, block: str, fields: tuple[str, ...]) -> list[str]:
+    return [f"{name} is missing '**{field}:**' or it is empty." for field in fields if not field_value(block, field)]
+
+
+def item_findings(kind: str, lines: list[str]) -> list[tuple[int, str, str]]:
+    """Format of the items the agent writes; the prose of a well-formed one is never judged."""
+    found: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    marks = heading_marks(lines)
+    ends = [idx for idx, _ in marks[1:]] + [len(lines)]
+    sections = [(name, (start, end)) for (start, name), end in zip(marks, ends)]
+
+    def identify(number: int, first: str, pattern: re.Pattern[str], expected: str) -> str | None:
+        match = pattern.match(first)
+        if not match:
+            found.append((number, f"'{first[:40]}' is not {expected}."))
+            return None
+        item = match.group(1)
+        if item in seen:
+            found.append((number, f"{item} is repeated."))
+        seen.add(item)
+        return item
+
+    def looks_like(first: str, prefix: str) -> bool:
+        return bool(re.match(rf"(?:\*\*)?(?:{prefix})-?\d", first))
+
+    for name, span in sections:
+        items = [item for item in list_items(lines, span) if item[1].rstrip(".").lower() != "none"]
+        if kind == "spec" and name == "Acceptance criteria":
+            if not items:
+                found.append((span[0] + 1, "'## Acceptance criteria' has no '- **AC-NN:** ...' item."))
+            for number, first, _ in items:
+                identify(number, first, CRITERION_RE, "a criterion '- **AC-NN:** <text>'")
+        elif kind in TASK_FIELDS and name == "Tasks":
+            if kind != "spec" and not items:
+                found.append((span[0] + 1, "'## Tasks' has no task."))
+            prefix = "B<ID>-XX" if kind == "bug" else "T<ID>-XX"
+            for number, first, block in items:
+                task = identify(number, first, TASK_ID_RE, f"a task '- **{prefix} — <outcome>.**'")
+                if task:
+                    found += [(number, why) for why in missing_fields(task, block, TASK_FIELDS[kind])]
+        elif kind == "review" and name == "Findings":
+            for number, first, block in items:
+                if not looks_like(first, "R"):
+                    continue
+                finding = identify(number, first, FINDING_ID_RE, "a finding '- **R-NN — <title>.**'")
+                if not finding:
+                    continue
+                is_open = first_word(field_value(block, "Status")) in ("open", "")
+                found += [(number, why) for why in missing_fields(finding, block, FINDING_FIELDS if is_open else FINDING_FIELDS[:2])]
+                severity = field_value(block, "Severity")
+                if severity and first_word(severity) not in SEVERITIES:
+                    found.append((number, f"{finding} has an invalid 'Severity': use {', '.join(SEVERITIES)}."))
+        elif kind == "review" and name == "Decision audit":
+            for number, first, block in items:
+                if not looks_like(first, "P"):
+                    continue
+                point = identify(number, first, POINT_ID_RE, "a point '- **P-NN — <title>.**'")
+                if not point:
+                    continue
+                required = ["Status"]
+                classification = field_value(block, "Classification")
+                if first_word(field_value(block, "Status")) in ("open", ""):
+                    required += ["Source", "Criterion", "Classification"]
+                    if first_word(classification) == "blocking":
+                        required.append("Correction")
+                found += [(number, why) for why in missing_fields(point, block, tuple(required))]
+                if classification and first_word(classification) not in CLASSIFICATIONS:
+                    found.append((number, f"{point} has an invalid 'Classification': use {' or '.join(CLASSIFICATIONS)}."))
+        elif kind == "execution" and name == "Spec deviations":
+            for number, first, block in items:
+                if not re.match(r"(?:\*\*)?D-?\d", first):
+                    continue
+                decision = identify(number, first, DECISION_ID_RE, "a decision '- D-NN — <decision>.'")
+                if decision:
+                    found += [
+                        (number, f"{decision} is missing '{field}:'.")
+                        for field in ("Basis", "Reason", "Alternatives")
+                        if not re.search(rf"\b{field}:(?:\*\*)?\s*\S", block)
+                    ]
+        elif kind == "execution" and (name == "Instruction" or ROUND_HEADING_RE.match(name)):
+            seen.clear()  # each round numbers its own instructions
+            for number, first, block in items:
+                if not looks_like(first, "I"):
+                    continue
+                instruction = identify(number, first, INSTRUCTION_ID_RE, "an instruction '- **I-NN:** <text>'")
+                if instruction:
+                    found += [
+                        (number, f"{instruction} is missing '· {field}: ...'.")
+                        for field in ("Expected", "Check")
+                        if not re.search(rf"\b{field}:\s*\S", block)
+                    ]
+            if not any(line.startswith("**Risk triggers:**") for line in lines[span[0] : span[1]]):
+                found.append((span[0] + 1, f"'## {name}' is missing its '**Risk triggers:**' line."))
+    return [(number, "ITEM_INVALID", why) for number, why in found]
+
+
+def structure_findings(kind: str, text: str, lines: list[str]) -> list[tuple[int, str, str]]:
+    """Missing headers and sections, and invalid fixed values."""
+    found: list[tuple[int, str]] = []
+    title, fields = parse_header_fields(text)
+    if not title:
+        found.append((1, "missing the '# <title>' heading."))
+    for header in STRUCTURE_HEADERS.get(kind, ()):
+        if not fields.get(header):
+            found.append((1, f"missing the '**{header}:**' header."))
+    present_sections = [name for _, name in heading_marks(lines)]
+    for section in REQUIRED_SECTIONS.get(kind, ()):
+        if not any(name == section or name.startswith(f"{section} (") for name in present_sections):
+            found.append((1, f"missing the '## {section}' section."))
+    for header in ("Date", "Updated"):
+        value = fields.get(header)
+        if value and not value.startswith("<") and not re.match(r"\d{4}-\d{2}-\d{2}", value):
+            found.append((1, f"'{header}' is '{value}': use YYYY-MM-DD."))
+    if kind == "poc" and fields.get("Status") and fields["Status"] not in POC_STATUSES:
+        found.append((1, f"invalid Status '{fields['Status']}': use {', '.join(POC_STATUSES)}."))
+    mode = fields.get("Mode", "")
+    if kind == "execution" and mode and not re.match(r"(?:direct|subagent \(.+\))$", mode):
+        found.append((1, f"invalid Mode '{mode}': use 'direct' or 'subagent (<name>)'."))
+    if kind == "project-context":
+        for line in lines:
+            match = re.match(r"[-*] \*\*Feature PR drafts:\*\*\s*(.*?)\.?\s*$", line)
+            if match and not match.group(1).startswith("<") and match.group(1) not in PR_DRAFT_VALUES:
+                found.append((1, f"invalid 'Feature PR drafts' value: use {', '.join(PR_DRAFT_VALUES)}."))
+    return [(number, "STRUCTURE_INVALID", why) for number, why in found]
+
+
+def rule_findings(root: Path, path: Path, kind: str) -> list[dict[str, Any]]:
+    """Every structural, marker, and item finding of one artifact (a front only has markers to add)."""
+    rel = path.relative_to(root).as_posix()
+    text = path.read_text(encoding="utf-8")
+    lines, _ = visible_lines(text)
+    found = marker_findings(kind, lines, parse_header_fields(text)[1].get("Status", ""))
+    if kind != "front":
+        found += structure_findings(kind, text, lines) + item_findings(kind, lines)
+    return [
+        {"code": code, "artifact": rel, "line": line, "message": f"line {line}: {why}"}
+        for line, code, why in sorted(found)
+    ]
+
+
+def poc_files(root: Path, folder: Path) -> list[Path]:
+    pocs = folder / "pocs"
+    if not present(pocs) or not ensure_within_root(root, pocs).is_dir():
+        return []
+    return [ensure_within_root(root, path) for path in sorted(pocs.glob("POC-*.md"))]
+
+
+def has_been_approved(path: Path) -> bool:
+    """Whether a contract file left its pre-approval states."""
+    if not path.is_file():
+        return False
+    _, fields = parse_header_fields(path.read_text(encoding="utf-8"))
+    status = fields.get("Status", "")
+    return status in ("approved", "cancelled") or (status == "blocked" and bool(fields.get(APPROVED_COMMIT_HEADER)))
+
+
+def is_advisory(path: Path, kind: str, folder: Path, flow_kind: str, target: Path, round_mode: bool) -> bool:
+    """Whether a format finding is reported as a warning: delivered contracts and rounds."""
+    if round_mode:
+        return True
+    if kind in CONTRACT_STATUSES:
+        return has_been_approved(path)
+    # A file without a status contract of its own stays an error when it is the target.
+    if flow_kind == "change" or path == target:
+        return False
+    return has_been_approved(folder / KINDS["bug" if flow_kind == "bug" else "spec"].artifact)
+
+
+def in_round(folder: Path) -> bool:
+    execution, review = folder / "execution.md", folder / "review.md"
+    if execution.is_file() and round_entries(execution.read_text(encoding="utf-8")):
+        return True
+    lines = review.read_text(encoding="utf-8").splitlines() if review.is_file() else []
+    return bool(lines and PENDING_ROUND_RE.match(lines[0]))
 
 
 def infer_workflow_folder(root: Path, resolved: Path) -> tuple[Path, str]:
@@ -1744,13 +2225,24 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     stage = args.stage
     is_front = resolved.parent == root / BACKLOG_DIR
     is_doc = resolved.parent in (root / "docs" / "specs", root / "docs" / "decisions")
-    if (is_front or is_doc) and resolved.suffix == ".md":
+    is_project = resolved.parent == root / ".sdd" and resolved.name in PROJECT_FILES
+    if (is_front or is_doc or is_project) and resolved.suffix == ".md":
         if stage is not None or args.round:
-            raise SddError("--stage and --round do not apply to a backlog front or a documentation file.")
+            raise SddError("--stage and --round do not apply to a project file, a backlog front, or a documentation file.")
         rel = resolved.relative_to(root).as_posix()
-        errors = front_file_errors(resolved, rel) if is_front else doc_file_errors(root, resolved)
+        artifacts: list[dict[str, Any]] = []
+        if is_front:
+            errors = front_file_errors(resolved, rel)
+            if not errors:
+                errors = rule_findings(root, resolved, "front")
+        elif is_doc:
+            errors = doc_file_errors(root, resolved)
+        else:
+            summary, errors = validate_artifact_file(root, resolved)
+            artifacts.append(summary)
+            errors = errors + rule_findings(root, resolved, summary["kind"])
         return make_payload(
-            "check", ok=not errors, target=rel, stage=None, round=False, artifacts=[], errors=errors, warnings=[]
+            "check", ok=not errors, target=rel, stage=None, round=False, artifacts=artifacts, errors=errors, warnings=[]
         )
 
     folder, flow_kind = infer_workflow_folder(root, resolved)
@@ -1762,11 +2254,20 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     summaries: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     by_kind: dict[str, dict[str, Any]] = {}
-    for path in collect_check_artifacts(root, resolved, folder, flow_kind, stage):
+    advisory: list[dict[str, Any]] = []
+    paths = collect_check_artifacts(root, resolved, folder, flow_kind, stage)
+    if folder / "spec.md" in paths:
+        paths += [path for path in poc_files(root, folder) if path not in paths]
+    for path in paths:
         summary, art_errors = validate_artifact_file(root, path)
         summaries.append(summary)
         by_kind[summary["kind"]] = summary
         errors.extend(art_errors)
+        rules = rule_findings(root, path, summary["kind"])
+        if is_advisory(path, summary["kind"], folder, flow_kind, resolved, round_mode):
+            advisory.extend(rules)
+        else:
+            errors.extend(rules)
 
     target_rel = resolved.relative_to(root).as_posix()
     if round_mode:  # blocked and cancelled items still block the round
@@ -1786,6 +2287,7 @@ def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
 
     warnings = [e for e in errors if e["code"] == "DELETED_RELATED_ID" or (round_mode and is_round_warning(e))]
     errors = [e for e in errors if e not in warnings]
+    warnings += advisory
     return make_payload(
         "check",
         ok=not errors,
@@ -2112,6 +2614,13 @@ def transition_approved(ctx: StateContext) -> dict[str, Any]:
         raise SddError(f"Cannot approve {ctx.rel}: '## Open items' section is still present.")
     if ctx.kind == "bug" and not bug_open_decisions_is_none(ctx.text):
         raise SddError(f"Cannot approve {ctx.rel}: '## Open decisions' must be 'None'.")
+    if not in_round(ctx.path.parent):
+        findings = rule_findings(ctx.root, ctx.path, ctx.kind)
+        if ctx.kind == "spec":
+            for poc in poc_files(ctx.root, ctx.path.parent):
+                findings += rule_findings(ctx.root, poc, "poc")
+        if findings:
+            raise FindingsError(findings, f"Cannot approve {ctx.rel}: it breaks the artifact format.")
     ensure_git_repo(ctx.root)
 
     # C1 is reused when the artifact is already cleanly committed.
@@ -2206,6 +2715,10 @@ def render_new_execution(item_id: str, *, change: bool = False, base_commit: str
     """Render execution.md from the template; the ## Instruction section is change-only."""
     text = read_template("execution.md").replace(TEMPLATE_ID, item_id)
     text = text.replace(TEMPLATE_MODE_STATUS, "**Mode:** direct · **Status:** PENDING")
+    # The example rows give way to "None": Code and `evidence` add the real ones.
+    text = re.sub(r"(?m)^(- \*\*(?:Delivery commits|Changed files):\*\*)\n  - .*$", r"\1 None", text)
+    text = re.sub(r"(?m)^(- \*\*(?:Covered|Pending):\*\*) .*$", r"\1 None", text)
+    text = re.sub(r"(?m)^\| <ID> \|.*\n", "", text)
     if not change:
         return drop_section(text, "Instruction")
     text = text.replace(
@@ -2795,6 +3308,8 @@ def format_backlog(payload: dict[str, Any]) -> str:
 
 
 def format_new(payload: dict[str, Any]) -> str:
+    if payload["kind"] in SKELETON_KINDS:
+        return f"[{mode_label(payload, 'created')}] {payload['kind']} -> {payload['artifact']}"
     return (
         f"[{mode_label(payload, 'created')}] {payload['kind']} {payload['id']} -> {payload['artifact']} "
         f"(branch: {payload['branch']} from {payload['base_branch']})"
@@ -2943,14 +3458,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_backlog.add_argument("--base", default=None, help="Base branch, when project-context.md does not declare one.")
     add_common_flags(p_backlog, mutating=False)
 
-    p_new = sub.add_parser("new", help="Allocate next ID, scaffold spec/bug/change, and create branch.")
-    p_new.add_argument("kind", choices=["spec", "bug", "change"], help="Artifact type to create.")
+    p_new = sub.add_parser("new", help="Scaffold a spec/bug/change (next ID and branch), or any other .sdd/ file.")
+    p_new.add_argument("kind", choices=[*KINDS, *SKELETON_KINDS], help="Artifact type to create.")
     p_new.add_argument(
         "slug",
         nargs="?",
         default=None,
-        help="Lowercase kebab-case slug (e.g. my-feature); optional for a change record.",
+        help=(
+            "spec/bug/change: lowercase kebab-case slug (optional for a change record); "
+            "plan/review/poc/pr: the item's ID or folder; front: the front name."
+        ),
     )
+    p_new.add_argument("extra", nargs="?", default=None, help="poc only: the POC's kebab-case slug.")
     p_new.add_argument(
         "--id",
         default=None,
@@ -3079,7 +3598,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": SCHEMA_VERSION,
             "ok": False,
             "command": command,
-            "errors": exc.errors if isinstance(exc, FrontError) else [{"code": REFUSED, "message": str(exc)}],
+            "errors": exc.errors if isinstance(exc, FindingsError) else [{"code": REFUSED, "message": str(exc)}],
         }
         if as_json:
             print(json.dumps(err_payload, indent=2))

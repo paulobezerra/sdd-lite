@@ -99,6 +99,21 @@ def create_temp_repo(base_tmp: Path) -> tuple[Path, Path]:
     return work, origin
 
 
+def fill_scaffold(path: Path) -> None:
+    """What the agent does to a tool-made spec or bug: drop unused optional sections and fill the markers."""
+    optional = ("Technical decision", "Alternatives", "Tasks", "Dependencies", "Rollback", "Open items", "Notes", "Status history")
+    text = path.read_text(encoding="utf-8")
+    keep_tasks = path.name == "bug.md"
+    for heading in optional:
+        if not (keep_tasks and heading == "Tasks"):
+            text = sdd_module.drop_section(text, heading)
+    for _ in range(3):
+        text = re.sub(r"<(?!!)[^<>\n]*>", "text", text)
+    if path.name == "bug.md":
+        text = re.sub(r"(?s)(## Open decisions\n\n).*?(\n\n## )", r"\1None\2", text)
+    path.write_text(text, encoding="utf-8")
+
+
 def write_spec(
     repo: Path,
     folder_name: str,
@@ -159,7 +174,8 @@ def write_plan(
         f"{approved_line}"
         f"{blocked_hdr}\n"
         "## Delivery strategy\n\nOne wave.\n\n"
-        "## Tasks\n\n- **T001-01 — Deliver feature.**\n\n"
+        "## Tasks\n\n- **T001-01 — Deliver feature.** **Criteria:** AC-01. **Write paths:** `src/`. "
+        "**Acceptance:** it works. **Gate:** tests.\n\n"
         "## Execution waves\n\n- **Wave 1:** T001-01.\n"
         f"{history_sec}"
     )
@@ -186,7 +202,9 @@ def write_bug(
         f"**Branch:** `fix/{folder_name}`\n"
         f"{approved_line}\n"
         "## Problem\n\nBroken behavior.\n\n"
-        f"## Open decisions\n\n{open_decisions}\n"
+        "## Reproduction\n\nRun it.\n\n## Root cause\n\nA line.\n\n## Fix\n\nChange it.\n\n"
+        f"## Open decisions\n\n{open_decisions}\n\n"
+        "## Tasks\n\n- **B001-01 — Fix it.** **Acceptance:** it works. **Test:** a test. **Gate:** tests.\n"
     )
     bug_file = bug_dir / "bug.md"
     bug_file.write_text(content, encoding="utf-8")
@@ -1275,7 +1293,7 @@ class TestSddJsonContract(unittest.TestCase):
             self.assertEqual(self.names(f"`{kind}.md` headers"), list(headers))
         self.assertEqual(self.names("Optional headers"), list(sdd_module.OPTIONAL_HEADERS))
         self.assertEqual(self.names("`review.md` marker"), [f"{sdd_module.PENDING_ROUND_PREFIX}N"])
-        self.assertEqual(self.names("Artifact kinds"), list(sdd_module.ARTIFACT_FILES.values()))
+        self.assertEqual(self.names("Artifact kinds"), list(sdd_module.ARTIFACT_KINDS))
         self.assertEqual(self.names("Front states"), list(sdd_module.FRONT_STATES))
         self.assertEqual(self.names("Backlog item states"), list(sdd_module.BACKLOG_ITEM_STATES))
         self.assertEqual(self.names("Tool paths"), [f"{sdd_module.BACKLOG_DIR}/<front>.md", sdd_module.INDEX_FILE])
@@ -1413,9 +1431,7 @@ class TestSddEndToEndWorkflow(unittest.TestCase):
 
             # Complete the spec by resolving ## Open items
             spec_path = repo / spec_rel
-            spec_text = spec_path.read_text(encoding="utf-8")
-            spec_without_open = spec_text.split("## Open items")[0].rstrip() + "\n"
-            spec_path.write_text(spec_without_open, encoding="utf-8")
+            fill_scaffold(spec_path)
 
             # Check spec stage passes, code stage still blocked before approval
             self.assertEqual(run_sdd_cli(repo, "check", folder_rel, "--stage", "spec", "--json").returncode, 0)
@@ -1763,14 +1779,8 @@ class TestSddNewFromBacklog(unittest.TestCase):
 
 
 def make_ready(artifact: Path) -> None:
-    """Fill the scaffold enough to pass the readiness gate."""
-    text = artifact.read_text(encoding="utf-8")
-    if artifact.name == "spec.md":
-        text = sdd_module.drop_section(text, "Open items")
-    else:
-        head, _, tail = text.partition("## Open decisions")
-        text = head + "## Open decisions\n\nNone\n\n## Tasks" + tail.partition("## Tasks")[2]
-    artifact.write_text(text, encoding="utf-8")
+    """Fill the scaffold enough to pass the readiness gate and the format rules."""
+    fill_scaffold(artifact)
 
 
 def commit_files(repo: Path, rev: str) -> list[str]:
@@ -1878,6 +1888,8 @@ class TestFrontCheck(unittest.TestCase):
         key_placeholder = "<task ID from the source or the command's numbering, only when there is one>"
         self.assertIn(key_placeholder, template)
         filled = template.replace("<item-title>", "add-cart").replace(key_placeholder, "PROJ-7")
+        for _ in range(3):
+            filled = re.sub(r"<(?!!)[^<>\n]*>", "text", filled)
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = create_temp_repo(Path(tmp))
             for text in (
@@ -2033,6 +2045,7 @@ class TestSddBacklogView(unittest.TestCase):
             text = "# BACKLOG — one\n\n## Objective\n\nSell.\n\n## Items\n\n### add-cart\n"
             front = seed_front(repo, "one", text)
             self.assertEqual(new_from(repo, "spec", "one/add-cart", "--apply").returncode, 0)
+            fill_scaffold(repo / ".sdd/specs/001-add-cart/spec.md")
             run_git(repo, "add", ".")
             run_git(repo, "commit", "-m", "docs: spec")
             deliver(repo, "specs/001-add-cart", "changes_requested")
@@ -2106,6 +2119,7 @@ class TestSddRelatesTo(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             text = (repo / ".sdd" / "specs" / "008-follow-up" / "spec.md").read_text(encoding="utf-8")
             self.assertIn("**Relates to:** 007", text)
+            fill_scaffold(repo / ".sdd" / "specs" / "008-follow-up" / "spec.md")
             chk = json.loads(run_sdd(repo, "check", "008-follow-up", "--json").stdout)
             self.assertEqual(chk["artifacts"][0]["relates_to"], ["007"])
             self.assertTrue(chk["ok"])
@@ -2135,7 +2149,9 @@ def fill_instruction(execution: Path, text: str = FILLED_INSTRUCTION) -> None:
     body = execution.read_text(encoding="utf-8")
     start = body.index("- **I-01:**")
     end = body.index("\n", start)
-    execution.write_text(body[:start] + text + body[end:], encoding="utf-8")
+    body = body[:start] + text + body[end:]
+    triggers = "none | <trigger> — user chose to proceed | <trigger> — skipped, see Pending items"
+    execution.write_text(body.replace(triggers, "none"), encoding="utf-8")
 
 
 def round_entry(number: int = 2, base: str = "abc1234", instruction: str = FILLED_INSTRUCTION) -> str:
@@ -2698,6 +2714,376 @@ class TestSddPendingRoundMarker(unittest.TestCase):
             self.assertEqual(review.read_text(encoding="utf-8"), before)
 
 
+class TestSddNewSkeletons(unittest.TestCase):
+    """AC-01/AC-02: every `.sdd/` file starts from a tool-made skeleton."""
+
+    CASES = (
+        (("plan", "001-demo"), ".sdd/specs/001-demo/plan.md", "# PLAN — Sample Spec"),
+        (("review", "001-demo"), ".sdd/specs/001-demo/review.md", "# REVIEW — Sample Spec"),
+        (("poc", "001-demo", "cache"), ".sdd/specs/001-demo/pocs/POC-01-cache.md", "# POC-01 — cache"),
+        (("pr", "001-demo"), ".sdd/specs/001-demo/pr.md", "(001-demo)"),
+        (("front", "payments"), ".sdd/backlog/payments.md", "# BACKLOG — payments"),
+    )
+    PROJECT_CASES = (
+        (("project-context",), ".sdd/project-context.md", "# PROJECT CONTEXT"),
+        (("implementation",), ".sdd/implementation.md", "# IMPLEMENTATION CONVENTIONS"),
+    )
+
+    def check_creation(self, root: Path, args: tuple[str, ...], rel: str, expected: str) -> None:
+        dry = run_sdd(root, "new", *args)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertFalse((root / rel).exists())
+        applied = run_sdd(root, "new", *args, "--apply", "--json")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual(json.loads(applied.stdout)["artifact"], rel)
+        text = (root / rel).read_text(encoding="utf-8")
+        self.assertIn(expected, text)
+        self.assertNotIn("YYYY-MM-DD ·", text)
+        self.assertNotIn("**Updated:** YYYY-MM-DD", text)
+        text_before = text + "written by the agent\n"
+        (root / rel).write_text(text_before, encoding="utf-8")
+        again = run_sdd(root, "new", *args, "--apply")
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("already exists", again.stderr)
+        self.assertEqual((root / rel).read_text(encoding="utf-8"), text_before)
+
+    def test_item_and_front_skeletons_are_created_without_a_branch(self) -> None:
+        for args, rel, expected in self.CASES:
+            with self.subTest(kind=args[0]), tempfile.TemporaryDirectory() as tmp:
+                repo, _ = create_temp_repo(Path(tmp))
+                write_spec(repo, "001-demo")
+                head = run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout
+                self.check_creation(repo, args, rel, expected)
+                self.assertEqual(run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout, head)
+
+    def test_project_files_are_created_in_an_empty_folder(self) -> None:
+        for args, rel, expected in self.PROJECT_CASES:
+            with self.subTest(kind=args[0]), tempfile.TemporaryDirectory() as tmp:
+                self.check_creation(Path(tmp), args, rel, expected)
+
+    def test_headers_are_filled_from_the_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-demo")
+            write_bug(repo, "002-broken")
+            for args in (("plan", "001"), ("review", "001"), ("review", "002"), ("poc", "001", "cache")):
+                self.assertEqual(run_sdd(repo, "new", *args, "--apply").returncode, 0)
+            folder = repo / ".sdd/specs/001-demo"
+            plan = (folder / "plan.md").read_text(encoding="utf-8")
+            self.assertIn("**Status:** open\n", plan)
+            self.assertNotIn("Approved commit:", plan)
+            self.assertNotIn("## Status history", plan)
+            review = (folder / "review.md").read_text(encoding="utf-8")
+            self.assertIn("**Source:** [spec.md](spec.md) · [plan.md](plan.md) · ", review)
+            self.assertIn("**Status:** open · ", review)
+            self.assertNotIn("## Round history", review)
+            bug_review = (repo / ".sdd/bugs/002-broken/review.md").read_text(encoding="utf-8")
+            self.assertIn("**Source:** [bug.md](bug.md) · ", bug_review)
+            poc = (folder / "pocs/POC-01-cache.md").read_text(encoding="utf-8")
+            self.assertIn("**Spec:** 001-demo · **Status:** proposed · ", poc)
+            self.assertIn("`poc/001-POC-01-cache`", poc)
+            self.assertEqual(run_sdd(repo, "new", "poc", "001", "queue", "--apply").returncode, 0)
+            self.assertTrue((folder / "pocs/POC-02-queue.md").is_file())
+
+    def test_refusals_change_no_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_bug(repo, "002-broken")
+            refused = (
+                ("plan", "999"),
+                ("review", "999"),
+                ("pr", "999"),
+                ("poc", "999", "cache"),
+                ("plan", "002"),
+                ("poc", "002", "cache"),
+                ("poc", "002"),
+                ("plan",),
+                ("front", "Bad Name"),
+                ("project-context",),
+                ("implementation",),
+                ("spec", "a", "b"),
+            )
+            before = run_git(repo, "status", "--porcelain", "--untracked-files=all").stdout
+            for args in refused:
+                with self.subTest(args=args):
+                    proc = run_sdd(repo, "new", *args, "--apply")
+                    self.assertEqual(proc.returncode, 1, proc.stdout)
+                    self.assertIn("ERROR", proc.stderr)
+            self.assertEqual(run_sdd(repo, "new", "nonsense", "x", "--apply").returncode, 2)
+            self.assertEqual(run_git(repo, "status", "--porcelain", "--untracked-files=all").stdout, before)
+
+
+def approve(repo: Path, target: str) -> subprocess.CompletedProcess[str]:
+    return run_sdd(repo, "state", target, "approved", "--apply", "--json")
+
+
+def check_json(repo: Path, *args: str) -> dict:
+    return json.loads(run_sdd(repo, "check", *args, "--json").stdout)
+
+
+def codes(findings: list[dict]) -> set[str]:
+    return {finding["code"] for finding in findings}
+
+
+def edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text, (old, path)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+TASK = (
+    "- **T001-01 — Deliver it.**\n"
+    "  - **Criteria:** AC-01\n"
+    "  - **Write paths:** `src/`\n"
+    "  - **Acceptance:** given x, when y, then z\n"
+    "  - **Test:** a test\n"
+    "  - **Gate:** the suite\n"
+)
+FINDING = (
+    "- **R-01 — Broken.** **Severity:** major. **Status:** open. **Evidence:** file:1. **Impact:** bad. "
+    "**Correction:** fix. **Acceptance and test:** a test.\n"
+)
+POINT = (
+    "- **P-01 — Choice.** **Status:** open. **Source:** D-01. **Criterion:** AC-01. **Impact:** small. "
+    "**Classification:** non-blocking.\n"
+)
+DECISION = "- D-01 — Chose a. Basis: AC-01. Reason: simple. Alternatives: none.\n"
+REVIEW = (
+    "# REVIEW — Demo\n\n"
+    "**Source:** [spec.md](spec.md) · **Date:** 2026-12-22 · **Status:** open · **Result:** changes_requested · "
+    "**Self-review:** unknown\n**Verdict:** one open\n\n"
+    "## Baseline and limits\n\nx\n\n## Verified requirements\n\nx\n\n## Findings\n\n" + FINDING
+    + "\n## Decision audit\n\n" + POINT + "\n## Conclusion\n\nx\n"
+)
+EXECUTION = (
+    "# Code execution record — 001-demo\n\n**ID:** 001-demo · **Mode:** direct · **Status:** SUCCESS\n\n"
+    "## References\n\n- **Base commit:** abc1234\n\n## Checks\n\nnone\n\n## Acceptance criteria\n\nnone\n\n"
+    "## Spec deviations\n\n" + DECISION + "\n## Pending items\n\n- None\n"
+)
+
+
+class TestSddStructureRules(unittest.TestCase):
+    """AC-04, AC-05, AC-09, AC-10: structure and leftover template markers."""
+
+    def test_draft_contract_is_refused_and_approved_one_only_warns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            spec = write_spec(repo, "001-demo")
+            edit(spec, "Need description.", "<Who is affected, the current verified problem (with code/contract reference where applicable), and the desired outcome.>")
+            edit(spec, "## Scope", "## Range")
+            payload = check_json(repo, "001")
+            self.assertFalse(payload["ok"])
+            self.assertEqual(codes(payload["errors"]), {"TEMPLATE_MARKER", "STRUCTURE_INVALID"})
+            marker = next(e for e in payload["errors"] if e["code"] == "TEMPLATE_MARKER")
+            self.assertIn("<Who is affected", marker["message"])
+            self.assertEqual(marker["artifact"], ".sdd/specs/001-demo/spec.md")
+            self.assertGreater(marker["line"], 1)
+            text = spec.read_text(encoding="utf-8")
+            for args in (("state", "001", "approved"), ("state", "001", "approved", "--apply")):
+                proc = run_sdd(repo, *args, "--json")
+                self.assertEqual(proc.returncode, 1)
+                self.assertEqual(codes(json.loads(proc.stdout)["errors"]), {"TEMPLATE_MARKER", "STRUCTURE_INVALID"})
+            self.assertEqual(spec.read_text(encoding="utf-8"), text)
+
+            run_git(repo, "add", ".sdd")
+            run_git(repo, "commit", "-m", "spec")
+            sha = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+            edit(spec, "**Status:** proposed", "**Status:** approved")
+            edit(spec, "**Branch:**", f"**Approved commit:** {sha}\n**Branch:**")
+            for stage in ((), ("--stage", "code"), ("--stage", "review")):
+                payload = check_json(repo, "001", *stage)
+                self.assertTrue(payload["ok"], payload["errors"])
+                self.assertEqual(codes(payload["warnings"]), {"TEMPLATE_MARKER", "STRUCTURE_INVALID"})
+
+    def test_quoted_markers_and_other_angle_text_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            spec = write_spec(repo, "001-demo")
+            edit(
+                spec,
+                "Need description.",
+                "Run `sdd check <target> --stage <stage>` and `git show <sha>` for <other> text.\n"
+                "The template says `<Optional — include only when a notable technical choice was made or selected from `Alternatives`; omit if empty.>` here.\n"
+                "Quoted ``**Approved commit:** <C1-short-sha from spec.md, plan.md, or bug.md>`` too.\n"
+                "<!-- <AC-XX covered> -->\n\n```\n- **AC-01:** <Relative link to the backlog item>\n<short title>\n```",
+            )
+            self.assertEqual(check_json(repo, "001")["errors"], [])
+
+    def test_poc_parts_follow_its_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-demo")
+            self.assertEqual(run_sdd(repo, "new", "poc", "001", "cache", "--apply").returncode, 0)
+            poc = repo / ".sdd/specs/001-demo/pocs/POC-01-cache.md"
+            template = poc.read_text(encoding="utf-8")
+            running = ("## Execution log", "## Results", "## Learning", "## User decision and date",
+                       "## Consequences", "## Spec impact", "## Code location and runs history")
+
+            def filled(keep_open: tuple[str, ...], keep_lines: tuple[str, ...]) -> None:
+                section, out = "", []
+                for line in template.splitlines():
+                    if line.startswith("## "):
+                        section = line
+                    elif section not in keep_open and not line.startswith(keep_lines):
+                        line = re.sub(r"<(?:[^<>]|<[^<>]*>)*>", "text", line)
+                    out.append(line)
+                poc.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+            actual, budget, go = "- **Actual cost:**", "- **Authorized budget:**", "- **User go/no-go"
+            table = {
+                "proposed": ((running, (actual, budget, go)), True),
+                "authorized": ((running, (actual,)), True),
+                "declined": ((running, (actual, budget)), True),
+                "concluded": (((), ()), True),
+            }
+            refused = {
+                "authorized": (running, (actual, go)),
+                "declined": (running, (go,)),
+                "concluded": (running, (actual,)),
+                "proposed": ((*running, "## Method"), (actual, budget, go)),
+            }
+            for status, (parts, _) in table.items():
+                filled(*parts)
+                edit(poc, "**Status:** proposed", f"**Status:** {status}")
+                self.assertEqual(check_json(repo, str(poc.relative_to(repo)))["errors"], [], status)
+            for status, parts in refused.items():
+                filled(*parts)
+                edit(poc, "**Status:** proposed", f"**Status:** {status}")
+                payload = check_json(repo, str(poc.relative_to(repo)))
+                self.assertEqual(codes(payload["errors"]), {"TEMPLATE_MARKER"}, status)
+                # A spec's check and approval include its POC records.
+                self.assertFalse(check_json(repo, "001")["ok"])
+                self.assertEqual(approve(repo, "001").returncode, 1)
+
+    def test_files_without_approval_fail_directly_and_warn_through_an_approved_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-demo")
+            self.assertEqual(approve(repo, "001").returncode, 0)
+            for kind in ("pr", "review"):
+                self.assertEqual(run_sdd(repo, "new", kind, "001", "--apply").returncode, 0)
+            folder = repo / ".sdd/specs/001-demo"
+            for name in ("pr.md", "review.md"):
+                payload = check_json(repo, f".sdd/specs/001-demo/{name}")
+                self.assertFalse(payload["ok"], name)
+                self.assertIn("TEMPLATE_MARKER", codes(payload["errors"]))
+            (folder / "execution.md").write_text(EXECUTION.replace("## Spec deviations", "## Spec deviations\n\n<ID>"), encoding="utf-8")
+            payload = check_json(repo, "001", "--stage", "review")
+            self.assertTrue(payload["ok"], payload["errors"])
+            self.assertIn("TEMPLATE_MARKER", codes(payload["warnings"]))
+            (folder / "execution.md").write_text(EXECUTION + "\n## Round 2 — 2026-12-23\n\n- **I-01:** x · Expected: y · Check: z\n\n**Risk triggers:** none\n", encoding="utf-8")
+            payload = check_json(repo, ".sdd/specs/001-demo/pr.md")
+            self.assertTrue(payload["ok"], payload["errors"])
+            self.assertIn("TEMPLATE_MARKER", codes(payload["warnings"]))
+
+    def test_reapproval_inside_a_round_is_not_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            spec = write_spec(repo, "001-demo")
+            edit(spec, "Need description.", "<short title>")
+            (spec.parent / "review.md").write_text("Pending round: 2\n\n" + REVIEW, encoding="utf-8")
+            proc = approve(repo, "001")
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_project_files_and_front_are_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            for name in ("project-context.md", "implementation.md"):
+                (repo / ".sdd" / name).unlink()
+                self.assertEqual(run_sdd(repo, "new", name[:-3], "--apply").returncode, 0)
+                payload = check_json(repo, f".sdd/{name}")
+                self.assertEqual(codes(payload["errors"]), {"TEMPLATE_MARKER"}, payload)
+            self.assertEqual(run_sdd(repo, "new", "front", "pay", "--apply").returncode, 0)
+            front = repo / ".sdd/backlog/pay.md"
+            text = front.read_text(encoding="utf-8")
+            text = text[: text.index("<Items in")] + "### one\n\nfree <ID> text\n"
+            front.write_text(text, encoding="utf-8")
+            payload = check_json(repo, ".sdd/backlog/pay.md")
+            self.assertEqual(codes(payload["errors"]), {"TEMPLATE_MARKER"}, payload)
+            # `backlog` refuses a front only for the structural reasons it already had.
+            self.assertEqual(run_sdd(repo, "backlog", "pay", "--base", "main").returncode, 0)
+
+    def test_rule_tables_agree_with_the_templates(self) -> None:
+        for kind, name in sdd_module.TEMPLATE_FILES.items():
+            template = sdd_module.read_template(name)
+            headings = {line[3:].split(" (")[0].strip() for line in template.splitlines() if line.startswith("## ")}
+            for section in sdd_module.REQUIRED_SECTIONS.get(kind, ()):
+                self.assertTrue(any(line.startswith(f"## {section}") for line in template.splitlines()), (kind, section, headings))
+            for header in (*sdd_module.REQUIRED_HEADERS.get(kind, ()), *sdd_module.STRUCTURE_HEADERS.get(kind, ())):
+                self.assertIn(f"**{header}:**", template, (kind, header))
+            self.assertTrue(sdd_module.template_markers(kind), kind)
+        for kind, fields in sdd_module.TASK_FIELDS.items():
+            for field in fields:
+                self.assertIn(f"**{field}:**", sdd_module.read_template(f"{kind}.md"), (kind, field))
+        for field in sdd_module.FINDING_FIELDS:
+            self.assertIn(f"**{field}:**", sdd_module.read_template("review.md"), field)
+
+
+class TestSddItemRules(unittest.TestCase):
+    """AC-06: tasks, criteria, findings, points, decisions, and instructions."""
+
+    def assert_item(self, repo: Path, path: Path, text: str, old: str, new: str, *expected: str) -> None:
+        path.write_text(text, encoding="utf-8")
+        rel = str(path.relative_to(repo))
+        self.assertEqual(check_json(repo, rel)["errors"], [])
+        edit(path, old, new)
+        found = check_json(repo, rel)["errors"]
+        self.assertEqual(codes(found), {"ITEM_INVALID"}, (old, new, found))
+        for word in expected:
+            self.assertIn(word, " ".join(e["message"] for e in found))
+
+    def test_each_item_type_has_a_passing_and_a_failing_case(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            spec = write_spec(repo, "001-demo")
+            text = spec.read_text(encoding="utf-8") + "\n## Tasks\n\n" + TASK
+            self.assert_item(repo, spec, text, "- **AC-01:** given", "- **AC-1:** given", "AC-NN")
+            self.assert_item(repo, spec, text, "  - **Gate:** the suite\n", "", "T001-01", "Gate")
+            self.assert_item(repo, spec, text, "T001-01 —", "T001-1 —", "T<ID>-XX")
+            plan = write_plan(repo, "001-demo")
+            text = re.sub(r"(?m)^- \*\*T001-01 .*\n", lambda _: TASK, plan.read_text(encoding="utf-8"))
+            self.assert_item(repo, plan, text, "  - **Write paths:** `src/`\n", "", "Write paths")
+            bug = write_bug(repo, "002-broken")
+            line = "- **B002-01 — Fix.** **Acceptance:** given a. **Test:** b. **Gate:** c.\n"
+            text = bug.read_text(encoding="utf-8") + line.replace("B002-01", "B002-02")
+            self.assert_item(repo, bug, text, "**Test:** b. ", "", "B002-02", "Test")
+            review = spec.parent / "review.md"
+            self.assert_item(repo, review, REVIEW, "major", "severe", "R-01", "Severity")
+            self.assert_item(repo, review, REVIEW, "**Impact:** bad. ", "", "R-01", "Impact")
+            self.assert_item(repo, review, REVIEW, "non-blocking", "maybe", "P-01", "Classification")
+            self.assert_item(repo, review, REVIEW, "**Criterion:** AC-01. ", "", "P-01", "Criterion")
+            execution = spec.parent / "execution.md"
+            self.assert_item(repo, execution, EXECUTION, "Reason: simple. ", "", "D-01", "Reason")
+            self.assert_item(repo, execution, EXECUTION, "D-01", "D-1", "D-NN")
+
+    def test_closed_findings_need_less(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            write_spec(repo, "001-demo")
+            review = repo / ".sdd/specs/001-demo/review.md"
+            closed = "- **R-02 — Old.** **Severity:** minor. **Status:** closed (`abc`). **Original evidence:** gone.\n"
+            note = "- **D-01 to D-03:** consistent.\n"
+            review.write_text(REVIEW.replace(FINDING, FINDING + closed).replace(POINT, POINT + note), encoding="utf-8")
+            self.assertEqual(check_json(repo, ".sdd/specs/001-demo/review.md")["errors"], [])
+
+    def test_change_record_scaffold_and_instructions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = create_temp_repo(Path(tmp))
+            self.assertEqual(run_sdd(repo, "new", "change", "tidy", "--apply").returncode, 0)
+            record = repo / ".sdd/changes/001-tidy/execution.md"
+            self.assertFalse(check_json(repo, "001", "--stage", "code")["ok"])
+            edit(record, "<verbatim instruction>", "Tidy it")
+            edit(record, "<observable result>", "tidy")
+            edit(record, "<command or manual check>", "look")
+            edit(record, "none | <trigger> — user chose to proceed | <trigger> — skipped, see Pending items", "none")
+            payload = check_json(repo, "001", "--stage", "code")
+            self.assertTrue(payload["ok"], payload["errors"])
+            edit(record, " · Check: look", "")
+            payload = check_json(repo, "001", "--stage", "code")
+            self.assertEqual(codes(payload["errors"]), {"ITEM_INVALID"})
+            self.assertIn("Check", payload["errors"][0]["message"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -3085,6 +3471,7 @@ class TestSddArchive(unittest.TestCase):
             self.assertIn("archive/spec/007", refused.stdout)
         related = run_sdd(self.repo, "new", "bug", "linked", "--relates-to", "007", "--apply", "--json")
         self.assertEqual(related.returncode, 0, related.stdout)
+        fill_scaffold(self.repo / ".sdd" / "bugs" / "008-linked" / "bug.md")
         checked = json.loads(run_sdd(self.repo, "check", ".sdd/bugs/008-linked", "--json").stdout)
         self.assertTrue(checked["ok"], checked)
         self.assertEqual(checked["warnings"], [])
@@ -3222,7 +3609,7 @@ class TestSddApprovalCommitCarriesTheIndex(unittest.TestCase):
             created = run_sdd(repo, "new", "spec", "first", "--apply", "--json")
             self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
             spec = repo / ".sdd" / "specs" / "001-first" / "spec.md"
-            spec.write_text(sdd_module.drop_section(spec.read_text(encoding="utf-8"), "Open items"), encoding="utf-8")
+            fill_scaffold(spec)
             approved = run_sdd(repo, "state", "001", "approved", "--apply", "--json")
             self.assertEqual(approved.returncode, 0, approved.stdout + approved.stderr)
             self.assertTrue(json.loads(approved.stdout)["index_updated"])

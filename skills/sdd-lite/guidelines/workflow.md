@@ -20,11 +20,13 @@ There are three flows. Each execution performs only the requested step. In paths
 
 The executable procedures and stage-exclusive rules live in [commands](../commands/). [Guidelines](.) define shared rules and [templates](../templates/) define artifacts. Change workflow behavior here and in the relevant command; project-specific adapters must not duplicate rules.
 
-**Multi-agent premise:** SDD Lite must work with any agent that can read repository commands and artifacts. Do not implement workflow rules only through hooks, plugins, session state, or agent-specific commands. Adapters may improve discovery, but cannot be the only way to enforce a rule, record a decision, or verify a gate. Mechanical workflow operations (ID allocation, scaffolding, branch setup, contract/diff validation, status transitions with `C1 → C2` commits, `.sdd/index.md` generation, and Git evidence collection) are executed by the bundled Python standard-library CLI `python3 <skill-dir>/scripts/sdd.py <subcommand> ...` (`new`, `list`, `check`, `state`, `evidence`, `archive`), which is read-only by default (`--apply` required to mutate), supports `--json`, and can be run by any agent with terminal access.
+**Multi-agent premise:** SDD Lite must work with any agent that can read repository commands and artifacts. Do not implement workflow rules only through hooks, plugins, session state, or agent-specific commands. Adapters may improve discovery, but cannot be the only way to enforce a rule, record a decision, or verify a gate. Mechanical workflow operations (ID allocation, scaffolding, branch setup, contract/diff validation, status transitions with `C1 → C2` commits, `.sdd/index.md` generation, and Git evidence collection) are executed by the bundled Python standard-library CLI `python3 <skill-dir>/scripts/sdd.py <subcommand> ...` (`new`, `backlog`, `list`, `check`, `state`, `evidence`, `round`, `archive`), which is read-only by default (`--apply` required to mutate), supports `--json`, and can be run by any agent with terminal access.
 
 ## Frozen artifact contract
 
 Canonical `.sdd/` paths, headers, `Status` values, and transitions are frozen here as the single source of truth (no standalone `CONTRACT.md` is added).
+
+**Tool-made and checked:** every `.sdd/` file starts from a skeleton made by `sdd.py` (`new`, or `evidence` for `execution.md`) and is validated with `sdd.py check <file>`: required headers and sections, fixed values, leftover template markers, and the format of tasks, criteria, findings, points, decisions, and instructions. The prose is never judged. These rules block a `spec.md`, `plan.md`, or `bug.md` that is not approved yet (including its approval) and a change record; on approved items and rounds they are `warnings`. **Editing any `.sdd/` file by hand is strongly discouraged:** let the commands write them.
 
 | Artifact / path | `Status` values | Required metadata & valid transitions |
 |---|---|---|
