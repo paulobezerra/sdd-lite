@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite bug` diagnoses a pinpoint defect in one step, writing `bug.md` as diagnosis and task contract, in place of spec and plan.
+`sdlc-lite bug` diagnoses a pinpoint defect in one step, writing `bug.md` as diagnosis and task contract, in place of spec and plan.
 
 ## Requirements
 

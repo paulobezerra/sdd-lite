@@ -6,8 +6,8 @@ Mechanical steps (ID allocation, scaffolding, branches, validation, approval com
 
 ## Considered Options
 
-- A bundled standard-library script at `skills/sdd-lite/scripts/sdd.py`
-- A separate installable CLI package outside the skill (`sdd` on `PATH`)
+- A bundled standard-library script at `skills/sdlc-lite/scripts/sdlc.py`
+- A separate installable CLI package outside the skill (`sdlc` on `PATH`)
 
 ## Decision Outcome
 

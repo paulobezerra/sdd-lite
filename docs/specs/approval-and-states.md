@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How specs, plans, and bugs are approved, paused, and cancelled, and how `sdd check`, `sdd state`, and `sdd list` enforce and report it.
+How specs, plans, and bugs are approved, paused, and cancelled, and how `sdlc check`, `sdlc state`, and `sdlc list` enforce and report it.
 
 ## Requirements
 
@@ -17,7 +17,7 @@ The agent MUST NOT set `Status: approved` without the user's explicit approval i
 
 ### Requirement: Approval commits
 
-`sdd state <target> approved --apply` SHALL commit the artifact as `C1` (reused when already clean), write `Status: approved` and `Approved commit: <C1>`, and commit that as `C2`, with the index for a spec and never pushing.
+`sdlc state <target> approved --apply` SHALL commit the artifact as `C1` (reused when already clean), write `Status: approved` and `Approved commit: <C1>`, and commit that as `C2`, with the index for a spec and never pushing.
 
 #### Scenario: First approval
 
@@ -88,7 +88,7 @@ The tool SHALL approve a spec from `proposed` or `decision pending` and a plan o
 
 ### Requirement: Artifact validation
 
-`sdd check <file, folder, or ID>` SHALL report missing headers, invalid `Status`, `Result`, or `Self-review`, inconsistent `Approved commit`, `Blocked`, or history, unknown `Relates to` IDs, missing `execution.md` sections, and approval readiness, without writing.
+`sdlc check <file, folder, or ID>` SHALL report missing headers, invalid `Status`, `Result`, or `Self-review`, inconsistent `Approved commit`, `Blocked`, or history, unknown `Relates to` IDs, missing `execution.md` sections, and approval readiness, without writing.
 
 #### Scenario: Edited after approval
 
@@ -116,9 +116,9 @@ With `--stage`, check SHALL also require what the stage needs: an intact approve
 
 ### Requirement: Listing and index
 
-`sdd list` SHALL list specs, plus bugs with `--include-bugs`, filtered by `--status`, and with `--apply` regenerate `.sdd/index.md`, which lists specs only.
+`sdlc list` SHALL list specs, plus bugs with `--include-bugs`, filtered by `--status`, and with `--apply` regenerate `.sdlc/index.md`, which lists specs only.
 
 #### Scenario: Regeneration
 
-- WHEN `sdd list --apply` runs
+- WHEN `sdlc list --apply` runs
 - THEN the index has one row per spec with ID, title, status, front, and link

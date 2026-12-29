@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite review` audits a delivery against its contract and the real Git diff, and records the result in `review.md`.
+`sdlc-lite review` audits a delivery against its contract and the real Git diff, and records the result in `review.md`.
 
 ## Requirements
 

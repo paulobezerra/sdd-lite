@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite spec` turns a free-text need or backlog item into a proportional, verifiable `spec.md`, the entry point for all non-bug work.
+`sdlc-lite spec` turns a free-text need or backlog item into a proportional, verifiable `spec.md`, the entry point for all non-bug work.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Spec SHALL continue an existing spec instead of duplicating it, and recommend th
 #### Scenario: Pinpoint defect
 
 - WHEN the request is a small local fix of wrong behavior
-- THEN the agent recommends `sdd-lite bug`
+- THEN the agent recommends `sdlc-lite bug`
 
 ### Requirement: Alternatives on risk
 

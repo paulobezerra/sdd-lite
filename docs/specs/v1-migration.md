@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`tools/migrate-v1.py`, a one-time tool kept outside the installed skill, moves a repository from the `.specs/` layout to `.sdd/`.
+`tools/migrate-v1.py`, a one-time tool kept outside the installed skill, moves a repository from the `.specs/` layout to `.sdlc/`.
 
 ## Requirements
 
@@ -17,7 +17,7 @@ The script SHALL report planned moves and line rewrites without changing anythin
 
 ### Requirement: Preconditions
 
-It SHALL exit 1 unless the path is in a Git repository with a clean tree, a `.specs/` directory with tracked files, and no `.sdd/`.
+It SHALL exit 1 unless the path is in a Git repository with a clean tree, a `.specs/` directory with tracked files, and no `.sdlc/`.
 
 #### Scenario: Dirty tree
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Standalone V1-to-.sdd migration tool for SDD Lite repositories.
+"""Standalone V1-to-.sdlc migration tool for SDLC Lite repositories.
 
-Moves tracked files under .specs/ to .sdd/ (.specs/features/ -> .sdd/specs/)
+Moves tracked files under .specs/ to .sdlc/ (.specs/features/ -> .sdlc/specs/)
 via ``git mv``, updates path references in living files directly at .specs/
 root while leaving historical subdirectory artifacts untouched, and optionally
 updates tracked UTF-8 files outside .specs/ when explicitly authorized.
@@ -79,10 +79,10 @@ def parse_nul_paths(raw: bytes) -> list[str]:
 
 
 def map_destination(src: str) -> str:
-    """Map a tracked .specs/ path to its .sdd/ destination."""
+    """Map a tracked .specs/ path to its .sdlc/ destination."""
     if src.startswith(".specs/features/"):
-        return ".sdd/specs/" + src[len(".specs/features/") :]
-    return ".sdd/" + src[len(".specs/") :]
+        return ".sdlc/specs/" + src[len(".specs/features/") :]
+    return ".sdlc/" + src[len(".specs/") :]
 
 
 def collect_feature_folders(tracked_specs_files: list[str]) -> list[str]:
@@ -115,10 +115,10 @@ def rewrite_line(
     feature_patterns: list[tuple[re.Pattern[str], str]] | None = None,
 ) -> str:
     """Apply deterministic path substitutions to a single line body."""
-    updated = line.replace(".specs/features/", ".sdd/specs/")
-    updated = RE_SPECS_FEATURES_EXACT.sub(".sdd/specs", updated)
-    updated = updated.replace(".specs/", ".sdd/")
-    updated = RE_SPECS_EXACT.sub(".sdd", updated)
+    updated = line.replace(".specs/features/", ".sdlc/specs/")
+    updated = RE_SPECS_FEATURES_EXACT.sub(".sdlc/specs", updated)
+    updated = updated.replace(".specs/", ".sdlc/")
+    updated = RE_SPECS_EXACT.sub(".sdlc", updated)
     if feature_patterns:
         for pattern, folder in feature_patterns:
             updated = pattern.sub(
@@ -188,10 +188,10 @@ def check_preconditions(
             f"Source directory '.specs/' does not exist at repository root: {repo_root}"
         )
 
-    sdd_path = repo_root / ".sdd"
-    if os.path.lexists(sdd_path):
+    sdlc_path = repo_root / ".sdlc"
+    if os.path.lexists(sdlc_path):
         raise PreconditionError(
-            f"Destination '.sdd' already exists at repository root: {repo_root}"
+            f"Destination '.sdlc' already exists at repository root: {repo_root}"
         )
 
     status_raw = require_git_ok(
@@ -262,7 +262,7 @@ def print_report(
         print("APPLY MODE (--apply; changes staged, external files untouched, no commit created)")
 
     print()
-    move_heading = "Moved tracked files (.specs/ -> .sdd/)" if apply_mode else "Planned moves (.specs/ -> .sdd/)"
+    move_heading = "Moved tracked files (.specs/ -> .sdlc/)" if apply_mode else "Planned moves (.specs/ -> .sdlc/)"
     print(f"{move_heading}: {len(moves)}")
     for src, dst in moves:
         print(f"  {src} -> {dst}")
@@ -310,7 +310,7 @@ def print_report(
             print(
                 "  Warning: tracked files outside .specs/ still reference '.specs'. "
                 "Update these references so tools, agent instructions, or ignore rules "
-                "point to '.sdd/' after migration:"
+                "point to '.sdlc/' after migration:"
             )
         for item in external_updates:
             for change in item.changes:
@@ -364,8 +364,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="migrate-v1.py",
         description=(
-            "Migrate an SDD Lite V1 repository from .specs/ (with .specs/features/) "
-            "to .sdd/ (with .sdd/specs/). Runs in read-only preview mode by default."
+            "Migrate an SDLC Lite V1 repository from .specs/ (with .specs/features/) "
+            "to .sdlc/ (with .sdlc/specs/). Runs in read-only preview mode by default."
         ),
     )
     parser.add_argument(

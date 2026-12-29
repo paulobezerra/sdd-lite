@@ -2,7 +2,7 @@
 
 ## Context and Problem Statement
 
-Approval, states, headers, and `.sdd/` paths had to be fixed as a public contract for users, agents, and tools (item 004).
+Approval, states, headers, and `.sdlc/` paths had to be fixed as a public contract for users, agents, and tools (item 004).
 
 ## Considered Options
 

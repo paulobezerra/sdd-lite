@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite init` creates and refreshes the two files that hold everything project-specific: `.sdd/project-context.md` and `.sdd/implementation.md`.
+`sdlc-lite init` creates and refreshes the two files that hold everything project-specific: `.sdlc/project-context.md` and `.sdlc/implementation.md`.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ Init SHALL interview one question at a time on an empty project, analyze the rep
 
 #### Scenario: Existing project
 
-- WHEN init runs on a repository with source code and no `.sdd/` files
+- WHEN init runs on a repository with source code and no `.sdlc/` files
 - THEN both files are written from the evidence, with unconfirmed inferences marked `assumption` or listed as open questions
 
 ### Requirement: Draft preference
@@ -35,9 +35,9 @@ Init MUST NOT change source code, create specs, bugs, or PR drafts, or commit; i
 
 ### Requirement: Mandatory first
 
-`sdd new`, `sdd check`, `sdd backlog`, and `sdd round` SHALL refuse to run when the project files they need are missing, telling the user to run init.
+`sdlc new`, `sdlc check`, `sdlc backlog`, and `sdlc round` SHALL refuse to run when the project files they need are missing, telling the user to run init.
 
 #### Scenario: Missing file
 
-- WHEN `sdd check` runs in a project without `.sdd/implementation.md`
-- THEN it is refused with `Missing .sdd/implementation.md. Run sdd-lite init first.`
+- WHEN `sdlc check` runs in a project without `.sdlc/implementation.md`
+- THEN it is refused with `Missing .sdlc/implementation.md. Run sdlc-lite init first.`

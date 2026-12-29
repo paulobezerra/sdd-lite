@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite plan` is optional: on the user's request or for parallel subagents, it splits an approved spec into `plan.md` with vertical tasks and execution waves.
+`sdlc-lite plan` is optional: on the user's request or for parallel subagents, it splits an approved spec into `plan.md` with vertical tasks and execution waves.
 
 ## Requirements
 

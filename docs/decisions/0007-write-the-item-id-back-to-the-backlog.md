@@ -7,7 +7,7 @@ With one backlog file per front, an item had to be linked to the spec or bug it 
 ## Considered Options
 
 - Each item carries its own ID from intake
-- Identify the item by name and let `sdd new` write the ID back
+- Identify the item by name and let `sdlc new` write the ID back
 
 ## Decision Outcome
 

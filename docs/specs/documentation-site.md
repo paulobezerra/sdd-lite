@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`docs/index.html` is the standalone public page that presents SDD Lite and its install command.
+`docs/index.html` is the standalone public page that presents SDLC Lite and its install command.
 
 ## Requirements
 
