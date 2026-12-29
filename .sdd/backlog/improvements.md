@@ -71,6 +71,7 @@ Acceptance: one feature measured in both flows, with the numbers of the four val
 
 ### archive-command
 - **Key:** 015
+- **ID:** 015
 
 Add the `archive` command. Depends on 010. Values: efficient, effective. Only registered; not started.
 
