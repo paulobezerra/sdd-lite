@@ -22,6 +22,16 @@ It is a single, globally installable agent skill. Install once, run `$sdlc-lite 
 npx skills add paulobezerra/sdlc-lite -g
 ```
 
+## Upgrading from SDD Lite
+
+On 2026-12-29 the project was renamed from SDD Lite to SDLC Lite and every `sdd` name became `sdlc`. Nothing reads the old names.
+
+1. Replace the installed skill: `npx skills remove sdd-lite -g`, then `npx skills add paulobezerra/sdlc-lite -g`. Call it with `$sdlc-lite` or `/sdlc-lite`.
+2. In each project that has a `.sdd/` folder, run `git mv .sdd .sdlc` and commit. Also replace `sdd` with `sdlc` in links and agent-rules files that point to it.
+3. In an existing clone of this repository: `git remote set-url origin git@github.com:paulobezerra/sdlc-lite.git`.
+
+**Known limit:** for an item approved before the rename, `sdlc check` reports `APPROVED_COMMIT_MISSING_ARTIFACT`, because the file did not have its current path at the `Approved commit`. A round on a delivered item (`code <ID> "<instruction>"`) only warns. An item approved but not yet implemented has to be approved again.
+
 ## Quick start
 
 1. `$sdlc-lite init` (mandatory first command; every other command refuses to run without its files): creates `.sdlc/project-context.md` and `.sdlc/implementation.md`, which hold only stable project knowledge (stack, architecture, validation gate, conventions), never progress. Interviews you on an empty project; analyzes the code on an existing one. Saves the choice for feature PR drafts.

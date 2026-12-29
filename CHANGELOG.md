@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-> **Breaking / Incompatible Change:** the project is now **SDLC Lite** (formerly SDD Lite), and every `sdd` name is now `sdlc`: the skill and repository are `sdlc-lite` (`npx skills add paulobezerra/sdlc-lite -g`, `$sdlc-lite` or `/sdlc-lite`), the artifact folder is `.sdlc/`, and the CLI is `scripts/sdlc.py`. The old folder is not read: in an existing project run `git mv .sdd .sdlc`. The approval check of an item approved before the rename cannot find the file at its `Approved commit`.
+> **Breaking / Incompatible Change:** the project is now **SDLC Lite** (formerly SDD Lite), and every `sdd` name is now `sdlc`: the skill and repository are `sdlc-lite` (`npx skills add paulobezerra/sdlc-lite -g`, `$sdlc-lite` or `/sdlc-lite`), the artifact folder is `.sdlc/`, and the CLI is `scripts/sdlc.py`. The old folder is not read: in an existing project run `git mv .sdd .sdlc`. The approval check of an item approved before the rename cannot find the file at its `Approved commit`. Steps in [Upgrading from SDD Lite](README.md#upgrading-from-sdd-lite).
 
 > **Positioning:** SDLC Lite is presented as a lightweight SDLC for governing AI use, not as an alternative to spec tools; its goal, values, and decision rule were rewritten.
 
