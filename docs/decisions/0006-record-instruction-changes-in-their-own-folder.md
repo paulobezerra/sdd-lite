@@ -6,8 +6,8 @@ Small fixes and post-delivery adjustments needed a path without a spec, with a c
 
 ## Considered Options
 
-- A new `.sdd/changes/<ID>[-slug]/` folder with an extended `execution.md`
-- Reuse `.sdd/specs/<ID>-slug/` with only `execution.md`
+- A new `.sdlc/changes/<ID>[-slug]/` folder with an extended `execution.md`
+- Reuse `.sdlc/specs/<ID>-slug/` with only `execution.md`
 
 ## Decision Outcome
 

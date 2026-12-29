@@ -1,0 +1,3 @@
+interface:
+  display_name: "SDLC Lite"
+  short_description: "Governed AI SDLC: init, backlog, spec, plan, bug, code, review, doc, archive"

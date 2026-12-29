@@ -1,3 +1,0 @@
-interface:
-  display_name: "SDD Lite"
-  short_description: "Spec-driven workflow: init, backlog, spec, plan, bug, code, review, doc, archive"

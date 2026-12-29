@@ -2,13 +2,13 @@
 
 ## Purpose
 
-`sdd-lite code "<instruction>"` handles small changes with the instruction as the contract: a change record for new work, or a new round on a delivered item (`sdd round`).
+`sdlc-lite code "<instruction>"` handles small changes with the instruction as the contract: a change record for new work, or a new round on a delivered item (`sdlc round`).
 
 ## Requirements
 
 ### Requirement: Instruction as contract
 
-Without a matching item the instruction SHALL become `I-NN` items with expected result and check in `.sdd/changes/<ID>[-slug]/execution.md`, implemented with no spec, plan, or approval.
+Without a matching item the instruction SHALL become `I-NN` items with expected result and check in `.sdlc/changes/<ID>[-slug]/execution.md`, implemented with no spec, plan, or approval.
 
 #### Scenario: New change
 
@@ -41,7 +41,7 @@ When the instruction hits a risk trigger the agent SHALL warn once, before any c
 
 ### Requirement: Branch situation
 
-`sdd round <item>` SHALL fetch `origin` and report whether the item is on `origin/<base>`, the branch of its latest round, and the next round for continuing or for a new `change/<ID>-r<N>`, without changing local files.
+`sdlc round <item>` SHALL fetch `origin` and report whether the item is on `origin/<base>`, the branch of its latest round, and the next round for continuing or for a new `change/<ID>-r<N>`, without changing local files.
 
 #### Scenario: Not an item
 
@@ -88,7 +88,7 @@ In round mode, approval-validation failures and a missing `Branch` header SHALL 
 
 ### Requirement: Criterion change
 
-A fix against an existing criterion SHALL proceed without a question; a changed criterion is confirmed once, then the item is reopened, that criterion updated, and it is re-approved through `sdd state`.
+A fix against an existing criterion SHALL proceed without a question; a changed criterion is confirmed once, then the item is reopened, that criterion updated, and it is re-approved through `sdlc state`.
 
 #### Scenario: Changed criterion
 

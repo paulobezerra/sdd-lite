@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd new <spec|bug|change>` allocates an ID, creates the branch, and scaffolds the first file of an item, from free text or from a backlog item.
+`sdlc new <spec|bug|change>` allocates an ID, creates the branch, and scaffolds the first file of an item, from free text or from a backlog item.
 
 ## Requirements
 
@@ -22,12 +22,12 @@ The tool SHALL use the next free three-digit number across specs, bugs, and chan
 
 ### Requirement: Branch and scaffold
 
-With `--apply` the tool SHALL fetch `origin`, create `feature/`, `fix/`, or `change/<ID>[-slug]` (or `--branch-name`) from `origin/<base>`, and write `spec.md`, `bug.md`, or the change record's `execution.md`; a spec also refreshes `.sdd/index.md`. A clean working tree is not required.
+With `--apply` the tool SHALL fetch `origin`, create `feature/`, `fix/`, or `change/<ID>[-slug]` (or `--branch-name`) from `origin/<base>`, and write `spec.md`, `bug.md`, or the change record's `execution.md`; a spec also refreshes `.sdlc/index.md`. A clean working tree is not required.
 
 #### Scenario: Spec
 
-- WHEN `sdd new spec export --apply` runs
-- THEN the branch, `.sdd/specs/NNN-export/spec.md` with status `proposed`, and the index row exist
+- WHEN `sdlc new spec export --apply` runs
+- THEN the branch, `.sdlc/specs/NNN-export/spec.md` with status `proposed`, and the index row exist
 
 #### Scenario: Git refuses
 
@@ -63,7 +63,7 @@ The base SHALL be `--base` or else the `origin/<branch>` declared in the project
 
 ### Requirement: Creation from a backlog item
 
-`sdd new spec|bug --from-backlog <Key or front/item>` SHALL take slug and ID from the item (its `Key`, else the next free number), link the artifact to it, and write the item's `ID` line.
+`sdlc new spec|bug --from-backlog <Key or front/item>` SHALL take slug and ID from the item (its `Key`, else the next free number), link the artifact to it, and write the item's `ID` line.
 
 #### Scenario: By key
 

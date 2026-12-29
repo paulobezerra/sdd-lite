@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Repository-local static security gate for skills/sdd-lite/.
+"""Repository-local static security gate for skills/sdlc-lite/.
 
 Runs NVIDIA SkillSpector pinned to SKILLSPECTOR_VERSION in offline ``--no-llm``
 mode via ``uvx``, compares findings against user-approved exceptions documented
-in ``.sdd/project-context.md``, and exits non-zero on any unapproved finding or
+in ``.sdlc/project-context.md``, and exits non-zero on any unapproved finding or
 scanner failure.
 
 Python standard library only.
@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SKILLSPECTOR_VERSION = "2.14.0"
-DEFAULT_TARGET = "skills/sdd-lite/"
-DEFAULT_CONTEXT = ".sdd/project-context.md"
+DEFAULT_TARGET = "skills/sdlc-lite/"
+DEFAULT_CONTEXT = ".sdlc/project-context.md"
 
 _EXCEPTIONS_HEADING_RE = re.compile(
     r"^(#{2,6})\s+Approved\s+SkillSpector\s+exceptions\s*$", re.IGNORECASE
@@ -65,8 +65,8 @@ def normalize_skill_rel_path(raw: str) -> str:
     cleaned = raw.strip().strip("`").strip().replace("\\", "/")
     while cleaned.startswith("./"):
         cleaned = cleaned[2:]
-    if cleaned.startswith("skills/sdd-lite/"):
-        cleaned = cleaned[len("skills/sdd-lite/") :]
+    if cleaned.startswith("skills/sdlc-lite/"):
+        cleaned = cleaned[len("skills/sdlc-lite/") :]
     return cleaned
 
 

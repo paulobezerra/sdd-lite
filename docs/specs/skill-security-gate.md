@@ -8,7 +8,7 @@
 
 ### Requirement: Pinned offline scan
 
-The gate SHALL scan `skills/sdd-lite/` (or `--target`) with SkillSpector 2.14.0 through `uvx` without an LLM, and exit 0 only when every finding is approved.
+The gate SHALL scan `skills/sdlc-lite/` (or `--target`) with SkillSpector 2.14.0 through `uvx` without an LLM, and exit 0 only when every finding is approved.
 
 #### Scenario: Unapproved finding
 
@@ -35,7 +35,7 @@ The gate SHALL exit 1 when the target or context file is missing, the context ca
 
 ### Requirement: Pre-commit hook
 
-When activated, `.githooks/pre-commit` SHALL run the gate only if staged changes touch `skills/sdd-lite/`.
+When activated, `.githooks/pre-commit` SHALL run the gate only if staged changes touch `skills/sdlc-lite/`.
 
 #### Scenario: Docs only
 

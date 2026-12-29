@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The rules common to every subcommand of `scripts/sdd.py`, the standard-library Python tool the skill's procedures call for mechanical steps (`new`, `backlog`, `list`, `check`, `state`, `evidence`, `round`, `archive`), and the `--json` contract an extension (a runner, a dashboard, an editor plugin) may rely on to read SDD Lite state without parsing Markdown. The frozen statuses, headers, and paths are defined in [workflow.md](../../skills/sdd-lite/guidelines/workflow.md), which stays their source of truth.
+The rules common to every subcommand of `scripts/sdlc.py`, the standard-library Python tool the skill's procedures call for mechanical steps (`new`, `backlog`, `list`, `check`, `state`, `evidence`, `round`, `archive`), and the `--json` contract an extension (a runner, a dashboard, an editor plugin) may rely on to read SDLC Lite state without parsing Markdown. The frozen statuses, headers, and paths are defined in [workflow.md](../../skills/sdlc-lite/guidelines/workflow.md), which stays their source of truth.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ Mutating subcommands (`new`, `list`, `state`, `evidence`, `round`, `archive`) SH
 
 #### Scenario: Dry run
 
-- WHEN `sdd new spec export` runs without `--apply`
+- WHEN `sdlc new spec export` runs without `--apply`
 - THEN the ID, branch, and folder are reported and no file, branch, or commit is created
 
 ### Requirement: Output and exit codes
@@ -38,7 +38,7 @@ A refused command SHALL carry `ok: false` and an `errors` list whose entries are
 
 #### Scenario: Refusal in JSON
 
-- WHEN `sdd check 999 --json` names no item
+- WHEN `sdlc check 999 --json` names no item
 - THEN the output carries `ok: false` and one error with `code: REFUSED` and a `message`, and the exit code is 1
 
 ### Requirement: Compatibility
@@ -52,7 +52,7 @@ Within one `schema_version` a contracted field MUST NOT be removed, renamed, or 
 
 ### Requirement: List fields
 
-`list --json` without `--apply` SHALL report every spec, and every bug with `--include-bugs`; `--status` filters them. Change records are not listed. `link` is the artifact path relative to `.sdd/`, `front` is `-` when the item has none, and `status` is `unknown` when the artifact has none.
+`list --json` without `--apply` SHALL report every spec, and every bug with `--include-bugs`; `--status` filters them. Change records are not listed. `link` is the artifact path relative to `.sdlc/`, `front` is `-` when the item has none, and `status` is `unknown` when the artifact has none.
 
 - `list` payload: `schema_version` (integer), `ok` (boolean), `command` (string), `applied` (boolean), `changed` (boolean), `index_path` (string), `items` (list)
 - `list` item: `kind` (string), `id` (string), `title` (string), `status` (string), `front` (string), `link` (string), `relates_to` (list)
@@ -64,7 +64,7 @@ Within one `schema_version` a contracted field MUST NOT be removed, renamed, or 
 
 ### Requirement: Check fields
 
-`check <target> --json` SHALL report the artifacts it validated and its findings, on success and on failure; `ok` is false when `errors` is not empty. `errors` and `warnings` hold check findings, or structure findings for a backlog front or documentation file, which reports no artifacts. Findings about the format of a `.sdd/` artifact (structure, leftover template markers, items) are structure findings; on approved items and in rounds they are reported in `warnings`, which therefore may be filled outside round mode. An artifact's `kind` is one of the artifact kinds below, and its `path` is relative to the project root.
+`check <target> --json` SHALL report the artifacts it validated and its findings, on success and on failure; `ok` is false when `errors` is not empty. `errors` and `warnings` hold check findings, or structure findings for a backlog front or documentation file, which reports no artifacts. Findings about the format of a `.sdlc/` artifact (structure, leftover template markers, items) are structure findings; on approved items and in rounds they are reported in `warnings`, which therefore may be filled outside round mode. An artifact's `kind` is one of the artifact kinds below, and its `path` is relative to the project root.
 
 - Artifact kinds: `spec`, `plan`, `bug`, `review`, `execution`, `pr`, `poc`, `project-context`, `implementation`
 
@@ -113,10 +113,10 @@ The values a consumer reads SHALL be the frozen ones below; changing or removing
 - `execution.md` headers: `ID`, `Mode`, `Status`
 - Optional headers: `Approved commit`, `Blocked`, `Return to`, `Relates to`, `Origin`
 - `review.md` marker: `Pending round: N`
-- Item folders: `.sdd/specs/`, `.sdd/bugs/`, `.sdd/changes/`
+- Item folders: `.sdlc/specs/`, `.sdlc/bugs/`, `.sdlc/changes/`
 - Artifact files: `spec.md`, `plan.md`, `bug.md`, `review.md`, `execution.md`, `pr.md`
-- Tool paths: `.sdd/backlog/<front>.md`, `.sdd/index.md`
-- Other paths: `.sdd/specs/<item>/pocs/POC-NN-slug.md`, `.sdd/specs/<item>/pr.md`
+- Tool paths: `.sdlc/backlog/<front>.md`, `.sdlc/index.md`
+- Other paths: `.sdlc/specs/<item>/pocs/POC-NN-slug.md`, `.sdlc/specs/<item>/pr.md`
 
 #### Scenario: Status of an approved spec
 
@@ -129,7 +129,7 @@ The values a consumer reads SHALL be the frozen ones below; changing or removing
 
 #### Scenario: Archiving a delivered spec
 
-- WHEN `sdd archive spec 003 --apply` runs on a delivered, committed spec
+- WHEN `sdlc archive spec 003 --apply` runs on a delivered, committed spec
 - THEN its tag exists, one commit removes its folder and index row, and `new` does not reuse `003`
 
 ### Requirement: Usage errors
@@ -138,7 +138,7 @@ An unknown subcommand, a missing argument, or an invalid choice SHALL be refused
 
 #### Scenario: Invalid stage
 
-- WHEN `sdd check x --stage deploy` runs
+- WHEN `sdlc check x --stage deploy` runs
 - THEN the usage and the invalid choice are printed and nothing is read or written
 
 ### Requirement: Project root containment

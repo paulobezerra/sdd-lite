@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite code` implements approved tasks and review corrections and leaves a minimal record anchored in Git, produced with `sdd evidence`.
+`sdlc-lite code` implements approved tasks and review corrections and leaves a minimal record anchored in Git, produced with `sdlc evidence`.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ Code SHALL run `code <scope> [agent=<name>] [commit=no]`, the scope being a task
 
 #### Scenario: No scope
 
-- WHEN the user runs `sdd-lite code` with several eligible tasks
+- WHEN the user runs `sdlc-lite code` with several eligible tasks
 - THEN the agent lists them and waits
 
 ### Requirement: Contract gate
@@ -81,7 +81,7 @@ Code SHALL solve implementation blockers within the contract and record them as 
 
 ### Requirement: Evidence collection
 
-`sdd evidence <target> [--base <sha>] --apply` SHALL create `execution.md` if absent and rewrite only `References` with approved commit, base commit, delivery commits (appending to those recorded), and changed files.
+`sdlc evidence <target> [--base <sha>] --apply` SHALL create `execution.md` if absent and rewrite only `References` with approved commit, base commit, delivery commits (appending to those recorded), and changed files.
 
 #### Scenario: Second run
 
@@ -90,7 +90,7 @@ Code SHALL solve implementation blockers within the contract and record them as 
 
 ### Requirement: Evidence refusals
 
-`sdd evidence` SHALL refuse a missing or unapproved upstream contract, a change record without `execution.md`, a missing `References` section, an unknown or malformed commit SHA, a round with no `Base commit`, and a change record with no base.
+`sdlc evidence` SHALL refuse a missing or unapproved upstream contract, a change record without `execution.md`, a missing `References` section, an unknown or malformed commit SHA, a round with no `Base commit`, and a change record with no base.
 
 #### Scenario: Unapproved contract
 

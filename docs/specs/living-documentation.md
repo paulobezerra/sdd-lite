@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`sdd-lite doc` documents what the system does today, by capability and hard-to-reverse decision, and `sdd check` validates the format of those files.
+`sdlc-lite doc` documents what the system does today, by capability and hard-to-reverse decision, and `sdlc check` validates the format of those files.
 
 ## Requirements
 
@@ -35,7 +35,7 @@ A decision file SHALL be written only for a decision under a risk trigger whose 
 
 ### Requirement: Limited writes
 
-Doc MUST write only `docs/specs/`, `docs/decisions/`, and a new `.sdd/keywords.properties`, and commit nothing.
+Doc MUST write only `docs/specs/`, `docs/decisions/`, and a new `.sdlc/keywords.properties`, and commit nothing.
 
 #### Scenario: Other language
 
@@ -44,7 +44,7 @@ Doc MUST write only `docs/specs/`, `docs/decisions/`, and a new `.sdd/keywords.p
 
 ### Requirement: Capability validation
 
-`sdd check docs/specs/<name>.md` SHALL require a title, a non-empty `Purpose`, `Requirements` with uniquely named requirements containing the shall or must word, each with a scenario containing the when and then words, ignoring code blocks and comments, and report line and reason.
+`sdlc check docs/specs/<name>.md` SHALL require a title, a non-empty `Purpose`, `Requirements` with uniquely named requirements containing the shall or must word, each with a scenario containing the when and then words, ignoring code blocks and comments, and report line and reason.
 
 #### Scenario: Missing scenario
 
@@ -58,7 +58,7 @@ Doc MUST write only `docs/specs/`, `docs/decisions/`, and a new `.sdd/keywords.p
 
 ### Requirement: Decision validation
 
-`sdd check docs/decisions/NNNN-<title>.md` SHALL require that file name, a title, and non-empty `Context and Problem Statement`, `Considered Options`, and `Decision Outcome` sections.
+`sdlc check docs/decisions/NNNN-<title>.md` SHALL require that file name, a title, and non-empty `Context and Problem Statement`, `Considered Options`, and `Decision Outcome` sections.
 
 #### Scenario: Bad name
 
