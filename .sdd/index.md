@@ -18,3 +18,4 @@
 | 012-no-surplus-tests-rule | No surplus tests rule | approved | improvements | [spec.md](specs/012-no-surplus-tests-rule/spec.md) |
 | 013-extension-contract | Extension contract | approved | improvements | [spec.md](specs/013-extension-contract/spec.md) |
 | 015-archive-command | Archive command | approved | improvements | [spec.md](specs/015-archive-command/spec.md) |
+| 016-mechanical-sdd-files | Mechanical and validated `.sdd/` files | approved | improvements | [spec.md](specs/016-mechanical-sdd-files/spec.md) |
